@@ -706,6 +706,19 @@
         "id": "clip-check",
         "status": "process"
       }
+    },
+    {
+      "id": "M-054",
+      "date": "2026-11-23",
+      "title": "Browser pane left on the archived V1 planner after a push run",
+      "where": "Shift planner V2 · FP_Prototype",
+      "foundBy": "pavan",
+      "pattern": "unchecked-output",
+      "why": "The push drill runs the suites on the merged bundle and the archived V1, and I reported without putting the pane back on shift-planner-ui2.html. Second time he has had to say it. Navigating the pane back is now the last step of the drill.",
+      "check": {
+        "id": "pane-ends-on-working-screen",
+        "status": "process"
+      }
     }
   ]
 }

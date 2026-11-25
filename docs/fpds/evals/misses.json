@@ -719,6 +719,45 @@
         "id": "pane-ends-on-working-screen",
         "status": "process"
       }
+    },
+    {
+      "id": "M-055",
+      "date": "2026-11-24",
+      "title": "\\u2713 written as a raw escape in markup, overflowing the sort menu's tick box",
+      "where": "Shift planner V2 · sort dropdown",
+      "foundBy": "pavan",
+      "pattern": "unchecked-output",
+      "why": "I wrote the sort popup's static HTML through a Python heredoc and kept the \\\\u escapes. HTML has no \\\\u escape, so the tick rendered as six characters in a 14px box and ran into the label; a title attribute showed \\\\u2019 too. I never opened the menu after writing it. Guard added to the smoke sweep: any \\\\uXXXX left in rendered text or in a title / aria-label / placeholder now fails.",
+      "check": {
+        "id": "raw-escape-in-markup",
+        "status": "built"
+      }
+    },
+    {
+      "id": "M-056",
+      "date": "2026-11-25",
+      "title": "A new dropdown never shut, and laid its choices out in a row",
+      "where": "Shift planner V2 · the rig's three-dot menu on the readings bar",
+      "foundBy": "pavan",
+      "pattern": "unchecked-output",
+      "why": "I put the menu inside the readings bar, which carries .sp2-rig-foot span{display:inline-flex} for its reading pairs. That selector is more specific than the menu's own .sp2-rig-menu{display:none}, so the menu was never hidden and was laid out as an inline flex ROW — two symptoms from one selector. My own smoke step passed because it only read class names and element boxes, never the computed display. A control dropped into an existing container inherits that container's rules: read getComputedStyle on the new element, and assert display/visibility in the step, not just the class.",
+      "check": {
+        "id": "menu-shut-until-pressed",
+        "status": "built"
+      }
+    },
+    {
+      "id": "M-057",
+      "date": "2026-11-25",
+      "title": "Built a search box instead of using the design system's search field",
+      "where": "Shift planner V2 · the filter panel's search over the whole menu",
+      "foundBy": "pavan",
+      "pattern": "generic-over-existing",
+      "why": "Asked for a search bar in the filter panel, I wrote one from scratch — my own wrapper, my own borderless input, my own round clear button — while molecule.search-field already defines it and the same screen's head already draws it: Search glyph inside on the left, type=\"search\", the clear X only with a value, 320px, not stretched. The DS is the master file; a control that already exists is not a thing to design again. Before writing any control, look for the component in docs/fpds and for the nearest instance already in the file, and reuse its markup and classes. The same look showed the panel's own per-facet boxes had been shipped without their glyph.",
+      "check": {
+        "id": "ds-search-field-reused",
+        "status": "built"
+      }
     }
   ]
 }

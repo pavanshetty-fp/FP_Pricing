@@ -758,6 +758,19 @@
         "id": "ds-search-field-reused",
         "status": "built"
       }
+    },
+    {
+      "id": "M-058",
+      "date": "2026-12-02",
+      "title": "A dead CSS rule had been beating the live one, and I added to the live one",
+      "where": "Shift planner V2 · the order chips under the open rig",
+      "foundBy": "pavan",
+      "pattern": "unchecked-output",
+      "why": "I gave the chips unit a heading and set its spacing on .sp2-ln-stops, where the rule I was reading lived. The class was declared a second time further down the sheet — a leftover from a design with a label pushed to the end of the row — and being later it won: no wrapping, 12px gaps. My own measurement said 12px where I had written 6 and I read it as a flexbox quirk instead of asking who else was setting it. When a measured value disagrees with the rule you just wrote, grep the class across the whole file before explaining the difference away; a second declaration is the first thing to rule out.",
+      "check": {
+        "id": "unit-spacing-measured",
+        "status": "built"
+      }
     }
   ]
 }

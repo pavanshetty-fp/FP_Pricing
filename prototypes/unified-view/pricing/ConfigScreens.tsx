@@ -18,13 +18,12 @@ import { ShiptoCount } from "./customerShiptoParts";
 import { TERM_ICONS } from "@/components/ui/term-icons";
 import type { GroupDim } from "@/components/tables-layout";
 import { TwoLineCell, type ListColumn } from "../ListTable";
-import { SOURCE_LABEL, changeSummary, customerOf, effectivePrice, fmtWhen, plural, productOf, readSetting, recordAction, shiptoOf, uniq, type ConfigRow, type ImpactLine, type Setting } from "./changeLog";
-import { HistorySheet, type HistoryItem } from "./HistorySheet";
+import { customerOf, effectivePrice, fmtWhen, plural, productOf, readSetting, shiptoOf, uniq, type ConfigRow, type Setting } from "./changeLog";
 import { customerRecordFor, resetToCustomer, useChangeLog } from "./changeLogStore";
 import { bulkRunAlert, lockMessage, useBulkLock } from "./bulkRules";
 import { ConfigList } from "./ConfigList";
 import { PricingSheet } from "./PricingSheet";
-import { takeReopen } from "./pricingNav";
+import { openFeedFor, takeReopen } from "./pricingNav";
 import { FeeApplicationSheet, FeeCellButton, useRowFees, type FeeTarget } from "./FeeApplication";
 import { feeCell, feeGroupText, feesOnCustomer, isCharged, perGallon, useFees, useHubMap } from "./fees";
 import {
@@ -33,7 +32,6 @@ import {
   centsOf,
   customerPricing,
   factsOf,
-  historyOf,
   listCell,
   perGal,
   type CustomerPricing,
@@ -49,51 +47,24 @@ import {
   opens its pricing sheet (bulk and inline edits come later).
 */
 
-/** A CUSTOMER'S OR SHIP-TO'S HISTORY AS A TIMELINE (Yash, 2026-11-27) — every
- *  change that reached it, the way artifacts and Customer & ship-to read it. */
-function PricingHistory({ target, onClose, level }: { target: PricingTarget; onClose: () => void; level: 1 | 2 }) {
-  const log = useChangeLog();
-  const ents = log.entityMap;
-  const mine = (l: ImpactLine) => (target.kind === "row" ? l.shiptoId === target.shiptoId : l.customerId === target.customerId);
-  const items: HistoryItem[] = historyOf(log.changes, target).map((c) => {
-    const n = c.lines.filter(mine).length;
-    const text = changeSummary(c, ents);
-    return {
-      key: c.id,
-      at: c.effectiveAt,
-      action: recordAction(c),
-      change: text,
-      text,
-      by: c.by,
-      note: [SOURCE_LABEL[c.source], n ? plural(n, "record") : ""].filter(Boolean).join(" · "),
-      changeId: c.id,
-    };
-  });
-  const name = target.kind === "row" ? shiptoOf(target.shiptoId).name : customerOf(target.customerId).name;
-  return (
-    <HistorySheet
-      title={`${name} history`}
-      subtitle={target.kind === "row" ? "Ship-to" : "Customer"}
-      items={items}
-      onClose={onClose}
-      level={level}
-      historyKey={target.kind === "row" ? "pricing-config-shipto-history" : "pricing-config-customer-history"}
-    />
-  );
+/** HISTORY GOES TO THE ACTIVITY FEED (Yash, 2026-12-03; as on the dev site) —
+ *  the row menu's History and the pricing sheet's View all open the Activity
+ *  feed filtered to the customer or ship-to, with the path back in the header. */
+function openHistory(t: PricingTarget) {
+  if (t.kind === "row") {
+    const name = shiptoOf(t.shiptoId).name;
+    openFeedFor({ from: "pricing-config-shipto", fromLabel: "Ship-to", record: t, recordLabel: name, facet: `shipto:${name}` });
+  } else {
+    const name = customerOf(t.customerId).name;
+    openFeedFor({ from: "pricing-config-customer", fromLabel: "Customer", record: t, recordLabel: name, facet: `customer:${name}` });
+  }
 }
 
-/** The pricing sheet a configuration page opens, and the history behind its
- *  View all and the row menu's History. */
+/** The pricing sheet a configuration page opens. */
 function useSheets() {
   const [pricing, setPricing] = React.useState<PricingTarget | null>(takeReopen);
-  const [history, setHistory] = React.useState<PricingTarget | null>(null);
-  const sheets = (
-    <>
-      <PricingSheet target={pricing} onClose={() => setPricing(null)} onHistory={setHistory} />
-      {history && <PricingHistory target={history} onClose={() => setHistory(null)} level={pricing ? 2 : 1} />}
-    </>
-  );
-  return { setPricing, setHistory, sheets };
+  const sheets = <PricingSheet target={pricing} onClose={() => setPricing(null)} onHistory={openHistory} />;
+  return { setPricing, setHistory: openHistory, sheets };
 }
 
 // ------------------------------------------------------------------ ship-to --

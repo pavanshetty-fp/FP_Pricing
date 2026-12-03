@@ -914,21 +914,36 @@ export function saveDraftMarket(customerId: string, nearest: boolean, market?: s
   });
 }
 
-/** The existing ship-tos a switch would move — asked before it runs. */
+/** A configured ship-to that takes its market from the customer: it
+ *  inherits the customer's pricing, or Nearest market looked it up. */
+const inherits = (r: ConfigRow, s: Pick<State, "marketVia">) => r.configured && (r.applied === "customer" || s.marketVia[r.id]?.by === "system");
+
+/**
+ * THE EXISTING SHIP-TOS A SWITCH WOULD MOVE (Yash, 2026-12-03) — only the
+ * ones inheriting from the customer; a ship-to with its own pricing is never
+ * touched.
+ */
 export function existingOff(customerId: string, mode: ShiptoMode, market?: string, s: Pick<State, "rows" | "shiptoMode" | "marketVia"> = state): ConfigRow[] {
-  const off = rowsOffMode(customerId, { ...s, shiptoMode: { ...s.shiptoMode, [customerId]: mode } });
-  if (mode === "nearest" || !market) return off;
-  const inh = s.rows.filter((r) => r.customerId === customerId && r.configured && r.applied === "customer" && r.market !== market);
-  return [...off, ...inh];
+  return s.rows.filter(
+    (r) =>
+      r.customerId === customerId &&
+      inherits(r, s) &&
+      (mode === "nearest" ? !s.marketVia[r.id] : r.applied !== "customer" || (!!market && r.market !== market))
+  );
 }
 
 /** Ship-tos inheriting the customer's pricing move to their own, as they are. */
 function detachInheriting(customerId: string): void {
   const s = state;
-  const mine = s.rows.filter((r) => r.customerId === customerId && r.configured && r.applied === "customer");
+  const mine = s.rows.filter((r) => r.customerId === customerId && inherits(r, s));
   if (!mine.length) return;
   const ids = new Set(mine.map((r) => r.id));
-  set({ rows: s.rows.map((r) => (ids.has(r.id) ? { ...r, applied: "shipto" as const } : r)), tick: s.tick + 1 });
+  /* A market Nearest market looked up is the ship-to's own from now. */
+  const marketVia = { ...s.marketVia };
+  mine.forEach((r) => {
+    if (marketVia[r.id]?.by === "system") delete marketVia[r.id];
+  });
+  set({ marketVia, rows: s.rows.map((r) => (ids.has(r.id) ? { ...r, applied: "shipto" as const } : r)), tick: s.tick + 1 });
 }
 
 /** The customer keeps its pricing as its own record when ship-tos stop inheriting it. */

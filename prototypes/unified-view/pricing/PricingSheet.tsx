@@ -719,11 +719,11 @@ function PricingSheetBody({
           <AlertDialogHeader>
             <AlertDialogTitle>{nextMarket?.nearest ? "Who should get the nearest market?" : `Who should use ${nextName}?`}</AlertDialogTitle>
             <AlertDialogDescription>
-              {`New and unconfigured ship-tos will use ${nextMarket?.nearest ? "their nearest market" : nextName}. ${plural(offCount, "existing ship-to already has", "existing ship-tos already have")} a market. Ship-tos you leave out keep their market on ship-to pricing.`}
+              {`New and unconfigured ship-tos will use ${nextMarket?.nearest ? "their nearest market" : nextName}. ${plural(offCount, "ship-to inherits", "ship-tos inherit")} the customer's market today; left out, they keep it on ship-to pricing. Ship-tos with their own pricing don't change.`}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel onClick={() => answer(true)}>{`Update all ${plural(offCount, "ship-to")}`}</AlertDialogCancel>
+            <AlertDialogCancel onClick={() => answer(true)}>{`Update ${plural(offCount, "inherited ship-to")}`}</AlertDialogCancel>
             <AlertDialogAction onClick={() => answer(false)}>New & unconfigured only</AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>

@@ -33,16 +33,7 @@ import {
 import { addEntity, configureShiptos, existingOff, jobFor, jobMessage, modeOf, nearestFrom, saveDraftMarket, shiptoPoint, savePricing, setShiptoMode, useChangeLog } from "./changeLogStore";
 import { PendingStrip, attend } from "../PendingStrip";
 import { Progress } from "@/components/ui/progress";
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from "@/components/ui/alert-dialog";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { lockMessage, useBulkLock } from "./bulkRules";
 import { BannerInline } from "@/components/ui/banner";
 import { CATEGORIES } from "./seed";
@@ -713,21 +704,23 @@ function PricingSheetBody({
           />
         </SheetRail>
       </div>
-      <AlertDialog open={asking} onOpenChange={(o) => !o && answer(false)}>
-        <AlertDialogContent>
+      {/* CLOSING IT GOES BACK (Yash, 2026-12-03) — the X or Escape leaves the
+          sheet as it was, the market picked but not written. */}
+      <Dialog open={asking} onOpenChange={(o) => !o && setAsking(false)}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>{nextMarket?.nearest ? "Who should get the nearest market?" : `Who should use ${nextName}?`}</DialogTitle>
+            <DialogDescription>
+              {`New and unconfigured ship-tos will use ${nextMarket?.nearest ? "their nearest market" : nextName}. ${plural(offCount, "ship-to currently inherits", "ship-tos currently inherit")} the customer's market. Ship-tos with their own pricing won't be affected.`}
+            </DialogDescription>
+          </DialogHeader>
           {/* THE SAFE CHOICE LEADS — New & unconfigured is the primary. */}
-          <AlertDialogHeader>
-            <AlertDialogTitle>{nextMarket?.nearest ? "Who should get the nearest market?" : `Who should use ${nextName}?`}</AlertDialogTitle>
-            <AlertDialogDescription>
-              {`New and unconfigured ship-tos will use ${nextMarket?.nearest ? "their nearest market" : nextName}. ${plural(offCount, "ship-to inherits", "ship-tos inherit")} the customer's market today; left out, they keep it on ship-to pricing. Ship-tos with their own pricing don't change.`}
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel onClick={() => answer(true)}>{`Update ${plural(offCount, "inherited ship-to")}`}</AlertDialogCancel>
-            <AlertDialogAction onClick={() => answer(false)}>New & unconfigured only</AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => answer(true)}>{`Include ${offCount} inherited`}</Button>
+            <Button onClick={() => answer(false)}>New & unconfigured only</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
       <NewEntitySheet
         setting={creating}
         onClose={() => setCreating(null)}

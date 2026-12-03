@@ -43,8 +43,9 @@ export const LOS: string[] = [...LINES_OF_SERVICE];
 export const REGIONS: Record<string, string[]> = {
   Louisiana: ["Lake Charles", "Baton Rouge", "Shreveport"],
   "Upper Texas Coast": ["Houston", "Beaumont"],
-  "Central Texas": ["Austin"],
-  "West Texas": ["Midland"],
+  "Central Texas": ["Austin", "San Antonio"],
+  "West Texas": ["Midland", "Lubbock", "El Paso"],
+  "Coastal Bend": ["Corpus Christi"],
   "Mississippi Delta": ["Greenville"],
   "Alabama Gulf Coast": ["Mobile"],
 };

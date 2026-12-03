@@ -23,7 +23,7 @@ import { CUSTOMERS, categoryOf, cityOf, stateOf } from "./seed";
 
 /** The hubs a customer can price from — markets' hubs and the terminals. */
 export const HUBS: string[] = [
-  "Houston hub", "Lake Charles hub", "Baton Rouge hub", "Shreveport hub", "Midland hub", "Austin hub", "Greenville hub", "Mobile hub", "Beaumont hub",
+  "Houston hub", "Lake Charles hub", "Baton Rouge hub", "Shreveport hub", "Midland hub", "Austin hub", "Greenville hub", "Mobile hub", "Beaumont hub", "San Antonio hub", "El Paso hub", "Lubbock hub", "Corpus Christi hub",
   "Pasadena terminal", "Port Arthur terminal", "Port Fourchon terminal", "Morgan City terminal", "Odessa terminal", "Pecos yard", "Hobbs yard",
   "Galveston terminal", "Texas City terminal", "Natchez terminal", "Vidalia yard", "Lufkin yard", "Nacogdoches yard", "Houma terminal", "Sulphur yard",
 ];

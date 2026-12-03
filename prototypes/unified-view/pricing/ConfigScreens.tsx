@@ -18,13 +18,14 @@ import { ShiptoCount } from "./customerShiptoParts";
 import { TERM_ICONS } from "@/components/ui/term-icons";
 import type { GroupDim } from "@/components/tables-layout";
 import { TwoLineCell, type ListColumn } from "../ListTable";
-import { SOURCE_LABEL, changeSummary, customerOf, effectivePrice, fmtWhen, plural, productOf, readSetting, recordAction, shiptoOf, uniq, type ConfigRow, type ImpactLine, type Setting } from "./changeLog";
-import { HistorySheet, type HistoryItem } from "./HistorySheet";
-import { customerRecordFor, resetToCustomer, useChangeLog } from "./changeLogStore";
+import { customerOf, effectivePrice, fmtWhen, plural, productOf, readSetting, shiptoOf, uniq, type ConfigRow, type Setting } from "./changeLog";
+import { MODE_LABEL, customerRecordFor, metaOf, modeOf, resetToCustomer, resetToDefault, useChangeLog } from "./changeLogStore";
+import { AddShiptoSheet } from "./AddShiptoSheet";
+import { viaText } from "./nearestMarket";
 import { bulkRunAlert, lockMessage, useBulkLock } from "./bulkRules";
 import { ConfigList } from "./ConfigList";
 import { PricingSheet } from "./PricingSheet";
-import { takeReopen } from "./pricingNav";
+import { openFeedFor, takeReopen } from "./pricingNav";
 import { FeeApplicationSheet, FeeCellButton, useRowFees, type FeeTarget } from "./FeeApplication";
 import { feeCell, feeGroupText, feesOnCustomer, isCharged, perGallon, useFees, useHubMap } from "./fees";
 import {
@@ -33,7 +34,6 @@ import {
   centsOf,
   customerPricing,
   factsOf,
-  historyOf,
   listCell,
   perGal,
   type CustomerPricing,
@@ -49,51 +49,24 @@ import {
   opens its pricing sheet (bulk and inline edits come later).
 */
 
-/** A CUSTOMER'S OR SHIP-TO'S HISTORY AS A TIMELINE (Yash, 2026-11-27) — every
- *  change that reached it, the way artifacts and Customer & ship-to read it. */
-function PricingHistory({ target, onClose, level }: { target: PricingTarget; onClose: () => void; level: 1 | 2 }) {
-  const log = useChangeLog();
-  const ents = log.entityMap;
-  const mine = (l: ImpactLine) => (target.kind === "row" ? l.shiptoId === target.shiptoId : l.customerId === target.customerId);
-  const items: HistoryItem[] = historyOf(log.changes, target).map((c) => {
-    const n = c.lines.filter(mine).length;
-    const text = changeSummary(c, ents);
-    return {
-      key: c.id,
-      at: c.effectiveAt,
-      action: recordAction(c),
-      change: text,
-      text,
-      by: c.by,
-      note: [SOURCE_LABEL[c.source], n ? plural(n, "record") : ""].filter(Boolean).join(" · "),
-      changeId: c.id,
-    };
-  });
-  const name = target.kind === "row" ? shiptoOf(target.shiptoId).name : customerOf(target.customerId).name;
-  return (
-    <HistorySheet
-      title={`${name} history`}
-      subtitle={target.kind === "row" ? "Ship-to" : "Customer"}
-      items={items}
-      onClose={onClose}
-      level={level}
-      historyKey={target.kind === "row" ? "pricing-config-shipto-history" : "pricing-config-customer-history"}
-    />
-  );
+/** HISTORY GOES TO THE ACTIVITY FEED (Yash, 2026-12-03; Unified View) — the
+ *  row menu's History and the pricing sheet's View all open the Activity feed
+ *  filtered to the customer or ship-to, with the path back in the header. */
+function openHistory(t: PricingTarget) {
+  if (t.kind === "row") {
+    const name = shiptoOf(t.shiptoId).name;
+    openFeedFor({ from: "pricing-config-shipto", fromLabel: "Ship-to", record: t, recordLabel: name, facet: `shipto:${name}` });
+  } else {
+    const name = customerOf(t.customerId).name;
+    openFeedFor({ from: "pricing-config-customer", fromLabel: "Customer", record: t, recordLabel: name, facet: `customer:${name}` });
+  }
 }
 
-/** The pricing sheet a configuration page opens, and the history behind its
- *  View all and the row menu's History. */
+/** The pricing sheet a configuration page opens. */
 function useSheets() {
   const [pricing, setPricing] = React.useState<PricingTarget | null>(takeReopen);
-  const [history, setHistory] = React.useState<PricingTarget | null>(null);
-  const sheets = (
-    <>
-      <PricingSheet target={pricing} onClose={() => setPricing(null)} onHistory={setHistory} />
-      {history && <PricingHistory target={history} onClose={() => setHistory(null)} level={pricing ? 2 : 1} />}
-    </>
-  );
-  return { setPricing, setHistory, sheets };
+  const sheets = <PricingSheet target={pricing} onClose={() => setPricing(null)} onHistory={openHistory} />;
+  return { setPricing, setHistory: openHistory, sheets };
 }
 
 // ------------------------------------------------------------------ ship-to --
@@ -140,6 +113,8 @@ const SHIPTO_COLUMNS: ListColumn<SKey>[] = [
 
 const appliedOf = (r: ConfigRow) => (r.configured ? APPLIED_LABEL[r.applied] : UNCONFIGURED);
 
+const VIA_FACET = { system: "Nearest market", manual: "Manual" } as const;
+
 const LIST_SETTING: Record<string, Setting | undefined> = { fee: "fee", margin: "margin", tax: "tax", adders: "adder" };
 
 /** A fee, margin, tax or adder cell: the amounts, then the count — press the
@@ -180,7 +155,22 @@ export function ShiptoPricingScreen() {
   /* RESET TO CUSTOMER PRICING (Yash, 2026-11-17) — a ship-to priced on its
      own goes back to its customer's pricing. Asks first; logged as a change. */
   const [resetting, setResetting] = React.useState<ConfigRow | null>(null);
+  /* RESET TO DEFAULT (Yash, 2026-12-02) — a ship-to of a customer on Nearest
+     market goes back to its default: the customer's pricing, the nearest market. */
+  const [defaulting, setDefaulting] = React.useState<ConfigRow | null>(null);
+  const [adding, setAdding] = React.useState(false);
   const bulkLock = useBulkLock();
+  /* A DEACTIVATED MARKET STILL PRICING SHIP-TOS (Yash, 2026-12-02) — flagged
+     here, one alert per market, narrowing the list to its prices. */
+  const offMarkets = React.useMemo(() => {
+    const out = new Map<string, number>();
+    for (const r of log.rows) {
+      if (!r.configured || !r.market) continue;
+      const e = ents.get(r.market);
+      if (e && !metaOf(e, log.meta).active) out.set(e.name, (out.get(e.name) ?? 0) + 1);
+    }
+    return [...out.entries()];
+  }, [log.rows, log.meta, ents]);
   const facts = React.useMemo(() => new Map(log.rows.map((r) => [r.id, factsOf(r, ents)])), [log.rows, ents]);
   /* FEES FROM THE FEE RULE ENGINE (Yash, 2026-11-24) — what reaches the price
      by scope, less what was removed; the cell opens them. */
@@ -216,8 +206,11 @@ export function ShiptoPricingScreen() {
           /* THE HUB UNDER "Hub" — the Hub column folded in (2026-11-17). */
           return [appliedOf(r)];
         case "base":
-          return [perGal(r.base)];
+          /* No rate type, no base price (Yash, 2026-12-02). */
+          return [r.rateType ? perGal(r.base) : "—"];
         case "market":
+          /* A ship-to not priced yet still shows a market the lookup gave it. */
+          return dash && !r.market ? ["—"] : [readSetting(r, key, ents).text, log.nearestOn ? viaText(log.marketVia[r.id]) : ""].filter(Boolean);
         case "rateType":
           return [dash ? "—" : readSetting(r, key, ents).text];
         case "fee": {
@@ -250,7 +243,7 @@ export function ShiptoPricingScreen() {
           return [""];
       }
     },
-    [facts, ents, feeOf, effective, hubOfShipto]
+    [facts, ents, feeOf, effective, hubOfShipto, log.marketVia]
   );
   const sortValue = (r: ConfigRow, key: SKey) =>
     key === "base" ? r.base : key === "fee" ? (r.configured ? feeOf(r).perGal : -1) : key === "effective" ? (r.configured ? effective(r) : -1) : key === "lastDelivery" ? facts.get(r.id)!.lastDelivery ?? 0 : undefined;
@@ -261,7 +254,7 @@ export function ShiptoPricingScreen() {
     product: (r) => [productOf(r.productId).name],
     category: (r) => [facts.get(r.id)!.category],
     rateType: (r) => (r.configured ? [readSetting(r, "rateType", ents).text] : []),
-    market: (r) => (r.configured ? [readSetting(r, "market", ents).text] : []),
+    market: (r) => (r.configured || r.market ? [readSetting(r, "market", ents).text] : []),
     margin: (r) => readSetting(r, "margin", ents).ids.map((id) => ents.get(id)?.name ?? ""),
     fee: (r) => rowFees(r).filter((x) => x.state === "applied").map((x) => x.fee.name),
     tax: (r) => readSetting(r, "tax", ents).ids.map((id) => ents.get(id)?.name ?? ""),
@@ -269,13 +262,14 @@ export function ShiptoPricingScreen() {
     state: (r) => [facts.get(r.id)!.state],
     county: (r) => [facts.get(r.id)!.county],
     applied: (r) => [appliedOf(r)],
+    marketVia: (r) => (log.marketVia[r.id] ? [VIA_FACET[log.marketVia[r.id].by]] : []),
   };
   const groupDims: GroupDim<ConfigRow>[] = [
     { key: "customer", label: "Customer", hides: "customer", valuesOf: values.customer },
     { key: "shipto", label: "Ship-to", hides: "shipto", valuesOf: values.shipto },
     { key: "product", label: "Product", hides: "product", valuesOf: values.product },
     { key: "category", label: "Category", hides: "category", valuesOf: values.category },
-    { key: "market", label: "Market", hides: "market", valuesOf: (r) => (r.configured ? values.market(r) : [UNCONFIGURED]) },
+    { key: "market", label: "Market", hides: "market", valuesOf: (r) => (r.configured || r.market ? values.market(r) : [UNCONFIGURED]) },
     { key: "rateType", label: "Rate type", hides: "rateType", valuesOf: (r) => (r.configured ? values.rateType(r) : [UNCONFIGURED]) },
     { key: "state", label: "State", hides: "state", valuesOf: values.state },
     { key: "applied", label: "Applied pricing", hides: "applied", valuesOf: values.applied },
@@ -298,6 +292,8 @@ export function ShiptoPricingScreen() {
         return l.length > 1 ? <TwoLineCell title={l[0]} description={l[1]} /> : <span className="text-muted-foreground">—</span>;
       case "product":
         return <TwoLineCell title={l[0]} description={l[1]} />;
+      case "market":
+        return l.length > 1 ? <TwoLineCell title={l[0]} description={l[1]} /> : l[0] === "—" ? <span className="text-muted-foreground">—</span> : l[0];
       case "applied":
         return (
           <span className="flex min-w-0 flex-col items-start gap-0.5">
@@ -332,6 +328,7 @@ export function ShiptoPricingScreen() {
           { key: "category", label: "Category" },
           { key: "rateType", label: "Rate type" },
           { key: "market", label: "Market", searchable: true },
+          { key: "marketVia", label: "Market source", order: [VIA_FACET.system, VIA_FACET.manual] },
           { key: "margin", label: "Margin", searchable: true },
           { key: "fee", label: "Fee", searchable: true },
           { key: "tax", label: "Tax" },
@@ -345,13 +342,32 @@ export function ShiptoPricingScreen() {
         one="price"
         searchPlaceholder="Search ship-tos, customers, products…"
         unconfigured={{ count: unconfigured, title: `${plural(unconfigured, "ship-to price")} not configured yet`, facet: `applied:${UNCONFIGURED}` }}
-        leadAlerts={bulkRunAlert(bulkLock)}
+        leadAlerts={[
+          ...bulkRunAlert(bulkLock),
+          ...offMarkets.map(([name, n]) => ({
+            id: `market-off-${name}`,
+            status: "caution" as const,
+            tag: "Deactivated market",
+            title: `${plural(n, "ship-to price")} on ${name}`,
+            count: n,
+            facet: `market:${name}`,
+          })),
+        ]}
+        views={[{ id: "nearest-market", name: "Nearest market", facets: [`marketVia:${VIA_FACET.system}`] }]}
+        cta={{ label: "Add ship-to", onCreate: () => (bulkLock ? toast.warning(lockMessage(bulkLock.name)) : setAdding(true)) }}
         configured={(r) => r.configured}
         nameOf={(r) => `${productOf(r.productId).name} at ${shiptoOf(r.shiptoId).name}`}
         onOpen={open}
         onHistory={(r) => setHistory({ kind: "row", rowId: r.id, shiptoId: r.shiptoId })}
         menuExtra={(r) =>
-          r.applied === "shipto" && customerRecordFor(log.rows, log.customerOwn, r) ? (
+          modeOf(r.customerId, log) === "nearest" ? (
+            r.configured && log.marketVia[r.id]?.by !== "system" ? (
+              <DropdownMenuItem onSelect={() => setDefaulting(r)}>
+                <RotateCcw />
+                Reset to default
+              </DropdownMenuItem>
+            ) : null
+          ) : r.applied === "shipto" && customerRecordFor(log.rows, log.customerOwn, r) ? (
             <DropdownMenuItem onSelect={() => setResetting(r)}>
               <RotateCcw />
               Reset to customer pricing
@@ -368,6 +384,32 @@ export function ShiptoPricingScreen() {
       />
       {sheets}
       <FeeApplicationSheet target={feeTarget} onClose={() => setFeeTarget(null)} />
+      <AddShiptoSheet open={adding} onClose={() => setAdding(false)} onAdded={(rowId) => setPricing({ kind: "row", rowId, shiptoId: rowId.split("~")[0] })} />
+      <AlertDialog open={!!defaulting} onOpenChange={(o) => !o && setDefaulting(null)}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Reset to default?</AlertDialogTitle>
+            <AlertDialogDescription>
+              {defaulting &&
+                `${productOf(defaulting.productId).name} at ${shiptoOf(defaulting.shiptoId).name} takes ${possessive(customerOf(defaulting.customerId).name)} pricing again, with the nearest market. Its own changes are replaced. The reset is logged as a new change.`}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Keep as it is</AlertDialogCancel>
+            <AlertDialogAction
+              onClick={() => {
+                if (!defaulting) return;
+                if (bulkLock) return void toast.warning(lockMessage(bulkLock.name));
+                const id = resetToDefault(defaulting.id);
+                toast.success(`Reset to default${id ? ` · ${id}` : ""}`);
+                setDefaulting(null);
+              }}
+            >
+              Reset
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
       <AlertDialog open={!!resetting} onOpenChange={(o) => !o && setResetting(null)}>
         <AlertDialogContent>
           <AlertDialogHeader>
@@ -447,8 +489,11 @@ export function CustomerPricingScreen() {
           return [c.shiptos ? plural(c.shiptos, "ship-to") : "None inherit"];
         case "status":
           return [statusOf(c)];
-        case "rateType":
         case "market":
+          /* NEAREST MARKET IS THE CUSTOMER'S MARKET CHOICE (Yash, 2026-12-02). */
+          if (modeOf(c.customerId, log) !== "customer") return [MODE_LABEL[modeOf(c.customerId, log)]];
+          return [r ? readSetting(r, key, ents).text : "—"];
+        case "rateType":
           return [r ? readSetting(r, key, ents).text : "—"];
         case "discount":
           return [r && r.discount ? perGal(r.discount) : "—"];
@@ -476,12 +521,12 @@ export function CustomerPricingScreen() {
           return [""];
       }
     },
-    [ents, custFees]
+    [ents, custFees, log.shiptoMode] // eslint-disable-line react-hooks/exhaustive-deps
   );
   const values: Record<string, (c: CustomerPricing) => string[]> = {
     customer: (c) => [customerOf(c.customerId).name],
     rateType: (c) => (c.record ? [readSetting(c.record, "rateType", ents).text] : []),
-    market: (c) => (c.record ? [readSetting(c.record, "market", ents).text] : []),
+    market: (c) => (modeOf(c.customerId, log) !== "customer" ? [MODE_LABEL[modeOf(c.customerId, log)]] : c.record ? [readSetting(c.record, "market", ents).text] : []),
     margin: (c) => (c.record ? readSetting(c.record, "margin", ents).ids.map((id) => ents.get(id)?.name ?? "") : []),
     status: (c) => [statusOf(c)],
   };

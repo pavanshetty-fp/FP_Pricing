@@ -5,6 +5,7 @@ import { Plus, Search } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
+import { Spinner } from "@/components/ui/spinner";
 import { Combobox } from "@/components/ui/combobox";
 import { Pill } from "@/components/ui/pill";
 import { Label } from "@/components/ui/label";
@@ -30,7 +31,17 @@ import {
   type Edit,
   type Setting,
 } from "./changeLog";
-import { addEntity, savePricing, useChangeLog } from "./changeLogStore";
+import { addEntity, inheritUnpriced, modeOf, nearestFrom, shiptoPoint, moveExisting, rowsOffMode, savePricing, setShiptoMode, useChangeLog, type ShiptoMode } from "./changeLogStore";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 import { lockMessage, useBulkLock } from "./bulkRules";
 import { BannerInline } from "@/components/ui/banner";
 import { CATEGORIES } from "./seed";
@@ -38,6 +49,7 @@ import { HUBS } from "./pricingConfig";
 import { APPLIED_LABEL, UNCONFIGURED, customerPricing, historyOf, perGal, type PricingTarget } from "./pricingConfig";
 import { FeeGroups, useFeeLines } from "./FeeApplication";
 import { isCharged, perGallon } from "./fees";
+import { miles } from "./nearestMarket";
 
 /*
   A SHIP-TO'S OR A CUSTOMER'S PRICING, ON THE RECORD SHEET (Yash, 2026-11-17)
@@ -74,6 +86,10 @@ const SOURCES: [Source, string][] = [
   ["hub", "Hub pricing"],
 ];
 const SETTINGS: Setting[] = ["rateType", "market", "adder", "margin", "tax", "fee"];
+/* NEAREST MARKET IS THE FIRST MARKET (Yash, 2026-12-03) — with the tenant
+   setting on, a customer's Market list always opens on it; any other market
+   is one market every ship-to inherits. */
+const NEAREST = "Nearest market";
 
 type Draft = Record<Setting, string[]>;
 const emptyDraft = (): Draft => ({ rateType: [], market: [], adder: [], margin: [], tax: [], fee: [] });
@@ -145,7 +161,12 @@ function PricingSheetBody({
   });
   const read = (s: Setting) => (found.record && found.configured ? readSetting(found.record, s, ents).ids : []);
   const [draft, setDraft] = React.useState<Draft>(() => {
-    if (!found.configured) return DRAFTS.get(keyOf(target)) ?? emptyDraft();
+    if (!found.configured) {
+      /* A market the lookup already gave an unpriced ship-to shows in the form. */
+      const d = DRAFTS.get(keyOf(target)) ?? emptyDraft();
+      const m = target.kind === "row" ? log.rows.find((r) => r.id === target.rowId)?.market : "";
+      return m && !d.market.length ? { ...d, market: [m] } : d;
+    }
     const d = emptyDraft();
     for (const s of SETTINGS) d[s] = read(s);
     return d;
@@ -198,7 +219,7 @@ function PricingSheetBody({
 
   const missing = [
     !draft.rateType.length && { key: "rateType", label: "Choose a rate type", target: "pricing-details" },
-    !draft.market.length && { key: "market", label: "Choose a market", target: "pricing-details" },
+    !draft.market.length && !(target.kind === "customer" && modeOf(target.customerId, log) === "nearest") && { key: "market", label: "Choose a market", target: "pricing-details" },
   ].filter(Boolean) as { key: string; label: string; target: string }[];
 
   const configure = () => {
@@ -214,6 +235,8 @@ function PricingSheetBody({
       configure: true,
       customer: customerId && !found.customerRows.length ? { id: customerId, before: null, after: { ...withDraft(sample, draft), configured: true, applied: "customer" } } : undefined,
     });
+    /* A CUSTOMER'S PRICING REACHES ITS UNPRICED SHIP-TOS (Yash, 2026-12-02). */
+    if (customerId) inheritUnpriced(customerId);
     DRAFTS.delete(keyOf(target));
     setConfigured(true);
     toast.success(`Pricing configured${id ? ` · ${id}` : ""}`);
@@ -229,13 +252,38 @@ function PricingSheetBody({
   const feeLines = useFeeLines(configured ? feeTarget : null);
   const feePerGal = feeLines.filter((l) => !l.removed && isCharged(l.fee)).reduce((t, l) => t + perGallon(l.fee), 0);
   const part = (s: Setting) => (s === "fee" ? feePerGal : readSetting(now, s, ents).value);
-  const base = isRow ? sample.base : null;
+  /* No rate type, no base price. */
+  const base = isRow && now.rateType ? sample.base : null;
   const effective = (base ?? 0) + part("margin") + part("fee") + part("tax") + part("adder") - now.discount;
 
   const names = (s: Setting) => log.changes && [...ents.values()].filter((e) => e.setting === s);
   const nameOf = (id: string) => ents.get(id)?.name ?? "";
   const idOf = (s: Setting, name: string) => names(s).find((e) => e.name === name)?.id ?? "";
   const history = historyOf(log.changes, target);
+  /* THE NEAREST MARKET ON TOP (Yash, 2026-12-02) — on a ship-to's pricing the
+     market list opens nearest first, each with its road miles, whatever the
+     customer's ship-to pricing. */
+  const ranked = React.useMemo(
+    () => (isRow && live ? nearestFrom(shiptoPoint(live.shiptoId, log), { entities: log.entities, meta: log.meta }) : []),
+    [isRow, live?.shiptoId, log.points, log.entities, log.meta] // eslint-disable-line react-hooks/exhaustive-deps
+  );
+  const via = isRow ? log.marketVia[target.rowId] : undefined;
+  const nearestCustomer = isRow && !!live && modeOf(live.customerId, log) === "nearest";
+  /* The market the lookup picked reads "San Antonio (selected via nearest market)". */
+  const picked = via?.by === "system" ? live?.market : undefined;
+  const optionsOf = (s: Setting) => {
+    if (s !== "market" || !ranked.length) return names(s).map((e) => e.name);
+    const near = new Set(ranked.map((c) => c.id));
+    return [
+      ...ranked.map((c, i) => ({
+        value: nameOf(c.id),
+        label: c.id === picked && draft.market[0] === picked ? `${nameOf(c.id)} (selected via nearest market)` : undefined,
+        /* The first is the nearest — picking it hands the market back to the lookup. */
+        description: i === 0 && nearestCustomer ? `Nearest market · ${miles(c.miles)}` : miles(c.miles),
+      })),
+      ...names(s).filter((e) => !near.has(e.id)).map((e) => e.name),
+    ];
+  };
 
   /* Customer-only settings and the POC — held on the sheet for now; the
      change log does not record them. */
@@ -246,6 +294,41 @@ function PricingSheetBody({
   const [poc, setPoc] = React.useState("");
   const [deliveryWindow, setWindow] = React.useState({ from: "", to: "" });
   const [creating, setCreating] = React.useState<Setting | null>(null);
+  /* SHIP-TO PRICING — the pick holds at once (autosave); moving the
+     ship-tos already set up is asked after, and logged on its own. */
+  const customerId = isRow ? null : (target as { customerId: string }).customerId;
+  const mode = customerId ? modeOf(customerId, log) : "customer";
+  const [asking, setAsking] = React.useState(false);
+  const [counting, setCounting] = React.useState(false);
+  /** The one market picked over Nearest market — named in the dialog. */
+  const [askMarket, setAskMarket] = React.useState("");
+  const offMode = customerId && asking ? uniq(rowsOffMode(customerId, { rows: log.rows, shiptoMode: log.shiptoMode, marketVia: log.marketVia }).map((r) => r.shiptoId)).length : 0;
+  const pickMode = (m: ShiptoMode, market?: string) => {
+    if (!customerId) return;
+    if (lock) return void toast.warning(lockMessage(lock.name));
+    const sys = setShiptoMode(customerId, m, market);
+    if (rowsOffMode(customerId).length) {
+      /* THE COUNT CAN TAKE A MOMENT on thousands of ship-tos — the dialog
+         opens at once and fills in when it is in. */
+      setCounting(true);
+      setAsking(true);
+      window.setTimeout(() => setCounting(false), 900);
+    } else toast.success(`Market: ${m === "nearest" ? NEAREST : nameOf(draft.market[0] ?? "")}${sys ? ` · ${sys}` : ""}`);
+  };
+  /** The customer's Market field: Nearest market on top, then the markets. */
+  const marketValue = mode === "nearest" ? NEAREST : nameOf(draft.market[0] ?? "");
+  const pickMarket = (v: string) => {
+    if (v === NEAREST) return pickMode("nearest");
+    setDraft((d) => ({ ...d, market: [idOf("market", v)].filter(Boolean) }));
+    if (mode === "nearest") {
+      setAskMarket(v);
+      pickMode("customer", idOf("market", v));
+    }
+  };
+  /* THE IMPACT — how many ship-tos the customer's market reaches. */
+  const reach = customerId && mode === "customer" ? uniq(log.rows.filter((r) => found.customerRows.includes(r.id)).map((r) => r.shiptoId)).length : 0;
+  const allShiptos = customerId ? uniq(log.rows.filter((r) => r.customerId === customerId).map((r) => r.shiptoId)).length : 0;
+  const nearestOption = { value: NEAREST, description: `${plural(allShiptos, "ship-to")} each get the market closest to their location` };
   /* MARGINS BY HUB — a customer priced from hubs sets margins per hub. */
   const [hubPicks, setHubPicks] = React.useState<Record<string, { margin: string[] }>>({});
   const [hubQuery, setHubQuery] = React.useState("");
@@ -320,19 +403,30 @@ function PricingSheetBody({
         <div className="flex min-w-0 flex-col gap-10">
           <SheetSection title="Details" id="pricing-details">
             <div className="grid grid-cols-2 gap-4">
-              {(["rateType", "market"] as const).map((s) => (
-                <SheetField key={s} label={SETTING_LABEL[s]} required>
-                  <Combobox
-                    value={nameOf(draft[s][0] ?? "")}
-                    options={names(s).map((e) => e.name)}
-                    placeholder={`Select ${SETTING_LABEL[s].toLowerCase()}`}
-                    searchPlaceholder={`Search ${SETTING_LABEL[s].toLowerCase()}s…`}
-                    onValueChange={(v) => setDraft((d) => ({ ...d, [s]: [idOf(s, v)].filter(Boolean) }))}
-                    aria-label={SETTING_LABEL[s]}
-                    className="w-full"
-                  />
-                </SheetField>
-              ))}
+              {(["rateType", "market"] as const).map((s) => {
+                const customerMarket = s === "market" && !isRow;
+                return (
+                  <SheetField key={s} label={SETTING_LABEL[s]} required>
+                    <Combobox
+                      value={customerMarket ? marketValue : nameOf(draft[s][0] ?? "")}
+                      options={customerMarket && log.nearestOn ? [nearestOption, ...optionsOf(s)] : optionsOf(s)}
+                      placeholder={`Select ${SETTING_LABEL[s].toLowerCase()}`}
+                      searchPlaceholder={`Search ${SETTING_LABEL[s].toLowerCase()}s…`}
+                      onValueChange={customerMarket ? pickMarket : (v) => setDraft((d) => ({ ...d, [s]: [idOf(s, v)].filter(Boolean) }))}
+                      aria-label={SETTING_LABEL[s]}
+                      className="w-full"
+                    />
+                    {/* WHERE THE MARKET CAME FROM — a state line under the field
+                        (ux §helper text: "a value came from somewhere the reader
+                        did not put it"); the runner-up behind the info icon. */}
+                    {/* (Yash, 2026-12-02) the customer's setting picked it — say so;
+                        a market changed by hand offers the way back instead. */}
+                    {customerMarket && reach > 0 && (
+                      <span className="text-xs text-muted-foreground">{`Inherited by ${plural(reach, "ship-to")}`}</span>
+                    )}
+                  </SheetField>
+                );
+              })}
             </div>
             {!isRow && (
               <>
@@ -476,6 +570,42 @@ function PricingSheetBody({
           />
         </SheetRail>
       </div>
+      <AlertDialog open={asking && offMode > 0} onOpenChange={(o) => !o && setAsking(false)}>
+        <AlertDialogContent>
+          {/* THE SAFE CHOICE LEADS (Yash, 2026-12-03) — New & unconfigured is the
+              primary; taking the existing ship-tos along is the other. */}
+          <AlertDialogHeader>
+            <AlertDialogTitle>{mode === "nearest" ? "Who should get the nearest market?" : `Who should use ${askMarket || nameOf(draft.market[0] ?? "")}?`}</AlertDialogTitle>
+            <AlertDialogDescription>
+              {counting ? (
+                <span className="flex items-center gap-2">
+                  <Spinner className="size-4" />
+                  Counting ship-tos…
+                </span>
+              ) : mode === "nearest" ? (
+                `New and unconfigured ship-tos will use their nearest market. ${plural(offMode, "existing ship-to already has", "existing ship-tos already have")} a market. Do you want to update ${offMode === 1 ? "it" : "those"} to the nearest market too?`
+              ) : (
+                `New and unconfigured ship-tos will use ${askMarket || nameOf(draft.market[0] ?? "")}. ${plural(offMode, "existing ship-to already has", "existing ship-tos already have")} a market.`
+              )}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel
+              disabled={counting}
+              onClick={() => {
+                if (!customerId) return;
+                const id = moveExisting(customerId);
+                toast.success(`${plural(offMode, "ship-to")} updated${id ? ` · ${id}` : ""}`);
+              }}
+            >
+              {counting ? "Include existing" : mode === "nearest" ? `Update all ${plural(offMode, "ship-to")}` : `Include ${offMode} existing`}
+            </AlertDialogCancel>
+            <AlertDialogAction disabled={counting} onClick={() => setAsking(false)}>
+              {mode === "nearest" ? "New & unconfigured only" : "New & unconfigured"}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
       <NewEntitySheet
         setting={creating}
         onClose={() => setCreating(null)}

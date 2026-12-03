@@ -67,6 +67,7 @@ const CHANNEL: Record<ChangeRecord["source"], string> = {
   customer: "UI",
   setup: "UI",
   import: "Bulk upload",
+  system: "System",
 };
 import { fitColumns } from "./fitColumns";
 import { ChangeText } from "./ChangeText";

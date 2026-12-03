@@ -47,6 +47,7 @@ export function LocationMap({
   onConfirm,
   onAssetMove,
   onPress,
+  address,
   className,
 }: {
   /** The site's confirmed place — the dark pin. */
@@ -62,6 +63,13 @@ export function LocationMap({
    */
   onPress?: (lat: number, lng: number) => void;
   onAssetMove: (key: string, lat: number, lng: number) => void;
+  /**
+   * ONE BOX FOR THE ADDRESS (Yash, 2026-12-02) — given, the map's search is
+   * the address field: it opens on the confirmed address and shows each one
+   * confirmed. Left off, the search clears as before (the portal's sheet has
+   * its own address fields).
+   */
+  address?: string;
   className?: string;
 }) {
   const box = React.useRef<HTMLDivElement>(null);
@@ -71,7 +79,7 @@ export function LocationMap({
   });
   const [pending, setPending] = React.useState<PlaceAddress | null>(null);
   const [resolving, setResolving] = React.useState(false);
-  const [query, setQuery] = React.useState("");
+  const [query, setQuery] = React.useState(address ?? "");
   const [results, setResults] = React.useState<NominatimPlace[]>([]);
   const [searching, setSearching] = React.useState(false);
   const [offline, setOffline] = React.useState(false);
@@ -187,7 +195,13 @@ export function LocationMap({
 
   /* SEARCH, DEBOUNCED — five places at most. A picked place's name in the
      box is not a new search. */
-  const picked = React.useRef<string | null>(null);
+  const picked = React.useRef<string | null>(address?.trim() || null);
+  React.useEffect(() => {
+    if (address === undefined) return;
+    picked.current = address.trim();
+    setQuery(address);
+    setResults([]);
+  }, [address]);
   React.useEffect(() => {
     const q = query.trim();
     if (q === picked.current) return;

@@ -52,6 +52,7 @@ import {
 } from "./changeLogStore";
 import { fitColumns } from "./fitColumns";
 import { HUBS, perGal } from "./pricingConfig";
+import { LocationMap } from "../../customer-portal/LocationMap";
 import { CATEGORIES, PRODUCTS } from "./seed";
 
 /*
@@ -89,7 +90,7 @@ const COLUMNS: Record<Kind, ListColumn<K>[]> = {
   ],
   market: [
     { key: "name", label: "Market", width: 180, sortable: true },
-    { key: "address", label: "Market address", width: 240, sortable: true },
+    { key: "address", label: "Location", width: 260, sortable: true },
     { key: "hubs", label: "Hubs", width: 200, sortable: true },
     { key: "status", label: "Status", width: 120, sortable: true },
     { key: "actions", label: "", width: 44 },
@@ -106,6 +107,9 @@ const COLUMNS: Record<Kind, ListColumn<K>[]> = {
 };
 
 const statusText = (m: SetupMeta) => (m.active ? "Active" : "Deactivated");
+/* A MARKET WITHOUT A LOCATION IS NEVER PICKED by the nearest-market lookup
+   (Yash, 2026-12-02) — the Location filter finds them. */
+const locationSet = (m: SetupMeta) => (m.point ? "Set" : "Not set");
 const rateText = (e: Entity, m: SetupMeta) =>
   m.rateKind === "volume"
     ? `${m.tiers?.length ?? 0} tiers`
@@ -156,12 +160,15 @@ function SetupScreen({ kind }: { kind: Kind }) {
     () => fitColumns(COLUMNS[kind], rows.slice(0, 25), (e, key) => [cellText(e, metaOf(e, log.meta), key)], ["status"]),
     [rows, log.meta, kind]
   );
-  const facetKeys: K[] = kind === "margin" ? ["status", "type", "applies"] : kind === "rateType" ? ["status", "todays"] : ["status"];
+  const facetKeys: K[] = kind === "margin" ? ["status", "type", "applies"] : kind === "rateType" ? ["status", "todays"] : ["status", "address"];
+  const facetOf = (e: Entity, key: K) => (key === "address" ? locationSet(meta(e)) : cellText(e, meta(e), key));
   const facets: ListFacet[] = facetKeys.map((key) => ({
     key,
     label: COLUMNS[kind].find((c) => c.key === key)!.label,
-    options: [...new Set(rows.map((e) => cellText(e, meta(e), key)))].sort(),
+    options: [...new Set(rows.map((e) => facetOf(e, key)))].sort(),
   }));
+  /* WHO USES A MARKET — what deactivating it reaches. */
+  const shiptosOn = (id: string) => new Set(log.rows.filter((r) => r.configured && r.market === id).map((r) => r.shiptoId)).size;
 
   return (
     <>
@@ -214,7 +221,7 @@ function SetupScreen({ kind }: { kind: Kind }) {
           );
         }}
         facets={facets}
-        facetValues={(e, f) => [cellText(e, meta(e), f as K)]}
+        facetValues={(e, f) => [facetOf(e, f as K)]}
         storageKey={`pricing-setup-${kind}`}
         noun={k.many}
         nounOne={k.noun}
@@ -242,6 +249,7 @@ function SetupScreen({ kind }: { kind: Kind }) {
       <DeactivateDialog
         kind={kind}
         name={deactivating?.name ?? ""}
+        shiptos={kind === "market" && deactivating ? shiptosOn(deactivating.id) : 0}
         open={!!deactivating}
         onClose={() => setDeactivating(null)}
         onConfirm={() => {
@@ -267,7 +275,7 @@ const blankMeta = (kind: Kind): SetupMeta =>
   kind === "rateType"
     ? { active: true, showInTodays: true }
     : kind === "market"
-      ? { active: true, address: "", hubs: [] }
+      ? { active: true, address: "", point: null, hubs: [] }
       : { active: true, appliesTo: "all", rateKind: "fixed", unit: "$/gal", tiers: [{ from: 0, to: null, rate: 0 }], productRows: [] };
 
 const list = (xs: string[] | undefined) => (xs?.length ? xs.join(", ") : "none");
@@ -282,7 +290,8 @@ function diffOf(a: Draft, b: Draft): string[] {
   const m1 = b.meta;
   if (m0.active !== m1.active) out.push(m1.active ? "Activated" : "Deactivated");
   if (m0.showInTodays !== m1.showInTodays) out.push(`Today's pricing: ${m1.showInTodays ? "shown" : "hidden"}`);
-  if ((m0.address ?? "") !== (m1.address ?? "")) out.push(`Market address: ${m1.address || "none"}`);
+  if ((m0.address ?? "") !== (m1.address ?? "") || JSON.stringify(m0.point ?? null) !== JSON.stringify(m1.point ?? null))
+    out.push(`Location: ${m1.address || (m1.point ? `${m1.point.lat}, ${m1.point.lng}` : "none")}`);
   if (list(m0.hubs) !== list(m1.hubs)) out.push(`Hubs: ${list(m1.hubs)}`);
   if (m0.appliesTo !== m1.appliesTo) out.push(`Applied to: ${m1.appliesTo === "specific" ? "specific products" : "all products"}`);
   if (m0.rateKind !== m1.rateKind) out.push(`Type: ${m1.rateKind === "volume" ? "volume based" : "fixed"}`);
@@ -306,7 +315,8 @@ function fieldsOf(a: Draft, b: Draft): { field: SetupField; from: string; to: st
   const out: { field: SetupField; from: string; to: string }[] = [];
   if (a.name.trim() !== b.name.trim()) out.push({ field: "name", from: a.name.trim(), to: b.name.trim() });
   if (a.desc !== b.desc) out.push({ field: "desc", from: a.desc, to: b.desc });
-  if ((a.meta.address ?? "") !== (b.meta.address ?? "")) out.push({ field: "address", from: a.meta.address ?? "", to: b.meta.address ?? "" });
+  if ((a.meta.address ?? "") !== (b.meta.address ?? "") || JSON.stringify(a.meta.point ?? null) !== JSON.stringify(b.meta.point ?? null))
+    out.push({ field: "address", from: placeText(a.meta), to: placeText(b.meta) });
   if (list(a.meta.hubs) !== list(b.meta.hubs)) out.push({ field: "hubs", from: list(a.meta.hubs), to: list(b.meta.hubs) });
   if (!!a.meta.showInTodays !== !!b.meta.showInTodays)
     out.push({ field: "todays", from: a.meta.showInTodays ? "Shown" : "Hidden", to: b.meta.showInTodays ? "Shown" : "Hidden" });
@@ -315,6 +325,7 @@ function fieldsOf(a: Draft, b: Draft): { field: SetupField; from: string; to: st
 }
 
 const ISO = (t: number) => new Date(t).toISOString();
+const placeText = (m: SetupMeta) => m.address || (m.point ? `${m.point.lat}, ${m.point.lng}` : "");
 
 function SetupSheet({
   kind,
@@ -414,8 +425,26 @@ function SetupSheet({
         )}
         {kind === "market" && (
           <>
-            <SheetField label="Market address">
-              <Input value={d.meta.address ?? ""} onChange={(e) => setMeta({ address: e.target.value })} placeholder="Start typing an address" />
+            {/* THE MARKET'S LOCATION (Yash, 2026-12-02) — found on the map by
+                search or a press, then confirmed; the nearest-market lookup
+                measures from this pin. The ship-to sheet's map, reused. */}
+            <SheetField label="Location">
+              <div className="flex flex-col gap-2">
+                <LocationMap
+                  className="h-72"
+                  address={d.meta.address ?? ""}
+                  location={d.meta.point ?? null}
+                  geofence={null}
+                  assets={[]}
+                  onAssetMove={() => {}}
+                  onConfirm={(p) =>
+                    setMeta({
+                      point: { lat: Number(p.lat.toFixed(6)), lng: Number(p.lng.toFixed(6)) },
+                      address: [p.street, p.city, p.state].filter(Boolean).join(", ") || d.meta.address || "",
+                    })
+                  }
+                />
+              </div>
             </SheetField>
             <SheetField label="Hubs">
               <TokenMultiSelect options={HUBS} value={d.meta.hubs ?? []} onChange={(hubs) => setMeta({ hubs })} addLabel="Add hubs" searchPlaceholder="Search hubs…" />
@@ -474,7 +503,11 @@ function SetupSheet({
           </SheetRail>
         </div>
       )}
-      <DeactivateDialog kind={kind} name={d.name} open={confirmOff} onClose={() => setConfirmOff(false)} onConfirm={() => setMeta({ active: false })} />
+      <DeactivateDialog
+        kind={kind}
+        name={d.name}
+        shiptos={kind === "market" && id ? new Set(log.rows.filter((r) => r.configured && r.market === id).map((r) => r.shiptoId)).size : 0}
+        open={confirmOff} onClose={() => setConfirmOff(false)} onConfirm={() => setMeta({ active: false })} />
     </RecordSheet>
   );
 }
@@ -749,14 +782,31 @@ function activityOf(id: string, changes: ChangeRecord[], audit: SetupAudit[] | u
 
 /** DEACTIVATE ASKS FIRST — a margin, rate type or market in use stops being
  *  offered for new pricing. Activate does not ask. */
-function DeactivateDialog({ kind, name, open, onClose, onConfirm }: { kind: Kind; name: string; open: boolean; onClose: () => void; onConfirm: () => void }) {
+function DeactivateDialog({
+  kind,
+  name,
+  shiptos = 0,
+  open,
+  onClose,
+  onConfirm,
+}: {
+  kind: Kind;
+  name: string;
+  /** A market: the ship-tos priced on it — the consequence, said before (Yash, 2026-12-02). */
+  shiptos?: number;
+  open: boolean;
+  onClose: () => void;
+  onConfirm: () => void;
+}) {
   return (
     <AlertDialog open={open} onOpenChange={(o) => !o && onClose()}>
       <AlertDialogContent>
         <AlertDialogHeader>
           <AlertDialogTitle>Deactivate {name}?</AlertDialogTitle>
           <AlertDialogDescription>
-            It can no longer be picked for new pricing. Prices that use it keep it until they are changed. You can activate the {KIND[kind].noun} again at any time.
+            {shiptos > 0
+              ? `${plural(shiptos, "ship-to")} use ${name}. They keep it until their market is changed, and Ship-to configuration flags them. It can no longer be picked for new pricing or by the nearest-market lookup.`
+              : `It can no longer be picked for new pricing. Prices that use it keep it until they are changed. You can activate the ${KIND[kind].noun} again at any time.`}
           </AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>

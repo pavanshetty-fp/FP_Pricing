@@ -5,6 +5,7 @@ import {
   NOW,
   buildSeed,
   ordersFor,
+  plural,
   project,
   recordTitle,
   undoProjection,
@@ -21,6 +22,8 @@ import {
   type Entity,
   type EntityMap,
 } from "./changeLog";
+import { registerVolume, shiptoOf, type ShipTo } from "./seed";
+import { MARKET_POINT, cityOfMarket, rankMarkets, townPoint, type Candidate, type Point } from "./nearestMarket";
 
 /*
   THE CHANGE LOG, ONE STORE FOR EVERY PRICING PAGE (Yash, 2026-11-16).
@@ -48,8 +51,26 @@ interface State {
    *  histories read one log. Rebuilt whenever the fee store changes. */
   feeChanges: ChangeRecord[];
   feeEnts: Entity[];
+  /** NEAREST MARKET (Yash, 2026-12-02) — how each customer's ship-tos are
+   *  priced (default Customer pricing), where each row's market came from,
+   *  and the places of ship-tos added here. */
+  shiptoMode: Record<string, ShiptoMode>;
+  /** Tenant setting: nearest market selection for ship-tos (Settings › Pricing). */
+  nearestOn: boolean;
+  marketVia: Record<string, MarketVia>;
+  points: Record<string, Point>;
   tick: number;
 }
+
+/** A customer's ship-to pricing — one of three (PM, 2026-12-02). */
+/* THE CUSTOMER'S MARKET: one market, or each ship-to's nearest (Yash,
+   2026-12-02 — the choice lives in the Market field). Hub pricing stays the
+   margin source's. */
+/** Where a customer's ship-tos take their market from (PM, 2026-12-02). */
+export type ShiptoMode = "customer" | "nearest";
+export const MODE_LABEL: Record<ShiptoMode, string> = { customer: "Customer pricing", nearest: "Nearest market" };
+/** Where a row's market came from: the system's lookup, or a person. */
+export type MarketVia = { by: "system"; miles: number; next?: Candidate } | { by: "manual"; who: string };
 
 export interface SetupAudit {
   session: string;
@@ -87,6 +108,8 @@ export interface SetupMeta {
   showInTodays?: boolean;
   /** Market. */
   address?: string;
+  /** Market: its location — the nearest-market lookup skips a market without one. */
+  point?: Point | null;
   hubs?: string[];
   /** Margin. */
   appliesTo?: "all" | "specific";
@@ -107,7 +130,7 @@ const SEED_META = (): Record<string, SetupMeta> => {
   }
   return out;
 };
-let state: State = { rows: SEED.rows, entities: SEED.entities, changes: SEED.changes, customerOwn: {}, meta: {}, audit: seedAudit(SEED.entities, SEED.changes), feeChanges: [], feeEnts: [], tick: 0 };
+let state: State = { rows: SEED.rows, entities: SEED.entities, changes: SEED.changes, customerOwn: {}, meta: {}, audit: seedAudit(SEED.entities, SEED.changes), feeChanges: [], feeEnts: [], shiptoMode: {}, nearestOn: true, marketVia: {}, points: {}, tick: 0 };
 const listeners = new Set<() => void>();
 const set = (next: Partial<State>) => {
   state = { ...state, ...next };
@@ -242,7 +265,15 @@ export function savePricing(opts: {
   const ownMoved = !!opts.customer && JSON.stringify(opts.customer.before) !== JSON.stringify(opts.customer.after);
   const without = s.changes.filter((c) => c.id !== opts.changeId);
   if (proj.lines.length === 0 && !ownMoved) {
-    set({ rows: rows0, changes: without, customerOwn: own });
+    /* Picked back to where it started: a nearest market is the lookup's again. */
+    const via = { ...s.marketVia };
+    if (opts.source === "shiptoInline")
+      for (const r of opts.baseline) {
+        const row = rows0.find((x) => x.id === r.id);
+        const near = row && modeOf(row.customerId, s) === "nearest" ? nearestFrom(shiptoPoint(row.shiptoId, s), s) : [];
+        if (via[r.id]?.by === "manual" && near[0]?.id === row!.market) via[r.id] = { by: "system", miles: near[0].miles, next: near[1] };
+      }
+    set({ rows: rows0, changes: without, customerOwn: own, marketVia: via });
     return null;
   }
   const id = opts.changeId ?? nextId(s);
@@ -273,12 +304,29 @@ export function savePricing(opts: {
     configures: opts.configure || undefined,
     customerId: opts.customer?.id,
   };
-  set({ rows, changes: [rec, ...without], customerOwn: own, tick: prev ? s.tick : s.tick + 1 });
+  /* A MARKET PICKED BY HAND WINS (Yash, 2026-12-02) — the lookup never
+     overwrites it; only Reset to default hands it back. */
+  const marketVia = { ...s.marketVia };
+  if (opts.source === "shiptoInline")
+    /* Every row this sheet edits — a pick back to where it started leaves no line. */
+    for (const l of [...proj.lines.filter((x) => x.setting === "market"), ...opts.baseline.map((r) => ({ rowId: r.id, setting: "baseline" as const }))]) {
+      if (l.setting === "baseline" && !(marketVia[l.rowId]?.by === "manual" && !proj.lines.some((x) => x.rowId === l.rowId && x.setting === "market"))) continue;
+      /* PICKING THE NEAREST MARKET BACK (Yash, 2026-12-03) — the lookup's
+         again, not a hand pick: the dropdown is the reset. */
+      const row = rows.find((r) => r.id === l.rowId);
+      const near = row && modeOf(row.customerId, s) === "nearest" ? nearestFrom(shiptoPoint(row.shiptoId, s), s) : [];
+      if (near[0] && near[0].id === row!.market) marketVia[l.rowId] = { by: "system", miles: near[0].miles, next: near[1] };
+      else if (l.setting !== "baseline") marketVia[l.rowId] = { by: "manual", who: CURRENT_USER };
+    }
+  set({ rows, changes: [rec, ...without], customerOwn: own, marketVia, tick: prev ? s.tick : s.tick + 1 });
   return id;
 }
 
 /** Rows put to given states, logged as one change (a reset or a rollback). */
-function writeStates(targets: Map<string, ConfigRow>, meta: { source: Source; resets?: boolean; rollbackOf?: string; customerId?: string }): string | null {
+function writeStates(
+  targets: Map<string, ConfigRow>,
+  meta: { source: Source; resets?: boolean; rollbackOf?: string; customerId?: string; by?: string; note?: string; configures?: boolean; marketVia?: Record<string, MarketVia> }
+): string | null {
   const s = state;
   const ents = entityMapOf(s);
   const proj = stateProjection(s.rows, targets, ents);
@@ -301,10 +349,10 @@ function writeStates(targets: Map<string, ConfigRow>, meta: { source: Source; re
   const rows = s.rows.map((r) => proj.next.get(r.id) ?? r);
   const rec: ChangeRecord = {
     id,
-    title: meta.resets ? "Reset to customer pricing" : `Rollback of ${meta.rollbackOf}`,
+    title: meta.note ?? (meta.resets ? "Reset to customer pricing" : `Rollback of ${meta.rollbackOf}`),
     edits,
     source: meta.source,
-    by: CURRENT_USER,
+    by: meta.by ?? CURRENT_USER,
     madeAt: t,
     effectiveAt: t,
     status: "applied",
@@ -314,8 +362,10 @@ function writeStates(targets: Map<string, ConfigRow>, meta: { source: Source; re
     resets: meta.resets,
     rollbackOf: meta.rollbackOf,
     customerId: meta.customerId,
+    note: meta.note,
+    configures: meta.configures,
   };
-  set({ rows, changes: [rec, ...s.changes], tick: s.tick + 1 });
+  set({ rows, changes: [rec, ...s.changes], marketVia: meta.marketVia ?? s.marketVia, tick: s.tick + 1 });
   return id;
 }
 
@@ -331,7 +381,9 @@ export function resetToCustomer(rowId: string): string | null {
   const rec = row && customerRecordFor(s.rows, s.customerOwn, row);
   if (!row || !rec) return null;
   const target: ConfigRow = { ...row, rateType: rec.rateType, market: rec.market, margins: rec.margins, fees: rec.fees, taxes: rec.taxes, adders: rec.adders, applied: "customer", configured: true };
-  return writeStates(new Map([[row.id, target]]), { source: "shiptoInline", resets: true });
+  const marketVia = { ...s.marketVia };
+  delete marketVia[row.id];
+  return writeStates(new Map([[row.id, target]]), { source: "shiptoInline", resets: true, marketVia });
 }
 
 /** The changes on these rows that can be rolled back, newest first. */
@@ -438,7 +490,7 @@ export function rollbackSetup(id: string): boolean {
   return true;
 }
 
-const MARKET_STATE: Record<string, string> = { Houston: "TX", Austin: "TX", Midland: "TX", Beaumont: "TX", "Lake Charles": "LA", "Baton Rouge": "LA", Shreveport: "LA", Greenville: "MS", Mobile: "AL" };
+const MARKET_STATE: Record<string, string> = { Houston: "TX", Austin: "TX", Midland: "TX", Beaumont: "TX", "Lake Charles": "LA", "Baton Rouge": "LA", Shreveport: "LA", Greenville: "MS", Mobile: "AL", "San Antonio": "TX", "El Paso": "TX", Lubbock: "TX", "Corpus Christi": "TX" };
 function h01(str: string) {
   let h = 2166136261;
   for (let i = 0; i < str.length; i++) h = Math.imul(h ^ str.charCodeAt(i), 16777619);
@@ -446,11 +498,22 @@ function h01(str: string) {
 }
 /** An entity's setup fields — what was saved, else the sample's defaults. */
 export function metaOf(e: Entity, meta: Record<string, SetupMeta>): SetupMeta {
-  if (meta[e.id]) return meta[e.id];
+  if (meta[e.id]) {
+    const m = meta[e.id];
+    /* No location saved: the city its name says. */
+    if (e.setting === "market" && !m.point) {
+      const c = cityOfMarket(e.name);
+      if (c) return { ...m, point: c.point, address: m.address || c.address };
+    }
+    return m;
+  }
   /* Every sample record is in use on prices, so it starts active. */
   const active = true;
   if (e.setting === "rateType") return { active, showInTodays: h01(`td${e.id}`) > 0.3 };
-  if (e.setting === "market") return { active, address: `${e.name}, ${MARKET_STATE[e.name] ?? "TX"}, USA`, hubs: [`${e.name} hub`] };
+  if (e.setting === "market") {
+    const point = MARKET_POINT[e.name] ?? cityOfMarket(e.name)?.point ?? null;
+    return { active, address: point ? `${e.name}, ${MARKET_STATE[e.name] ?? "TX"}, USA` : "", point, hubs: [`${e.name} hub`] };
+  }
   if (e.setting === "margin") return { active, appliesTo: "all", rateKind: "fixed", unit: "$/gal" };
   return { active };
 }
@@ -559,6 +622,312 @@ export function logSetup(id: string, session: string, changes: string[], opts: {
   set({ audit: { ...s.audit, [id]: next }, tick: prev ? s.tick : s.tick + 1 });
 }
 
+// ------------------------------------------------------- nearest market --
+
+/** The active markets with a location, nearest first, from a place. */
+export function nearestFrom(at: Point | null, s: Pick<State, "entities" | "meta"> = state): Candidate[] {
+  if (!at) return [];
+  const markets = s.entities
+    .filter((e) => e.setting === "market")
+    .map((e) => ({ e, m: metaOf(e, s.meta) }))
+    .filter((x) => x.m.active)
+    .map((x) => ({ id: x.e.id, point: x.m.point }));
+  return rankMarkets(at, markets);
+}
+/** Where a ship-to is: the place set when it was added, else its town. */
+export const shiptoPoint = (shiptoId: string, s: Pick<State, "points"> = state): Point | null => s.points[shiptoId] ?? townPoint(shiptoOf(shiptoId).address);
+/* Off for the tenant, every customer is on its own market. */
+export const modeOf = (customerId: string, s: Pick<State, "shiptoMode"> = state): ShiptoMode => (state.nearestOn ? s.shiptoMode[customerId] ?? "customer" : "customer");
+
+/** THE TENANT SETTING (Yash, 2026-12-03) — logged like every other change. */
+export function setNearestOn(on: boolean): void {
+  const s = state;
+  if (s.nearestOn === on) return;
+  const t = nowOf(s) + 60_000;
+  const rec: ChangeRecord = {
+    id: nextId(s),
+    title: "Settings",
+    edits: [],
+    source: "customer",
+    by: CURRENT_USER,
+    madeAt: t,
+    effectiveAt: t,
+    status: "applied",
+    noChange: 0,
+    lines: [],
+    orders: [],
+    note: `Nearest market for ship-tos: ${on ? "Off → On" : "On → Off"}`,
+  };
+  set({ nearestOn: on, changes: [rec, ...s.changes], tick: s.tick + 1 });
+}
+
+/** The pricing a customer's new or reset ship-to starts from. */
+function customerDefault(s: State, customerId: string): ConfigRow | null {
+  return (
+    s.customerOwn[customerId] ??
+    s.rows.find((r) => r.customerId === customerId && r.applied === "customer" && r.configured) ??
+    s.rows.find((r) => r.customerId === customerId && r.configured) ??
+    null
+  );
+}
+
+const marketName = (s: State, id: string) => s.entities.find((e) => e.id === id)?.name ?? "";
+/** "Pecos · nearest, 24 mi (next: Midland, 98 mi)" — why the system picked it. */
+const whyText = (s: State, id: string, via: { miles: number; next?: Candidate }) =>
+  `${marketName(s, id)} · nearest, ${via.miles} mi${via.next ? ` (next: ${marketName(s, via.next.id)}, ${via.next.miles} mi)` : ""}`;
+
+/**
+ * THE LOOKUP — each row takes the nearest market to its ship-to; a ship-to
+ * with no place, or no market with a location, keeps its market (the default).
+ * Logged as one change, Made via: System. Rows a person set are left alone
+ * unless `force` (a reset, or moving every ship-to over).
+ */
+function assignNearest(rowIds: string[], opts: { force?: boolean; base?: (r: ConfigRow) => ConfigRow; note?: (n: number, first: string) => string } = {}): string | null {
+  const s = state;
+  const ids = new Set(rowIds);
+  const targets = new Map<string, ConfigRow>();
+  const marketVia = { ...s.marketVia };
+  let first = "";
+  for (const row of s.rows) {
+    if (!ids.has(row.id)) continue;
+    if (!opts.force && s.marketVia[row.id]?.by === "manual") continue;
+    const ranked = nearestFrom(shiptoPoint(row.shiptoId, s), s);
+    const from = opts.base ? opts.base(row) : row;
+    if (!ranked.length) {
+      if (opts.base) targets.set(row.id, from);
+      delete marketVia[row.id];
+      continue;
+    }
+    const via = { by: "system" as const, miles: ranked[0].miles, next: ranked[1] };
+    marketVia[row.id] = via;
+    first ||= whyText(s, ranked[0].id, via);
+    targets.set(row.id, { ...from, market: ranked[0].id, applied: "shipto", configured: from.configured || !!from.rateType });
+  }
+  const n = new Set([...targets.keys()].map((id) => s.rows.find((r) => r.id === id)!.shiptoId)).size;
+  const id = writeStates(targets, {
+    source: "system",
+    by: "System",
+    note: opts.note ? opts.note(n, first) : n === 1 ? `Market assigned: ${first}` : `Nearest market assigned · ${n} ship-tos`,
+    marketVia,
+  });
+  if (!id) set({ marketVia });
+  return id;
+}
+
+/**
+ * RESET TO DEFAULT (Yash, 2026-12-02) — everything goes back to the default
+ * configuration: for a customer on Nearest market, its pricing with the
+ * nearest market, looked up again and logged as System.
+ */
+export function resetToDefault(rowId: string): string | null {
+  const s = state;
+  const row = s.rows.find((r) => r.id === rowId);
+  const rec = row && customerDefault(s, row.customerId);
+  if (!row || !rec) return null;
+  return assignNearest([rowId], {
+    force: true,
+    base: (r) => ({ ...r, rateType: rec.rateType, market: rec.market, margins: rec.margins, fees: rec.fees, taxes: rec.taxes, adders: rec.adders, configured: true }),
+    note: (_n, first) => `Reset to default · Market: ${first || marketName(s, rec.market)}`,
+  });
+}
+
+/**
+ * A CUSTOMER'S MARKET SOURCE (PM, 2026-12-02) — Customer pricing (one
+ * market), Nearest market, or Hub pricing (each hub's own). New ship-tos
+ * follow it from the moment it is picked; logged on the customer. On Nearest
+ * market, ship-tos with no market yet get theirs at once (System).
+ */
+export function setShiptoMode(customerId: string, mode: ShiptoMode, market?: string): string | null {
+  const s = state;
+  const was = modeOf(customerId, s);
+  if (was === mode) return null;
+  const t = nowOf(s) + 60_000;
+  const rec: ChangeRecord = {
+    id: nextId(s),
+    title: "Market",
+    edits: [],
+    source: "customer",
+    by: CURRENT_USER,
+    madeAt: t,
+    effectiveAt: t,
+    status: "applied",
+    noChange: 0,
+    lines: [],
+    orders: [],
+    customerId,
+    note: `Market: ${was === "nearest" ? "Nearest market" : "One market"} → ${mode === "nearest" ? "Nearest market" : "One market"}`,
+  };
+  set({ shiptoMode: { ...s.shiptoMode, [customerId]: mode }, changes: [rec, ...s.changes], tick: s.tick + 1 });
+  if (mode !== "nearest") {
+    /* ONE MARKET AGAIN — unconfigured ship-tos take it at once. */
+    const open = market ? state.rows.filter((r) => r.customerId === customerId && !r.configured && r.market !== market) : [];
+    if (!open.length) return null;
+    const marketVia = { ...state.marketVia };
+    open.forEach((r) => delete marketVia[r.id]);
+    return writeStates(new Map(open.map((r) => [r.id, { ...r, market: market! }])), {
+      source: "customer",
+      customerId,
+      note: `Market: ${marketName(state, market!)} · ${plural(new Set(open.map((r) => r.shiptoId)).size, "unconfigured ship-to")}`,
+      marketVia,
+    });
+  }
+  const empty = state.rows.filter((r) => r.customerId === customerId && !r.market);
+  if (!empty.length) return null;
+  const n = new Set(empty.map((r) => r.shiptoId)).size;
+  return assignNearest(
+    empty.map((r) => r.id),
+    { note: (k, first) => (k === 1 ? `Market assigned: ${first}` : `Nearest market assigned · ${plural(n, "ship-to")}`) }
+  );
+}
+
+/** The customer's priced rows not on its ship-to pricing yet. */
+export function rowsOffMode(customerId: string, s: Pick<State, "rows" | "shiptoMode" | "marketVia"> = state): ConfigRow[] {
+  const mode = modeOf(customerId, s);
+  return s.rows.filter(
+    (r) =>
+      r.customerId === customerId &&
+      r.configured &&
+      /* A market set by hand stays — a manual change is never overwritten. */
+      (mode === "nearest" ? !s.marketVia[r.id] : r.applied !== "customer")
+  );
+}
+
+/** MOVE THE EXISTING SHIP-TOS onto the customer's ship-to pricing — asked
+ *  after the setting changes; they stay as they are unless moved. */
+export function moveExisting(customerId: string): string | null {
+  const mode = modeOf(customerId);
+  const mine = rowsOffMode(customerId);
+  if (!mine.length) return null;
+  const n = new Set(mine.map((r) => r.shiptoId)).size;
+  if (mode === "nearest") return assignNearest(mine.map((r) => r.id), { note: () => `Nearest market assigned · ${plural(n, "ship-to")}` });
+  const d = customerDefault(state, customerId);
+  if (!d) return null;
+  const targets = new Map(
+    mine.map((r) => [r.id, { ...r, rateType: d.rateType, market: d.market, margins: d.margins, fees: d.fees, taxes: d.taxes, adders: d.adders, applied: "customer" as const }])
+  );
+  const marketVia = { ...state.marketVia };
+  mine.forEach((r) => delete marketVia[r.id]);
+  return writeStates(targets, { source: "customer", customerId, note: `Moved to ${MODE_LABEL[mode].toLowerCase()} · ${plural(n, "ship-to")}`, marketVia });
+}
+
+/** RESET TO NEAREST MARKET — a market changed by hand goes back to the lookup's. */
+export function resetToNearest(rowId: string): string | null {
+  const row = state.rows.find((r) => r.id === rowId);
+  if (!row) return null;
+  assignNearest([rowId], { force: true, note: (_n, first) => `Reset to nearest market · ${first}` });
+  return state.rows.find((r) => r.id === rowId)?.market ?? null;
+}
+
+/**
+ * A CUSTOMER'S PRICING REACHES ITS UNPRICED SHIP-TOS (Yash, 2026-12-02) —
+ * when a customer is configured, every ship-to not priced yet inherits it.
+ * A market the nearest-market lookup gave stays (the ship-to keeps its own).
+ */
+export function inheritUnpriced(customerId: string): string | null {
+  const s = state;
+  const d = customerDefault(s, customerId);
+  if (!d) return null;
+  const mine = s.rows.filter((r) => r.customerId === customerId && !r.configured);
+  if (!mine.length) return null;
+  const targets = new Map(
+    mine.map((r) => {
+      const keep = !!s.marketVia[r.id] && !!r.market;
+      return [r.id, { ...r, rateType: d.rateType, market: keep ? r.market : d.market, margins: d.margins, fees: d.fees, taxes: d.taxes, adders: d.adders, applied: keep ? ("shipto" as const) : ("customer" as const), configured: true }];
+    })
+  );
+  const n = new Set(mine.map((r) => r.shiptoId)).size;
+  return writeStates(targets, { source: "customer", customerId, configures: true, note: `Customer pricing inherited · ${plural(n, "ship-to")}` });
+}
+
+export interface NewShipto {
+  customerId: string;
+  name: string;
+  address: string;
+  point: Point | null;
+  products: string[];
+  /** Markets picked by hand in the form, by product. */
+  markets: Record<string, string>;
+}
+
+/**
+ * ADD A SHIP-TO (Yash, 2026-12-02) — the live form's Pricing Setup, on the
+ * customer's market: one market inherits it, Nearest market looks the
+ * market up (logged as
+ * System). A market picked by hand in the form is the person's.
+ */
+export function addShipto(n: NewShipto): { shiptoId: string; changeIds: string[] } {
+  const s0 = state;
+  const mode = modeOf(n.customerId, s0);
+  const k = s0.rows.filter((r) => r.customerId === n.customerId).map((r) => r.shiptoId).filter((id, i, a) => a.indexOf(id) === i).length + 1;
+  let sid = `${n.customerId}-n${k}`;
+  for (let i = 2; s0.rows.some((r) => r.shiptoId === sid); i++) sid = `${n.customerId}-n${k}-${i}`;
+  const ship: ShipTo = { id: sid, customerId: n.customerId, name: n.name, account: "", address: n.address, tz: "CT", isNew: true };
+  registerVolume([], [ship]);
+  const d = customerDefault(s0, n.customerId);
+  const blank = (pid: string): ConfigRow => ({
+    id: `${sid}~${pid}`,
+    customerId: n.customerId,
+    shiptoId: sid,
+    productId: pid,
+    rateType: "",
+    market: "",
+    margins: [],
+    fees: [],
+    taxes: [],
+    adders: [],
+    discount: d?.discount ?? 0,
+    applied: mode === "nearest" ? "shipto" : "customer",
+    configured: false,
+    base: 2.4 + Math.round(h01(`b${sid}${pid}`) * 1100) / 1000,
+  });
+  const blanks = n.products.map(blank);
+  set({ rows: [...s0.rows, ...blanks], points: n.point ? { ...s0.points, [sid]: n.point } : s0.points });
+  const ids: string[] = [];
+  /* A CUSTOMER WITH NOTHING PRICED YET — on Nearest market the new ship-to
+     still gets its market; the rest stays unconfigured. */
+  if (!d) {
+    const hand = Object.keys(n.markets).length;
+    if (hand) {
+      const marketVia = { ...state.marketVia };
+      const t = new Map(blanks.filter((r) => n.markets[r.productId]).map((r) => {
+        marketVia[r.id] = { by: "manual", who: CURRENT_USER };
+        return [r.id, { ...r, market: n.markets[r.productId] }];
+      }));
+      const own = writeStates(t, { source: "shiptoInline", customerId: n.customerId, note: `Ship-to added: ${n.name} · ${MODE_LABEL[mode].toLowerCase()}`, marketVia });
+      if (own) ids.push(own);
+    }
+    if (mode === "nearest") {
+      const sys = assignNearest(blanks.filter((r) => !n.markets[r.productId]).map((r) => r.id));
+      if (sys) ids.push(sys);
+    }
+    return { shiptoId: sid, changeIds: ids };
+  }
+  /* THE PERSON'S CHANGE: the ship-to set up on the customer's pricing. */
+  const marketVia = { ...state.marketVia };
+  const targets = new Map(
+    blanks.map((r) => {
+      const hand = n.markets[r.productId];
+      if (hand) marketVia[r.id] = { by: "manual", who: CURRENT_USER };
+      const market = hand ?? (mode === "customer" ? d.market : "");
+      /* A market picked by hand on a customer-priced ship-to gives it its own pricing. */
+      const applied = hand && mode !== "nearest" ? ("shipto" as const) : r.applied;
+      return [r.id, { ...r, rateType: d.rateType, market, margins: d.margins, fees: d.fees, taxes: d.taxes, adders: d.adders, applied, configured: true }];
+    })
+  );
+  const own = writeStates(targets, { source: "shiptoInline", configures: true, customerId: n.customerId, note: `Ship-to added: ${n.name} · ${MODE_LABEL[mode].toLowerCase()}`, marketVia });
+  if (own) ids.push(own);
+  /* THE SYSTEM'S CHANGE: the nearest market, for every product not picked by hand. */
+  if (mode === "nearest") {
+    const auto = blanks.filter((r) => !n.markets[r.productId]).map((r) => r.id);
+    const sys = auto.length ? assignNearest(auto) : null;
+    if (sys) ids.push(sys);
+    /* NO MARKET FOUND — the row keeps the default: the customer's market. */
+    const left = state.rows.filter((r) => auto.includes(r.id) && !r.market);
+    if (left.length) writeStates(new Map(left.map((r) => [r.id, { ...r, market: d.market }])), { source: "system", by: "System", note: `No market with a location · ${marketName(state, d.market)} kept` });
+  }
+  return { shiptoId: sid, changeIds: ids };
+}
+
 /** The fee rule engine's changes and fee names, mirrored into the log. */
 export function setFeeLog(feeEnts: Entity[], feeChanges: ChangeRecord[]) {
   set({ feeEnts, feeChanges });
@@ -571,8 +940,57 @@ export function useChangeLog() {
   const entityMap = React.useMemo(() => entityMapOf(s), [s.entities, s.feeEnts]); // eslint-disable-line react-hooks/exhaustive-deps
   const latestId = React.useMemo(() => latestIdOf(s.changes), [s.changes]);
   const changes = React.useMemo(() => (s.feeChanges.length ? [...s.changes, ...s.feeChanges] : s.changes), [s.changes, s.feeChanges]);
-  return { changes, rows: s.rows, customerOwn: s.customerOwn, entities: s.entities, meta: s.meta, audit: s.audit, entityMap, latestId, now: nowOf(s) };
+  return {
+    changes,
+    rows: s.rows,
+    customerOwn: s.customerOwn,
+    entities: s.entities,
+    meta: s.meta,
+    audit: s.audit,
+    entityMap,
+    latestId,
+    now: nowOf(s),
+    shiptoMode: s.shiptoMode,
+    nearestOn: s.nearestOn,
+    marketVia: s.marketVia,
+    points: s.points,
+  };
 }
 
 /* Seeded after metaOf and its tables exist. */
 state = { ...state, meta: SEED_META() };
+
+/* HILL COUNTRY BUILDERS IS ON NEAREST MARKET (Yash, 2026-12-02) — jobsites
+   across Austin, Kerrville, Fredericksburg and Boerne, each on the nearest of
+   Austin or San Antonio, looked up when it was added. Its own pricing is the
+   customer record every ship-to started from. One Fredericksburg site was put
+   on Austin by hand. Tejas Waste Services (San Antonio, New Braunfels,
+   Seguin) and South Plains Cotton (Lubbock) are on it too; a ship-to not
+   priced yet still has its market. */
+for (const cid of ["hill-country", "tejas", "south-plains"]) {
+  const s = state;
+  const start = s.rows.find((r) => r.customerId === cid && r.applied === "customer" && r.configured);
+  const marketVia: Record<string, MarketVia> = { ...s.marketVia };
+  let manualDone = false;
+  const rows = s.rows.map((r) => {
+    if (r.customerId !== cid) return r;
+    const ranked = nearestFrom(shiptoPoint(r.shiptoId, s), s);
+    if (!ranked.length) return r;
+    const at = shiptoOf(r.shiptoId).address;
+    if (cid === "hill-country" && !manualDone && at.endsWith("Fredericksburg, TX") && ranked[0].id !== "k-austin") {
+      manualDone = true;
+      const mine = s.rows.filter((x) => x.shiptoId === r.shiptoId).map((x) => x.id);
+      mine.forEach((id) => (marketVia[id] = { by: "manual", who: "Priya Nair" }));
+    }
+    if (marketVia[r.id]?.by === "manual") return { ...r, market: "k-austin", applied: "shipto" as const };
+    marketVia[r.id] = { by: "system", miles: ranked[0].miles, next: ranked[1] };
+    return { ...r, market: ranked[0].id, applied: "shipto" as const };
+  });
+  state = {
+    ...s,
+    rows,
+    marketVia,
+    shiptoMode: { ...s.shiptoMode, [cid]: "nearest" },
+    customerOwn: start ? { ...s.customerOwn, [cid]: start } : s.customerOwn,
+  };
+}

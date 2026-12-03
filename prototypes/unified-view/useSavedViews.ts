@@ -35,6 +35,7 @@ export function useSavedViews<S>({
   apply,
   storageKey,
   restore = true,
+  initialViews,
 }: {
   current: S;
   defaultState: S;
@@ -45,10 +46,12 @@ export function useSavedViews<S>({
   /** False when the visit arrives with its own narrowing (a dashboard drill),
       which then wins over what was left. */
   restore?: boolean;
+  /** Views a list opens with before anyone saves one (Pricing, 2026-12-02). */
+  initialViews?: { id: string; name: string; state: S }[];
 }) {
   const kept = storageKey ? (KEPT.get(storageKey) as Kept<S> | undefined) : undefined;
   const [views, setViews] = React.useState<{ id: string; name: string; state: S }[]>(
-    () => kept?.views ?? []
+    () => kept?.views ?? initialViews ?? []
   );
   const [activeId, setActiveId] = React.useState<string | null>(() => kept?.activeId ?? null);
   const seq = React.useRef(kept?.seq ?? 0);

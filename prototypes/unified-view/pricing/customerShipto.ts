@@ -25,7 +25,7 @@ import { SHIPTOS } from "./seed";
 export const INHERITED_SOURCES: Source[] = ["setup", "customer"];
 export const kindOf = (c: ChangeRecord) => (INHERITED_SOURCES.includes(c.source) ? "Inherited" : "Assignment");
 /** Made outside the Pricing screens — bulk upload and imports. */
-export const OUTSIDE_UI: Source[] = ["import"];
+export const OUTSIDE_UI: Source[] = ["import", "system"];
 
 export interface Scope {
   /** The ship-tos in view, by id. */
@@ -179,6 +179,7 @@ export const METHOD_LABEL: Record<Source, string> = {
   shiptoBulk: "Bulk",
   setup: "Pricing setup",
   import: "Import",
+  system: "System",
 };
 
 export type InsightTheme = "attention" | "activity" | "pattern";

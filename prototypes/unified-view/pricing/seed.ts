@@ -118,6 +118,11 @@ const CUSTOMER_SEED: { id: string; name: string; account: string; sites: number;
   { id: "trinity", name: "Trinity Rail Services", account: "9879325", sites: 135, region: ["Dallas, TX", "Fort Worth, TX", "Ennis, TX"] },
   { id: "vermilion", name: "Vermilion Rice Growers", account: "9879338", sites: 172, region: ["Abbeville, LA", "Kaplan, LA", "Gueydan, LA"] },
   { id: "west-texas-rig", name: "West Texas Rig Services", account: "9879351", sites: 119, region: ["Midland, TX", "Odessa, TX", "Seminole, TX"] },
+  /* THREE NEW ACCOUNTS, NOTHING PRICED YET (Yash, 2026-12-02) — the customer
+     and every ship-to unconfigured, for showing Nearest market fill markets in. */
+  { id: "bluebonnet", name: "Bluebonnet Landscaping", account: "9879364", sites: 7, region: ["New Braunfels, TX", "Austin, TX", "Bryan, TX", "Corpus Christi, TX"] },
+  { id: "gulf-bend", name: "Gulf Bend Marine", account: "9879377", sites: 6, region: ["Portland, TX", "Galveston, TX", "Lake Charles, LA"] },
+  { id: "caprock", name: "Caprock Ag Supply", account: "9879380", sites: 8, region: ["Levelland, TX", "Hereford, TX", "Midland, TX"] },
 ];
 
 /* SITES NAMED THE WAY THE CUSTOMER WOULD (Yash, 2026-11-17: "use some
@@ -162,6 +167,9 @@ const SITE_TYPES: Record<string, string[]> = {
   "trinity": ["Rail Yard", "Repair Shop", "Transload Yard"],
   "vermilion": ["Rice Dryer", "Farm Shop", "Pump Station"],
   "west-texas-rig": ["Rig Yard", "Field Office", "Supply Yard"],
+  bluebonnet: ["Nursery", "Equipment Yard", "Job Site"],
+  "gulf-bend": ["Fuel Dock", "Boat Yard", "Marine Terminal"],
+  caprock: ["Farm Store", "Gin", "Fertilizer Plant"],
 };
 const STREETS = ["Highway 90", "Broad St", "Industrial Pkwy", "Airline Hwy", "Main St", "County Rd 12", "Harborside Dr", "Loop 250", "FM 1960", "Timberland Dr"];
 /* FRAC PADS BY LEASE (Yash, 2026-11-16: "keep realistic data") — the way

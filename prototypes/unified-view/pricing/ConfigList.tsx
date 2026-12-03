@@ -62,8 +62,13 @@ export interface ConfigListProps<T, K extends string> {
   searchPlaceholder: string;
   /** The unconfigured banner: how many, and the facet value that shows them. */
   unconfigured: { count: number; title: string; facet: string };
-  /** Alerts shown before the unconfigured one — a bulk rule's run. */
-  leadAlerts?: BannerAlert[];
+  /** Alerts shown before the unconfigured one — a bulk rule's run, a
+   *  deactivated market still in use. `facet` narrows the list to it. */
+  leadAlerts?: (BannerAlert & { facet?: string })[];
+  /** Saved views the list opens with — Ship-to: Nearest market (Yash, 2026-12-02). */
+  views?: { id: string; name: string; facets: string[] }[];
+  /** The list's create act — Ship-to: Add ship-to (Yash, 2026-12-02). */
+  cta?: { label: string; onCreate: () => void };
   configured: (r: T) => boolean;
   nameOf: (r: T) => string;
   onOpen: (r: T) => void;
@@ -92,7 +97,7 @@ export function ConfigList<T, K extends string>(p: ConfigListProps<T, K>) {
   const [dismissed, setDismissed] = React.useState<ReadonlySet<string>>(new Set());
   const alertDismissed = dismissed.has("unconfigured");
   const [snoozedUntil, setSnoozedUntil] = React.useState(0);
-  const [alertApplied, setAlertApplied] = React.useState(false);
+  const [alertApplied, setAlertApplied] = React.useState<string | null>(null);
   const activeColFilters = React.useMemo(() => Object.entries(colFilters).filter(([, v]) => v.trim() !== ""), [colFilters]);
   const toggle = React.useMemo(() => p.columns.filter((c) => c.label).map((c) => ({ key: c.key, label: c.label })), [p.columns]);
 
@@ -129,7 +134,14 @@ export function ConfigList<T, K extends string>(p: ConfigListProps<T, K>) {
     setFacetSel(new Set(s.facets ?? []));
     setPage(1);
   };
-  const savedViews = useSavedViews({ current, defaultState, keyOf: keyOfState, apply: applyState, storageKey: p.storageKey });
+  const savedViews = useSavedViews({
+    current,
+    defaultState,
+    keyOf: keyOfState,
+    apply: applyState,
+    storageKey: p.storageKey,
+    initialViews: p.views?.map((v) => ({ id: v.id, name: v.name, state: { ...defaultState, facets: v.facets } })),
+  });
 
   const text = (r: T, key: K) => p.lines(r, key).join(" ");
   const textSize = typeof document === "undefined" ? "" : getComputedStyle(document.documentElement).fontSize;
@@ -203,7 +215,20 @@ export function ConfigList<T, K extends string>(p: ConfigListProps<T, K>) {
   /* A BULK RULE'S RUN COMES FIRST (Yash, 2026-11-26) — most serious first
      (UX-139): while it runs, pricing here is locked. */
   const alerts: BannerAlert[] = [
-    ...(p.leadAlerts ?? []).filter((a) => !dismissed.has(a.id)),
+    ...(p.leadAlerts ?? [])
+      .filter((a) => !dismissed.has(a.id))
+      .map(({ facet, ...a }) =>
+        facet
+          ? {
+              ...a,
+              onApply: () => {
+                setFacetSel(new Set([facet]));
+                setAlertApplied(a.id);
+                setPage(1);
+              },
+            }
+          : a
+      ),
     ...(p.unconfigured.count && !alertDismissed
       ? [
           {
@@ -214,7 +239,7 @@ export function ConfigList<T, K extends string>(p: ConfigListProps<T, K>) {
             count: p.unconfigured.count,
             onApply: () => {
               setFacetSel(new Set([p.unconfigured.facet]));
-              setAlertApplied(true);
+              setAlertApplied("unconfigured");
               setPage(1);
             },
           },
@@ -231,7 +256,7 @@ export function ConfigList<T, K extends string>(p: ConfigListProps<T, K>) {
       countFor={(sel) => narrowFacets(sel).length}
       onApply={(sel) => {
         setFacetSel(sel);
-        setAlertApplied(false);
+        setAlertApplied(null);
         setPage(1);
       }}
       fullWidth={fullWidth}
@@ -259,10 +284,10 @@ export function ConfigList<T, K extends string>(p: ConfigListProps<T, K>) {
         <AlertBanner
           className={topBannerClass(fold.collapsed)}
           alerts={alerts}
-          appliedId={alertApplied ? "unconfigured" : null}
+          appliedId={alertApplied}
           onClearApplied={() => {
             setFacetSel(new Set());
-            setAlertApplied(false);
+            setAlertApplied(null);
             setPage(1);
           }}
           onSnooze={(_id, ms) => setSnoozedUntil(Date.now() + ms)}
@@ -270,7 +295,7 @@ export function ConfigList<T, K extends string>(p: ConfigListProps<T, K>) {
         />
       )}
       <HeadFold collapsed={fold.collapsed}>
-        <FuelOrdersViewBar {...savedViews} {...displayViewsFor({ board: false, map: false }, view, setView)} onExport={() => setExporting(true)} />
+        <FuelOrdersViewBar {...savedViews} {...displayViewsFor({ board: false, map: false }, view, setView)} onExport={() => setExporting(true)} ctaLabel={p.cta?.label} onCreateOrder={p.cta?.onCreate} />
       </HeadFold>
 
       <div className={fold.gap}>
@@ -329,7 +354,7 @@ export function ConfigList<T, K extends string>(p: ConfigListProps<T, K>) {
           selected={facetSel}
           onChange={(next) => {
             setFacetSel(next);
-            setAlertApplied(false);
+            setAlertApplied(null);
             setPage(1);
           }}
         >
@@ -367,7 +392,7 @@ export function ConfigList<T, K extends string>(p: ConfigListProps<T, K>) {
                       setColQuery("");
                       setColFilters({});
                       setFacetSel(new Set());
-                      setAlertApplied(false);
+                      setAlertApplied(null);
                       setPage(1);
                     }}
                   >

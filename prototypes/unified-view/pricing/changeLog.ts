@@ -101,7 +101,11 @@ const ADDER_SEED: [string, number, string][] = [
   ["River Access Adder", 0.02, "Barge and river-access drops"],
 ];
 const RATE_TYPES = ["OPIS Rack Avg", "OPIS Rack Low", "OPIS Rack High", "Contract Rack", "Spot"];
-const MARKETS = ["Houston", "Lake Charles", "Baton Rouge", "Shreveport", "Midland", "Austin", "Greenville", "Mobile", "Beaumont"];
+/* The seeded history's nine markets; four more OPIS cities (Yash,
+   2026-12-02) give the nearest-market lookup real choices across Texas —
+   kept out of the seeded changes so that history reads as before. */
+const SEED_MARKETS = ["Houston", "Lake Charles", "Baton Rouge", "Shreveport", "Midland", "Austin", "Greenville", "Mobile", "Beaumont"];
+const MARKETS = [...SEED_MARKETS, "San Antonio", "El Paso", "Lubbock", "Corpus Christi"];
 
 const RATE_DESC: Record<string, string> = {
   "OPIS Rack Avg": "Average of the day's OPIS rack postings",
@@ -181,6 +185,11 @@ const CUSTOMER_MARGIN: Record<string, string> = {
 /** The first two ShipTos on Configuration (OnSite): every case lands on them. */
 const DEMO_SHIPTOS = SHIPTOS.filter((st) => st.customerId === "onsite").slice(0, 2).map((st) => st.id);
 
+/** New accounts with nothing priced yet — the customer and every ship-to. */
+const NEW_ACCOUNTS = ["bluebonnet", "gulf-bend", "caprock"];
+/** The customers seeded history is drawn from — new accounts have none. */
+const SEED_CUSTOMERS = CUSTOMERS.filter((c) => !NEW_ACCOUNTS.includes(c.id));
+
 function seedRows(): ConfigRow[] {
   return SHIPTOS.flatMap((s) => {
     const n = 2 + Math.floor(hash(`n${s.id}`) * 3);
@@ -206,7 +215,7 @@ function seedRows(): ConfigRow[] {
         // Natchez prices every ShipTo on its own (its customer record isn't set up).
         applied: s.customerId === "natchez" ? "shipto" : hash(`ap${s.id}`) > 0.9 ? "hub" : hash(`ap${s.id}`) > 0.6 ? "shipto" : "customer",
         // A few rows are new and not priced yet — never the demo ShipTos.
-        configured: DEMO_SHIPTOS.includes(s.id) || hash(`uc${id}`) < 0.95,
+        configured: !NEW_ACCOUNTS.includes(s.customerId) && (DEMO_SHIPTOS.includes(s.id) || hash(`uc${id}`) < 0.95),
         base: 2.4 + Math.round(hash(`b${id}`) * 1100) / 1000,
       };
     });
@@ -256,7 +265,7 @@ export type SetupField = "name" | "desc" | "address" | "hubs" | "todays" | "acti
 export const FIELD_LABEL: Record<SetupField, string> = {
   name: "Name",
   desc: "Description",
-  address: "Market address",
+  address: "Location",
   hubs: "Hubs",
   todays: "Today's pricing",
   active: "Status",
@@ -320,13 +329,15 @@ export interface Edit {
 }
 
 /** Where the change was made. */
-export type Source = "shiptoInline" | "shiptoBulk" | "customer" | "setup" | "import";
+export type Source = "shiptoInline" | "shiptoBulk" | "customer" | "setup" | "import" | "system";
 export const SOURCE_LABEL: Record<Source, string> = {
   shiptoInline: "Ship-to pricing · Inline",
   shiptoBulk: "Ship-to pricing · Bulk",
   customer: "Customer pricing",
   setup: "Pricing setup",
   import: "Import",
+  /* NEAREST MARKET (Yash, 2026-12-02) — the system assigned it, not a person. */
+  system: "System",
 };
 
 export type ChangeStatus = "applied" | "partlyFailed" | "scheduled" | "canceled" | "undone";
@@ -401,6 +412,9 @@ export interface ChangeRecord {
   /** Kept by another store (the fee rule engine) and shown here: read-only —
    *  never undone or rolled back from the log. */
   external?: "fee";
+  /** What the change says, when no artifact edit says it — a customer's
+   *  ship-to pricing setting, or a market the system picked and why. */
+  note?: string;
 }
 
 export const scopeOf = (c: { edits: Edit[] }) => [...new Set(c.edits.flatMap((e) => e.rowIds))];
@@ -653,7 +667,7 @@ function backgroundPlans(): Plan[] {
       const h = hash(seed);
       const by = pick(USERS, `u${seed}`);
       const time = at(d, 7 + Math.floor(hash(`t${seed}`) * 10), Math.floor(hash(`mm${seed}`) * 60));
-      const cust = pick(CUSTOMERS, `c${seed}`).id;
+      const cust = pick(SEED_CUSTOMERS, `c${seed}`).id;
       if (h < 0.42) {
         // Inline: one row, one setting.
         const kind = pick(["fee", "fee", "rateType", "margin"] as const, `k${seed}`);
@@ -691,7 +705,7 @@ function backgroundPlans(): Plan[] {
         const many = 3 + Math.floor(hash(`n${seed}`) * 4);
         const custs =
           hash(`sp${seed}`) > 0.3
-            ? uniq([cust, ...Array.from({ length: many * 2 }, (_, k) => pick(CUSTOMERS, `c${k}${seed}`).id)]).slice(0, many)
+            ? uniq([cust, ...Array.from({ length: many * 2 }, (_, k) => pick(SEED_CUSTOMERS, `c${k}${seed}`).id)]).slice(0, many)
             : [cust];
         const cat = hash(`cat${seed}`) > 0.4 ? pick(["diesel", "gasoline", "def", "bio"], `cc${seed}`) : null;
         /* FEES, TAXES AND ADDERS LEAD (Yash, 2026-11-17) — margin is the small one. */
@@ -703,7 +717,7 @@ function backgroundPlans(): Plan[] {
           edits: (rows) => {
             const ids = rowsOf(rows, (r) => custs.includes(r.customerId) && (!cat || catOf(r) === cat) && !DEMO_SHIPTOS.includes(r.shiptoId));
             const margin: Edit = { setting: "margin", operation: hash(`mo${seed}`) > 0.6 ? "add" : "replace", entityIds: [pick(marginIds, `me${seed}`)], rowIds: ids };
-            const market: Edit = { setting: "market", operation: "set", entityIds: [`k-${slug(pick(MARKETS, `km${seed}`))}`], rowIds: ids };
+            const market: Edit = { setting: "market", operation: "set", entityIds: [`k-${slug(pick(SEED_MARKETS, `km${seed}`))}`], rowIds: ids };
             if (kind === "margin") return [margin];
             if (kind === "pair") return [{ setting: "rateType", operation: "set", entityIds: [pick(["r-contract-rack", "r-opis-rack-low"], `pr${seed}`)], rowIds: ids }, market];
             if (kind === "fee")
@@ -1174,6 +1188,7 @@ export function changeParts(c: ChangeRecord, ents: EntityMap): SummaryPart[] {
   if (c.undoOf) return ["Undo: ", ...changeParts({ ...c, undoOf: undefined }, ents)];
   if (c.resets) return ["Reset to customer pricing"];
   if (c.rollbackOf) return [`Rollback of ${c.rollbackOf}`];
+  if (c.note) return [c.note];
   /* CONFIGURED: what was assigned, by artifact (Yash, 2026-11-25). */
   if (c.configures)
     return c.edits.flatMap((e, i) => [...(i > 0 ? [" · "] : []), `${SETTING_LABEL[e.setting]} assigned: `, ...editParts({ ...e, operation: "add" }, c.lines, ents)]);

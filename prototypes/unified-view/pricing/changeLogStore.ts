@@ -791,14 +791,22 @@ export function resetToDefault(rowId: string): string | null {
  * market, ship-tos with no market yet get theirs at once (System).
  */
 export function setShiptoMode(customerId: string, mode: ShiptoMode, market?: string, opts: { existing?: boolean } = {}): void {
-  if (!logMode(customerId, mode)) return;
+  const moved = logMode(customerId, mode);
+  /* ONE MARKET TO ANOTHER is not a mode change, but still an update. */
+  if (!moved && !(mode === "customer" && market && market !== customerDefault(state, customerId)?.market)) return;
   /* THE RECORDS IT REWRITES — unconfigured ship-tos, and the existing ones
      when asked — counted now, written when the update finishes. */
   const open = mode === "nearest"
     ? state.rows.filter((r) => r.customerId === customerId && (!r.configured || !r.market))
     : market ? state.rows.filter((r) => r.customerId === customerId && !r.configured && r.market !== market) : [];
-  const existing = opts.existing ? rowsOffMode(customerId).length : 0;
+  const existing = opts.existing ? existingOff(customerId, mode, market).length : 0;
   runJob(customerId, open.length + existing, () => {
+    /* NEW & UNCONFIGURED ONLY (Yash, 2026-12-03) — the ship-tos inheriting
+       the customer's pricing keep their market, on Ship-to pricing now. */
+    keepOwn(customerId);
+    if (!opts.existing) detachInheriting(customerId);
+    /* The customer's own market is the one picked. */
+    if (mode === "customer" && market) setOwnMarket(customerId, market);
     if (mode !== "nearest") {
       /* ONE MARKET AGAIN — unconfigured ship-tos take it. */
       const now = market ? state.rows.filter((r) => r.customerId === customerId && !r.configured && r.market !== market) : [];
@@ -906,6 +914,37 @@ export function saveDraftMarket(customerId: string, nearest: boolean, market?: s
   });
 }
 
+/** The existing ship-tos a switch would move — asked before it runs. */
+export function existingOff(customerId: string, mode: ShiptoMode, market?: string, s: Pick<State, "rows" | "shiptoMode" | "marketVia"> = state): ConfigRow[] {
+  const off = rowsOffMode(customerId, { ...s, shiptoMode: { ...s.shiptoMode, [customerId]: mode } });
+  if (mode === "nearest" || !market) return off;
+  const inh = s.rows.filter((r) => r.customerId === customerId && r.configured && r.applied === "customer" && r.market !== market);
+  return [...off, ...inh];
+}
+
+/** Ship-tos inheriting the customer's pricing move to their own, as they are. */
+function detachInheriting(customerId: string): void {
+  const s = state;
+  const mine = s.rows.filter((r) => r.customerId === customerId && r.configured && r.applied === "customer");
+  if (!mine.length) return;
+  const ids = new Set(mine.map((r) => r.id));
+  set({ rows: s.rows.map((r) => (ids.has(r.id) ? { ...r, applied: "shipto" as const } : r)), tick: s.tick + 1 });
+}
+
+/** The customer keeps its pricing as its own record when ship-tos stop inheriting it. */
+function keepOwn(customerId: string): void {
+  const s = state;
+  const d = customerDefault(s, customerId);
+  if (d && !s.customerOwn[customerId]) set({ customerOwn: { ...s.customerOwn, [customerId]: { ...d, applied: "customer", configured: true } } });
+}
+
+function setOwnMarket(customerId: string, market: string): void {
+  const s = state;
+  const d = customerDefault(s, customerId);
+  if (!d) return;
+  set({ customerOwn: { ...s.customerOwn, [customerId]: { ...d, market, applied: "customer", configured: true } } });
+}
+
 /** The customer's priced rows not on its ship-to pricing yet. */
 export function rowsOffMode(customerId: string, s: Pick<State, "rows" | "shiptoMode" | "marketVia"> = state): ConfigRow[] {
   const mode = modeOf(customerId, s);
@@ -922,7 +961,7 @@ export function rowsOffMode(customerId: string, s: Pick<State, "rows" | "shiptoM
  *  after the setting changes; they stay as they are unless moved. */
 export function moveExisting(customerId: string): string | null {
   const mode = modeOf(customerId);
-  const mine = rowsOffMode(customerId);
+  const mine = existingOff(customerId, mode, mode === "customer" ? customerDefault(state, customerId)?.market : undefined);
   if (!mine.length) return null;
   const n = new Set(mine.map((r) => r.shiptoId)).size;
   if (mode === "nearest") return assignNearest(mine.map((r) => r.id), { note: () => `Nearest market assigned · ${plural(n, "ship-to")}` });

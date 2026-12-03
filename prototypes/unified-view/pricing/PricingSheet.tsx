@@ -30,9 +30,19 @@ import {
   type Edit,
   type Setting,
 } from "./changeLog";
-import { addEntity, configureShiptos, jobFor, jobMessage, modeOf, nearestFrom, saveDraftMarket, shiptoPoint, savePricing, setShiptoMode, useChangeLog } from "./changeLogStore";
+import { addEntity, configureShiptos, existingOff, jobFor, jobMessage, modeOf, nearestFrom, saveDraftMarket, shiptoPoint, savePricing, setShiptoMode, useChangeLog } from "./changeLogStore";
 import { PendingStrip, attend } from "../PendingStrip";
 import { Progress } from "@/components/ui/progress";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 import { lockMessage, useBulkLock } from "./bulkRules";
 import { BannerInline } from "@/components/ui/banner";
 import { CATEGORIES } from "./seed";
@@ -171,9 +181,18 @@ function PricingSheetBody({
   const [reread, setReread] = React.useState(false);
   /** The footer button whose update is running — its label says so. */
   const [busy, setBusy] = React.useState<"save" | "configure" | "update" | null>(null);
+  /** A draft reset from what the store holds now is not an edit to save. */
+  const skipSave = React.useRef(false);
   React.useEffect(() => {
     if (!reread) return;
-    setFound(readFound());
+    const f = readFound();
+    setFound(f);
+    if (f.configured && f.record) {
+      const d = emptyDraft();
+      for (const st of SETTINGS) d[st] = readSetting(f.record, st, ents).ids;
+      skipSave.current = true;
+      setDraft(d);
+    }
     setReread(false);
   }, [reread, log]); // eslint-disable-line react-hooks/exhaustive-deps
   const read = (s: Setting) => (found.record && found.configured ? readSetting(found.record, s, ents).ids : []);
@@ -225,6 +244,7 @@ function PricingSheetBody({
   /* THE AUTOSAVE — 600ms after a pick settles. A draft (unconfigured) is
      kept aside; a configured record writes its one change. */
   React.useEffect(() => {
+    if (skipSave.current) return void (skipSave.current = false);
     const t = window.setTimeout(() => {
       if (lock) return;
       if (!configured) {
@@ -346,20 +366,45 @@ function PricingSheetBody({
      market reaches new and unconfigured ship-tos only; configured ones keep
      their market, inheriting or not. */
   const [nextMarket, setNextMarket] = React.useState<{ nearest: boolean; market?: string } | null>(null);
+  /* WHO GETS IT (Yash, 2026-12-03) — when existing ship-tos would move, the
+     press asks first: new and unconfigured only, or all of them. Only new
+     and unconfigured leaves the inheriting ones on their market, on Ship-to
+     pricing from now. */
+  const [asking, setAsking] = React.useState(false);
+  const answered = React.useRef(false);
+  const offCount = customerId && nextMarket ? uniq(existingOff(customerId, nextMarket.nearest ? "nearest" : "customer", nextMarket.market, log).map((r) => r.shiptoId)).length : 0;
+  const nextName = nextMarket ? (nextMarket.nearest ? NEAREST : nameOf(nextMarket.market ?? "")) : "";
+  const apply = (existing: boolean) => {
+    if (!customerId || !nextMarket) return;
+    setShiptoMode(customerId, nextMarket.nearest ? "nearest" : "customer", nextMarket.market, { existing });
+    toast.success(`Market: ${nextName}`);
+    if (jobFor(customerId)) setBusy("update");
+    else {
+      setNextMarket(null);
+      setReread(true);
+    }
+  };
   const updateConfiguration = () => {
     if (!customerId || !nextMarket) return;
     if (lockText) return void toast.warning(lockText);
-    const m = nextMarket;
-    setNextMarket(null);
-    if (!m.nearest && m.market) setDraft((d) => ({ ...d, market: [m.market!] }));
-    setShiptoMode(customerId, m.nearest ? "nearest" : "customer", m.market);
-    toast.success(`Market: ${m.nearest ? NEAREST : nameOf(m.market ?? "")}`);
-    if (jobFor(customerId)) setBusy("update");
+    if (offCount > 0) {
+      answered.current = false;
+      setAsking(true);
+    } else apply(false);
   };
-  /* THE LABEL GOES BACK when the update is done. */
+  const answer = (existing: boolean) => {
+    if (answered.current) return;
+    answered.current = true;
+    setAsking(false);
+    apply(existing);
+  };
+  /* THE LABEL GOES BACK when the update is done, and the form reads it. */
   const job2 = jobFor(customerId, log);
   React.useEffect(() => {
-    if (busy && !job2) setBusy(null);
+    if (!busy || job2) return;
+    setBusy(null);
+    setNextMarket(null);
+    setReread(true);
   }, [busy, job2]);
   /** The customer's Market field: Nearest market on top, then the markets. */
   const marketValue = nextMarket
@@ -668,6 +713,21 @@ function PricingSheetBody({
           />
         </SheetRail>
       </div>
+      <AlertDialog open={asking} onOpenChange={(o) => !o && answer(false)}>
+        <AlertDialogContent>
+          {/* THE SAFE CHOICE LEADS — New & unconfigured is the primary. */}
+          <AlertDialogHeader>
+            <AlertDialogTitle>{nextMarket?.nearest ? "Who should get the nearest market?" : `Who should use ${nextName}?`}</AlertDialogTitle>
+            <AlertDialogDescription>
+              {`New and unconfigured ship-tos will use ${nextMarket?.nearest ? "their nearest market" : nextName}. ${plural(offCount, "existing ship-to already has", "existing ship-tos already have")} a market. Ship-tos you leave out keep their market on ship-to pricing.`}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel onClick={() => answer(true)}>{`Update all ${plural(offCount, "ship-to")}`}</AlertDialogCancel>
+            <AlertDialogAction onClick={() => answer(false)}>New & unconfigured only</AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
       <NewEntitySheet
         setting={creating}
         onClose={() => setCreating(null)}

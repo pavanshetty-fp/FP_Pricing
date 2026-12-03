@@ -31,7 +31,8 @@ import {
   type Edit,
   type Setting,
 } from "./changeLog";
-import { addEntity, inheritUnpriced, modeOf, nearestFrom, shiptoPoint, moveExisting, rowsOffMode, savePricing, setShiptoMode, useChangeLog, type ShiptoMode } from "./changeLogStore";
+import { addEntity, inheritUnpriced, jobFor, jobMessage, modeOf, nearestFrom, shiptoPoint, rowsOffMode, savePricing, setShiptoMode, useChangeLog, type ShiptoMode } from "./changeLogStore";
+import { Progress } from "@/components/ui/progress";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -146,7 +147,13 @@ function PricingSheetBody({
   const isRow = target.kind === "row";
   /* A BULK RULE IN PROGRESS HOLDS CONFIGURATION (Yash, 2026-11-26) — the
      form reads, nothing changes until the run ends. */
-  const lock = useBulkLock();
+  const bulk = useBulkLock();
+  /* MARKETS BEING UPDATED HOLD THE CUSTOMER (Yash, 2026-12-03) — its sheet
+     and its ship-tos' read, as under a bulk run. */
+  const ownerId = target.kind === "row" ? log.rows.find((r) => r.id === target.rowId)?.customerId : target.customerId;
+  const job = jobFor(ownerId, log);
+  const lockText = bulk ? lockMessage(bulk.name) : job && ownerId ? jobMessage(ownerId) : null;
+  const lock = !!lockText;
 
   /* WHAT THE SHEET FOUND — read once per open; the sheet's own saves must
      not rebuild the form (interactions §1). */
@@ -223,7 +230,7 @@ function PricingSheetBody({
   ].filter(Boolean) as { key: string; label: string; target: string }[];
 
   const configure = () => {
-    if (lock) return void toast.warning(lockMessage(lock.name));
+    if (lockText) return void toast.warning(lockText);
     if (missing.length) return;
     const customerId = isRow ? undefined : (target as { customerId: string }).customerId;
     const sample = isRow ? found.record! : found.record ?? log.rows.find((r) => r.customerId === customerId)!;
@@ -298,22 +305,36 @@ function PricingSheetBody({
      ship-tos already set up is asked after, and logged on its own. */
   const customerId = isRow ? null : (target as { customerId: string }).customerId;
   const mode = customerId ? modeOf(customerId, log) : "customer";
-  const [asking, setAsking] = React.useState(false);
+  /* THE CHOICE COMES FIRST (Yash, 2026-12-03) — nothing is written until the
+     dialog is answered; then the update runs with its count. */
+  const [asking, setAsking] = React.useState<{ mode: ShiptoMode; market?: string } | null>(null);
+  const answered = React.useRef(false);
   const [counting, setCounting] = React.useState(false);
   /** The one market picked over Nearest market — named in the dialog. */
   const [askMarket, setAskMarket] = React.useState("");
-  const offMode = customerId && asking ? uniq(rowsOffMode(customerId, { rows: log.rows, shiptoMode: log.shiptoMode, marketVia: log.marketVia }).map((r) => r.shiptoId)).length : 0;
+  const offMode = customerId && asking ? uniq(rowsOffMode(customerId, { rows: log.rows, shiptoMode: { ...log.shiptoMode, [customerId]: asking.mode }, marketVia: log.marketVia }).map((r) => r.shiptoId)).length : 0;
+  const switchTo = (m: ShiptoMode, market: string | undefined, existing: boolean) => {
+    if (!customerId) return;
+    setShiptoMode(customerId, m, market, { existing });
+    if (!jobFor(customerId)) toast.success(`Market: ${m === "nearest" ? NEAREST : nameOf(market ?? "")}`);
+  };
+  const answer = (existing: boolean) => {
+    if (!asking || answered.current) return;
+    answered.current = true;
+    switchTo(asking.mode, asking.market, existing);
+    setAsking(null);
+  };
   const pickMode = (m: ShiptoMode, market?: string) => {
     if (!customerId) return;
-    if (lock) return void toast.warning(lockMessage(lock.name));
-    const sys = setShiptoMode(customerId, m, market);
-    if (rowsOffMode(customerId).length) {
+    if (lockText) return void toast.warning(lockText);
+    if (rowsOffMode(customerId, { rows: log.rows, shiptoMode: { ...log.shiptoMode, [customerId]: m }, marketVia: log.marketVia }).length) {
       /* THE COUNT CAN TAKE A MOMENT on thousands of ship-tos — the dialog
          opens at once and fills in when it is in. */
+      answered.current = false;
       setCounting(true);
-      setAsking(true);
+      setAsking({ mode: m, market });
       window.setTimeout(() => setCounting(false), 900);
-    } else toast.success(`Market: ${m === "nearest" ? NEAREST : nameOf(draft.market[0] ?? "")}${sys ? ` · ${sys}` : ""}`);
+    } else switchTo(m, market, false);
   };
   /** The customer's Market field: Nearest market on top, then the markets. */
   const marketValue = mode === "nearest" ? NEAREST : nameOf(draft.market[0] ?? "");
@@ -391,14 +412,23 @@ function PricingSheetBody({
       {lock && (
         /* STICKY ON TOP WHILE THE FORM SCROLLS (Yash, 2026-11-26) — the sheet's
            white behind it, so rows pass under it, not beside it. */
-        <div className="sticky -top-4 z-10 -my-4 bg-popover py-4">
-          <BannerInline status="caution" title="Bulk rule in progress">
-            {lockMessage(lock.name)}
-          </BannerInline>
+        <div className="sticky -top-4 z-10 -my-4 flex flex-col gap-2 bg-popover py-4">
+          {bulk ? (
+            <BannerInline status="caution" title="Bulk rule in progress">
+              {lockMessage(bulk.name)}
+            </BannerInline>
+          ) : job ? (
+            <>
+              <BannerInline status="caution" title="Markets being updated" split>
+                <span className="tabular-nums">{`${job.progress.toLocaleString()} of ${plural(job.total, "record")} updated`}</span>
+              </BannerInline>
+              <Progress value={(job.progress / job.total) * 100} aria-label="Markets being updated" />
+            </>
+          ) : null}
         </div>
       )}
       <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_var(--fp-rail-w,340px)]">
-        <LockedArea message={lock ? lockMessage(lock.name) : null}>
+        <LockedArea message={lockText}>
         <fieldset disabled={!!lock} className={cn("m-0 min-w-0 border-0 p-0", lock && "pointer-events-none")}>
         <div className="flex min-w-0 flex-col gap-10">
           <SheetSection title="Details" id="pricing-details">
@@ -570,19 +600,19 @@ function PricingSheetBody({
           />
         </SheetRail>
       </div>
-      <AlertDialog open={asking && offMode > 0} onOpenChange={(o) => !o && setAsking(false)}>
+      <AlertDialog open={!!asking && offMode > 0} onOpenChange={(o) => !o && answer(false)}>
         <AlertDialogContent>
           {/* THE SAFE CHOICE LEADS (Yash, 2026-12-03) — New & unconfigured is the
               primary; taking the existing ship-tos along is the other. */}
           <AlertDialogHeader>
-            <AlertDialogTitle>{mode === "nearest" ? "Who should get the nearest market?" : `Who should use ${askMarket || nameOf(draft.market[0] ?? "")}?`}</AlertDialogTitle>
+            <AlertDialogTitle>{asking?.mode === "nearest" ? "Who should get the nearest market?" : `Who should use ${askMarket || nameOf(draft.market[0] ?? "")}?`}</AlertDialogTitle>
             <AlertDialogDescription>
               {counting ? (
                 <span className="flex items-center gap-2">
                   <Spinner className="size-4" />
                   Counting ship-tos…
                 </span>
-              ) : mode === "nearest" ? (
+              ) : asking?.mode === "nearest" ? (
                 `New and unconfigured ship-tos will use their nearest market. ${plural(offMode, "existing ship-to already has", "existing ship-tos already have")} a market. Do you want to update ${offMode === 1 ? "it" : "those"} to the nearest market too?`
               ) : (
                 `New and unconfigured ship-tos will use ${askMarket || nameOf(draft.market[0] ?? "")}. ${plural(offMode, "existing ship-to already has", "existing ship-tos already have")} a market.`
@@ -592,16 +622,12 @@ function PricingSheetBody({
           <AlertDialogFooter>
             <AlertDialogCancel
               disabled={counting}
-              onClick={() => {
-                if (!customerId) return;
-                const id = moveExisting(customerId);
-                toast.success(`${plural(offMode, "ship-to")} updated${id ? ` · ${id}` : ""}`);
-              }}
+              onClick={() => answer(true)}
             >
-              {counting ? "Include existing" : mode === "nearest" ? `Update all ${plural(offMode, "ship-to")}` : `Include ${offMode} existing`}
+              {counting ? "Include existing" : asking?.mode === "nearest" ? `Update all ${plural(offMode, "ship-to")}` : `Include ${offMode} existing`}
             </AlertDialogCancel>
-            <AlertDialogAction disabled={counting} onClick={() => setAsking(false)}>
-              {mode === "nearest" ? "New & unconfigured only" : "New & unconfigured"}
+            <AlertDialogAction disabled={counting} onClick={() => answer(false)}>
+              {asking?.mode === "nearest" ? "New & unconfigured only" : "New & unconfigured"}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>

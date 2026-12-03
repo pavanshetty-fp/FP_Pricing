@@ -14,6 +14,8 @@ import { CUSTOMERS, PRODUCTS, productOf } from "./seed";
 import {
   MODE_LABEL,
   addShipto,
+  jobFor,
+  jobMessage,
   modeOf,
   nearestFrom,
   useChangeLog,
@@ -158,6 +160,7 @@ function AddShiptoBody({
   const submit = () => {
     if (lock) return void toast.warning(lockMessage(lock.name));
     if (missing.length || !cust) return;
+    if (jobFor(cust.id, log)) return void toast.warning(jobMessage(cust.id));
     const markets = Object.fromEntries(
       Object.entries(hand).filter(([pid]) => productIds.includes(pid)),
     );

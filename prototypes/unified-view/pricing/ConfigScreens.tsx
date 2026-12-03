@@ -19,7 +19,17 @@ import { TERM_ICONS } from "@/components/ui/term-icons";
 import type { GroupDim } from "@/components/tables-layout";
 import { TwoLineCell, type ListColumn } from "../ListTable";
 import { customerOf, effectivePrice, fmtWhen, plural, productOf, readSetting, shiptoOf, uniq, type ConfigRow, type Setting } from "./changeLog";
-import { MODE_LABEL, customerRecordFor, metaOf, modeOf, resetToCustomer, resetToDefault, useChangeLog } from "./changeLogStore";
+import { MODE_LABEL, customerRecordFor, jobFor, jobMessage, metaOf, modeOf, resetToCustomer, resetToDefault, useChangeLog, type MarketJob } from "./changeLogStore";
+
+/** MARKETS BEING UPDATED on the list's banner (Yash, 2026-12-03) — as a bulk run's. */
+const jobAlerts = (jobs: Record<string, MarketJob>) =>
+  Object.values(jobs).map((j) => ({
+    id: `market-job-${j.customerId}`,
+    status: "caution" as const,
+    tag: "In progress",
+    title: `Markets for ${customerOf(j.customerId).name}`,
+    detail: `· ${j.progress.toLocaleString()} of ${j.total.toLocaleString()} records updated`,
+  }));
 import { AddShiptoSheet } from "./AddShiptoSheet";
 import { viaText } from "./nearestMarket";
 import { bulkRunAlert, lockMessage, useBulkLock } from "./bulkRules";
@@ -344,6 +354,7 @@ export function ShiptoPricingScreen() {
         unconfigured={{ count: unconfigured, title: `${plural(unconfigured, "ship-to price")} not configured yet`, facet: `applied:${UNCONFIGURED}` }}
         leadAlerts={[
           ...bulkRunAlert(bulkLock),
+          ...jobAlerts(log.jobs),
           ...offMarkets.map(([name, n]) => ({
             id: `market-off-${name}`,
             status: "caution" as const,
@@ -400,6 +411,7 @@ export function ShiptoPricingScreen() {
               onClick={() => {
                 if (!defaulting) return;
                 if (bulkLock) return void toast.warning(lockMessage(bulkLock.name));
+                if (jobFor(defaulting.customerId, log)) return void toast.warning(jobMessage(defaulting.customerId));
                 const id = resetToDefault(defaulting.id);
                 toast.success(`Reset to default${id ? ` · ${id}` : ""}`);
                 setDefaulting(null);
@@ -426,6 +438,7 @@ export function ShiptoPricingScreen() {
                 if (!resetting) return;
                 /* ONE BULK RUN AT A TIME HOLDS CONFIGURATION (Yash, 2026-11-26). */
                 if (bulkLock) return void toast.warning(lockMessage(bulkLock.name));
+                if (jobFor(resetting.customerId, log)) return void toast.warning(jobMessage(resetting.customerId));
                 const id = resetToCustomer(resetting.id);
                 toast.success(`Reset to customer pricing${id ? ` · ${id}` : ""}`);
                 setResetting(null);
@@ -594,7 +607,7 @@ export function CustomerPricingScreen() {
         one="customer"
         searchPlaceholder="Search customers…"
         unconfigured={{ count: unconfigured, title: `${plural(unconfigured, "customer")} without customer pricing`, facet: `status:${UNCONFIGURED}` }}
-        leadAlerts={bulkRunAlert(bulkLock)}
+        leadAlerts={[...bulkRunAlert(bulkLock), ...jobAlerts(log.jobs)]}
         configured={(c) => !!c.record}
         nameOf={(c) => customerOf(c.customerId).name}
         onOpen={(c) => setPricing({ kind: "customer", customerId: c.customerId })}

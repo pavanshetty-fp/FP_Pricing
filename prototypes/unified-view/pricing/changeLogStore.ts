@@ -22,7 +22,7 @@ import {
   type Entity,
   type EntityMap,
 } from "./changeLog";
-import { registerVolume, shiptoOf, type ShipTo } from "./seed";
+import { customerOf, registerVolume, shiptoOf, type ShipTo } from "./seed";
 import { MARKET_POINT, cityOfMarket, rankMarkets, townPoint, type Candidate, type Point } from "./nearestMarket";
 
 /*
@@ -59,7 +59,17 @@ interface State {
   nearestOn: boolean;
   marketVia: Record<string, MarketVia>;
   points: Record<string, Point>;
+  /** MARKETS BEING UPDATED, by customer (Yash, 2026-12-03) — a switch to or
+   *  from Nearest market rewrites a record per ship-to and product, so it
+   *  runs like a bulk run: a count that plays out, the customer held. */
+  jobs: Record<string, MarketJob>;
   tick: number;
+}
+
+export interface MarketJob {
+  customerId: string;
+  total: number;
+  progress: number;
 }
 
 /** A customer's ship-to pricing — one of three (PM, 2026-12-02). */
@@ -130,7 +140,7 @@ const SEED_META = (): Record<string, SetupMeta> => {
   }
   return out;
 };
-let state: State = { rows: SEED.rows, entities: SEED.entities, changes: SEED.changes, customerOwn: {}, meta: {}, audit: seedAudit(SEED.entities, SEED.changes), feeChanges: [], feeEnts: [], shiptoMode: {}, nearestOn: true, marketVia: {}, points: {}, tick: 0 };
+let state: State = { rows: SEED.rows, entities: SEED.entities, changes: SEED.changes, customerOwn: {}, meta: {}, audit: seedAudit(SEED.entities, SEED.changes), feeChanges: [], feeEnts: [], shiptoMode: {}, nearestOn: true, marketVia: {}, points: {}, jobs: {}, tick: 0 };
 const listeners = new Set<() => void>();
 const set = (next: Partial<State>) => {
   state = { ...state, ...next };
@@ -714,6 +724,48 @@ function assignNearest(rowIds: string[], opts: { force?: boolean; base?: (r: Con
   return id;
 }
 
+/* THE UPDATE PLAYS OUT (Yash, 2026-12-03) — every switch shows its count
+   going up, however small; about 150 records a second, 2–20 s. The records
+   change when it finishes. A second update for the same customer joins the
+   one running. */
+const jobQueue = new Map<string, { applies: (() => string | null)[]; timer: number }>();
+function runJob(customerId: string, records: number, apply: () => string | null): void {
+  const s = state;
+  const was = s.jobs[customerId];
+  const q = jobQueue.get(customerId);
+  if (!was && !records) return void apply();
+  if (was && q) {
+    q.applies.push(apply);
+    set({ jobs: { ...s.jobs, [customerId]: { ...was, total: was.total + records } } });
+    return;
+  }
+  const queue = { applies: [apply], timer: 0 };
+  jobQueue.set(customerId, queue);
+  set({ jobs: { ...s.jobs, [customerId]: { customerId, total: records, progress: 0 } } });
+  const beat = 200;
+  const tick = () => {
+    const job = state.jobs[customerId];
+    if (!job) return void jobQueue.delete(customerId);
+    const beats = Math.min(100, Math.max(10, Math.ceil(job.total / 30)));
+    const progress = Math.min(job.total, job.progress + Math.max(1, Math.ceil(job.total / beats)));
+    if (progress < job.total) {
+      set({ jobs: { ...state.jobs, [customerId]: { ...job, progress } } });
+      queue.timer = window.setTimeout(tick, beat);
+      return;
+    }
+    jobQueue.delete(customerId);
+    const { [customerId]: _done, ...rest } = state.jobs;
+    set({ jobs: rest });
+    queue.applies.forEach((a) => a());
+    toast.success(`Markets updated · ${customerOf(customerId).name} · ${plural(job.total, "record")}`);
+  };
+  queue.timer = window.setTimeout(tick, beat);
+}
+/** The customer whose markets are being updated now, if any. */
+export const jobFor = (customerId: string | null | undefined, s: Pick<State, "jobs"> = state): MarketJob | null => (customerId ? s.jobs[customerId] ?? null : null);
+export const jobMessage = (customerId: string) =>
+  `Markets for ${customerOf(customerId).name} are being updated. Please wait for it to finish before making another change.`;
+
 /**
  * RESET TO DEFAULT (Yash, 2026-12-02) — everything goes back to the default
  * configuration: for a customer on Nearest market, its pricing with the
@@ -737,10 +789,10 @@ export function resetToDefault(rowId: string): string | null {
  * follow it from the moment it is picked; logged on the customer. On Nearest
  * market, ship-tos with no market yet get theirs at once (System).
  */
-export function setShiptoMode(customerId: string, mode: ShiptoMode, market?: string): string | null {
+export function setShiptoMode(customerId: string, mode: ShiptoMode, market?: string, opts: { existing?: boolean } = {}): void {
   const s = state;
   const was = modeOf(customerId, s);
-  if (was === mode) return null;
+  if (was === mode) return;
   const t = nowOf(s) + 60_000;
   const rec: ChangeRecord = {
     id: nextId(s),
@@ -758,26 +810,35 @@ export function setShiptoMode(customerId: string, mode: ShiptoMode, market?: str
     note: `Market: ${was === "nearest" ? "Nearest market" : "One market"} → ${mode === "nearest" ? "Nearest market" : "One market"}`,
   };
   set({ shiptoMode: { ...s.shiptoMode, [customerId]: mode }, changes: [rec, ...s.changes], tick: s.tick + 1 });
-  if (mode !== "nearest") {
-    /* ONE MARKET AGAIN — unconfigured ship-tos take it at once. */
-    const open = market ? state.rows.filter((r) => r.customerId === customerId && !r.configured && r.market !== market) : [];
-    if (!open.length) return null;
-    const marketVia = { ...state.marketVia };
-    open.forEach((r) => delete marketVia[r.id]);
-    return writeStates(new Map(open.map((r) => [r.id, { ...r, market: market! }])), {
-      source: "customer",
-      customerId,
-      note: `Market: ${marketName(state, market!)} · ${plural(new Set(open.map((r) => r.shiptoId)).size, "unconfigured ship-to")}`,
-      marketVia,
-    });
-  }
-  const empty = state.rows.filter((r) => r.customerId === customerId && !r.market);
-  if (!empty.length) return null;
-  const n = new Set(empty.map((r) => r.shiptoId)).size;
-  return assignNearest(
-    empty.map((r) => r.id),
-    { note: (k, first) => (k === 1 ? `Market assigned: ${first}` : `Nearest market assigned · ${plural(n, "ship-to")}`) }
-  );
+  /* THE RECORDS IT REWRITES — unconfigured ship-tos, and the existing ones
+     when asked — counted now, written when the update finishes. */
+  const open = mode === "nearest"
+    ? state.rows.filter((r) => r.customerId === customerId && !r.market)
+    : market ? state.rows.filter((r) => r.customerId === customerId && !r.configured && r.market !== market) : [];
+  const existing = opts.existing ? rowsOffMode(customerId).length : 0;
+  runJob(customerId, open.length + existing, () => {
+    if (mode !== "nearest") {
+      /* ONE MARKET AGAIN — unconfigured ship-tos take it. */
+      const now = market ? state.rows.filter((r) => r.customerId === customerId && !r.configured && r.market !== market) : [];
+      if (!now.length) return null;
+      const marketVia = { ...state.marketVia };
+      now.forEach((r) => delete marketVia[r.id]);
+      return writeStates(new Map(now.map((r) => [r.id, { ...r, market: market! }])), {
+        source: "customer",
+        customerId,
+        note: `Market: ${marketName(state, market!)} · ${plural(new Set(now.map((r) => r.shiptoId)).size, "unconfigured ship-to")}`,
+        marketVia,
+      });
+    }
+    const empty = state.rows.filter((r) => r.customerId === customerId && !r.market);
+    if (!empty.length) return null;
+    const n = new Set(empty.map((r) => r.shiptoId)).size;
+    return assignNearest(
+      empty.map((r) => r.id),
+      { note: (k, first) => (k === 1 ? `Market assigned: ${first}` : `Nearest market assigned · ${plural(n, "ship-to")}`) }
+    );
+  });
+  if (opts.existing) runJob(customerId, 0, () => moveExisting(customerId));
 }
 
 /** The customer's priced rows not on its ship-to pricing yet. */
@@ -954,6 +1015,7 @@ export function useChangeLog() {
     nearestOn: s.nearestOn,
     marketVia: s.marketVia,
     points: s.points,
+    jobs: s.jobs,
   };
 }
 

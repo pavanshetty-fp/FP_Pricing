@@ -187,12 +187,17 @@ const DEMO_SHIPTOS = SHIPTOS.filter((st) => st.customerId === "onsite").slice(0,
 
 /** New accounts with nothing priced yet — the customer and every ship-to. */
 const NEW_ACCOUNTS = ["bluebonnet", "gulf-bend", "caprock"];
+/** Caprock's first ship-tos are set up on its customer pricing; the rest are new. */
+const CAPROCK_SET_UP = 20;
+const siteNo = (shiptoId: string) => Number(shiptoId.slice(shiptoId.lastIndexOf("-") + 1));
+const setUp = (s: { id: string; customerId: string }) => s.customerId === "caprock" && siteNo(s.id) <= CAPROCK_SET_UP;
 /** The customers seeded history is drawn from — new accounts have none. */
 const SEED_CUSTOMERS = CUSTOMERS.filter((c) => !NEW_ACCOUNTS.includes(c.id));
 
 function seedRows(): ConfigRow[] {
   return SHIPTOS.flatMap((s) => {
-    const n = 2 + Math.floor(hash(`n${s.id}`) * 3);
+    /* A new account's ship-tos carry most of its products — 8 to 11. */
+    const n = NEW_ACCOUNTS.includes(s.customerId) && s.customerId !== "gulf-bend" ? 8 + Math.floor(hash(`n${s.id}`) * 4) : 2 + Math.floor(hash(`n${s.id}`) * 3);
     const start = Math.floor(hash(`p${s.id}`) * PRODUCTS.length);
     const st = stateOf(s);
     return Array.from({ length: n }, (_, i): ConfigRow => {
@@ -204,8 +209,8 @@ function seedRows(): ConfigRow[] {
         customerId: s.customerId,
         shiptoId: s.id,
         productId: p.id,
-        rateType: `r-${slug(pick(RATE_TYPES.slice(0, 4), `rt${id}`))}`,
-        market: pick(MARKET_BY_STATE[st] ?? ["k-houston"], `mk${s.id}`),
+        rateType: setUp(s) ? "r-opis-rack-avg" : `r-${slug(pick(RATE_TYPES.slice(0, 4), `rt${id}`))}`,
+        market: setUp(s) ? "k-midland" : pick(MARKET_BY_STATE[st] ?? ["k-houston"], `mk${s.id}`),
         margins: hash(`fr${s.id}`) > 0.78 ? [margin, "m-freight-recovery-margin"] : [margin],
         fees: hash(`fd${id}`) > 0.55 ? ["f-environmental-fee", "f-delivery-fee"] : ["f-environmental-fee"],
         taxes: ["t-federal-excise", `t-${st.toLowerCase()}-state-excise`].filter((t) => TAX_SEED.some(([nm]) => `t-${slug(nm)}` === t)),
@@ -213,9 +218,9 @@ function seedRows(): ConfigRow[] {
         discount: hash(`dc${s.customerId}`) > 0.6 ? 0.01 : 0,
         // Most ShipTos inherit their customer's pricing; some carry their own; a few price from a hub.
         // Natchez prices every ShipTo on its own (its customer record isn't set up).
-        applied: s.customerId === "natchez" ? "shipto" : hash(`ap${s.id}`) > 0.9 ? "hub" : hash(`ap${s.id}`) > 0.6 ? "shipto" : "customer",
+        applied: setUp(s) ? "customer" : s.customerId === "natchez" ? "shipto" : hash(`ap${s.id}`) > 0.9 ? "hub" : hash(`ap${s.id}`) > 0.6 ? "shipto" : "customer",
         // A few rows are new and not priced yet — never the demo ShipTos.
-        configured: !NEW_ACCOUNTS.includes(s.customerId) && (DEMO_SHIPTOS.includes(s.id) || hash(`uc${id}`) < 0.95),
+        configured: setUp(s) || (!NEW_ACCOUNTS.includes(s.customerId) && (DEMO_SHIPTOS.includes(s.id) || hash(`uc${id}`) < 0.95)),
         base: 2.4 + Math.round(hash(`b${id}`) * 1100) / 1000,
       };
     });

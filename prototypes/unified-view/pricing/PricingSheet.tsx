@@ -31,7 +31,7 @@ import {
   type Edit,
   type Setting,
 } from "./changeLog";
-import { addEntity, inheritUnpriced, jobFor, jobMessage, modeOf, nearestFrom, shiptoPoint, rowsOffMode, savePricing, setShiptoMode, useChangeLog, type ShiptoMode } from "./changeLogStore";
+import { addEntity, configureShiptos, jobFor, jobMessage, modeOf, nearestFrom, shiptoPoint, rowsOffMode, savePricing, setShiptoMode, useChangeLog, type ShiptoMode } from "./changeLogStore";
 import { Progress } from "@/components/ui/progress";
 import {
   AlertDialog,
@@ -98,6 +98,8 @@ const emptyDraft = (): Draft => ({ rateType: [], market: [], adder: [], margin: 
 /* An unconfigured record's picks, kept when its sheet closes (the prototype
    has no server). */
 const DRAFTS = new Map<string, Draft>();
+/** An unconfigured customer's Nearest market pick, kept the same way. */
+const NEAREST_DRAFTS = new Set<string>();
 const keyOf = (t: PricingTarget) => (t.kind === "row" ? t.rowId : `customer:${t.customerId}`);
 
 function withDraft(r: ConfigRow, d: Draft): ConfigRow {
@@ -157,7 +159,7 @@ function PricingSheetBody({
 
   /* WHAT THE SHEET FOUND — read once per open; the sheet's own saves must
      not rebuild the form (interactions §1). */
-  const [found] = React.useState(() => {
+  const readFound = () => {
     if (target.kind === "row") {
       const row = log.rows.find((r) => r.id === target.rowId)!;
       return { record: row, baseline: [row], configured: row.configured, own: null as ConfigRow | null, customerRows: [] as string[] };
@@ -165,7 +167,17 @@ function PricingSheetBody({
     const cp = customerPricing(log.rows, log.customerOwn).find((c) => c.customerId === target.customerId)!;
     const inh = log.rows.filter((r) => cp.rowIds.includes(r.id));
     return { record: cp.record, baseline: inh, configured: !!cp.record, own: log.customerOwn[target.customerId] ?? null, customerRows: cp.rowIds };
-  });
+  };
+  const [found, setFound] = React.useState(readFound);
+  /* AFTER CONFIGURE PRICING the sheet stays and reads the configured record
+     (Yash, 2026-12-03) — its update plays out on top, no close and reopen. */
+  const [reread, setReread] = React.useState(false);
+  const holdOpen = React.useRef(false);
+  React.useEffect(() => {
+    if (!reread) return;
+    setFound(readFound());
+    setReread(false);
+  }, [reread, log]); // eslint-disable-line react-hooks/exhaustive-deps
   const read = (s: Setting) => (found.record && found.configured ? readSetting(found.record, s, ents).ids : []);
   const [draft, setDraft] = React.useState<Draft>(() => {
     if (!found.configured) {
@@ -179,6 +191,15 @@ function PricingSheetBody({
     return d;
   });
   const [configured, setConfigured] = React.useState(found.configured);
+  /* AN UNCONFIGURED CUSTOMER'S MARKET IS A PICK IN THE FORM (Yash,
+     2026-12-03) — Nearest market or one market is written on Configure
+     pricing, never on the pick. */
+  const [draftNearest, setDraftNearestState] = React.useState(() => target.kind === "customer" && (NEAREST_DRAFTS.has(keyOf(target)) || modeOf(target.customerId, log) === "nearest"));
+  const setDraftNearest = (on: boolean) => {
+    setDraftNearestState(on);
+    if (on) NEAREST_DRAFTS.add(keyOf(target));
+    else NEAREST_DRAFTS.delete(keyOf(target));
+  };
   const changeId = React.useRef<string | null>(null);
   const saveState = useDraftSaveState(draft);
 
@@ -226,7 +247,7 @@ function PricingSheetBody({
 
   const missing = [
     !draft.rateType.length && { key: "rateType", label: "Choose a rate type", target: "pricing-details" },
-    !draft.market.length && !(target.kind === "customer" && modeOf(target.customerId, log) === "nearest") && { key: "market", label: "Choose a market", target: "pricing-details" },
+    !draft.market.length && !(target.kind === "customer" && (configured ? modeOf(target.customerId, log) === "nearest" : draftNearest)) && { key: "market", label: "Choose a market", target: "pricing-details" },
   ].filter(Boolean) as { key: string; label: string; target: string }[];
 
   const configure = () => {
@@ -242,12 +263,18 @@ function PricingSheetBody({
       configure: true,
       customer: customerId && !found.customerRows.length ? { id: customerId, before: null, after: { ...withDraft(sample, draft), configured: true, applied: "customer" } } : undefined,
     });
-    /* A CUSTOMER'S PRICING REACHES ITS UNPRICED SHIP-TOS (Yash, 2026-12-02). */
-    if (customerId) inheritUnpriced(customerId);
+    /* A CUSTOMER'S PRICING REACHES ITS UNPRICED SHIP-TOS (Yash, 2026-12-02),
+       as an update that plays out — on this press, never before (2026-12-03). */
+    if (customerId) configureShiptos(customerId, draftNearest);
     DRAFTS.delete(keyOf(target));
+    NEAREST_DRAFTS.delete(keyOf(target));
     setConfigured(true);
     toast.success(`Pricing configured${id ? ` · ${id}` : ""}`);
-    onClose();
+    /* The shared sheet closes after its primary — held open this once. */
+    if (customerId && jobFor(customerId)) {
+      holdOpen.current = true;
+      setReread(true);
+    } else onClose();
   };
 
   /* THE RECORD AS IT STANDS NOW — for the summary. */
@@ -337,8 +364,13 @@ function PricingSheetBody({
     } else switchTo(m, market, false);
   };
   /** The customer's Market field: Nearest market on top, then the markets. */
-  const marketValue = mode === "nearest" ? NEAREST : nameOf(draft.market[0] ?? "");
+  const marketValue = (configured ? mode === "nearest" : draftNearest) ? NEAREST : nameOf(draft.market[0] ?? "");
   const pickMarket = (v: string) => {
+    if (!configured) {
+      setDraftNearest(v === NEAREST);
+      if (v !== NEAREST) setDraft((d) => ({ ...d, market: [idOf("market", v)].filter(Boolean) }));
+      return;
+    }
     if (v === NEAREST) return pickMode("nearest");
     setDraft((d) => ({ ...d, market: [idOf("market", v)].filter(Boolean) }));
     if (mode === "nearest") {
@@ -389,7 +421,11 @@ function PricingSheetBody({
   return (
     <RecordSheet
       open
-      onOpenChange={(v) => !v && onClose()}
+      onOpenChange={(v) => {
+        if (v) return;
+        if (holdOpen.current) return void (holdOpen.current = false);
+        onClose();
+      }}
       mode="edit"
       size="data"
       fit={{ tables: [[CELL.name, 280, 280]], rail: true }}

@@ -790,9 +790,49 @@ export function resetToDefault(rowId: string): string | null {
  * market, ship-tos with no market yet get theirs at once (System).
  */
 export function setShiptoMode(customerId: string, mode: ShiptoMode, market?: string, opts: { existing?: boolean } = {}): void {
+  if (!logMode(customerId, mode)) return;
+  /* THE RECORDS IT REWRITES — unconfigured ship-tos, and the existing ones
+     when asked — counted now, written when the update finishes. */
+  const open = mode === "nearest"
+    ? state.rows.filter((r) => r.customerId === customerId && (!r.configured || !r.market))
+    : market ? state.rows.filter((r) => r.customerId === customerId && !r.configured && r.market !== market) : [];
+  const existing = opts.existing ? rowsOffMode(customerId).length : 0;
+  runJob(customerId, open.length + existing, () => {
+    if (mode !== "nearest") {
+      /* ONE MARKET AGAIN — unconfigured ship-tos take it. */
+      const now = market ? state.rows.filter((r) => r.customerId === customerId && !r.configured && r.market !== market) : [];
+      if (!now.length) return null;
+      const marketVia = { ...state.marketVia };
+      now.forEach((r) => delete marketVia[r.id]);
+      return writeStates(new Map(now.map((r) => [r.id, { ...r, market: market! }])), {
+        source: "customer",
+        customerId,
+        note: `Market: ${marketName(state, market!)} · ${plural(new Set(now.map((r) => r.shiptoId)).size, "unconfigured ship-to")}`,
+        marketVia,
+      });
+    }
+    /* NEW AND UNCONFIGURED SHIP-TOS take the customer's pricing with their
+       nearest market; a priced one with no market gets its market. */
+    const d = customerDefault(state, customerId);
+    const empty = state.rows.filter((r) => r.customerId === customerId && (!r.configured || !r.market));
+    if (!empty.length) return null;
+    const n = new Set(empty.map((r) => r.shiptoId)).size;
+    return assignNearest(
+      empty.map((r) => r.id),
+      {
+        base: d ? (r) => (r.configured ? r : { ...r, rateType: d.rateType, margins: d.margins, fees: d.fees, taxes: d.taxes, adders: d.adders, configured: true }) : undefined,
+        note: (k, first) => (k === 1 ? `Market assigned: ${first}` : `Nearest market assigned · ${plural(n, "ship-to")}`),
+      }
+    );
+  });
+  if (opts.existing) runJob(customerId, 0, () => moveExisting(customerId));
+}
+
+/** The customer's market source changes — logged on the customer. */
+function logMode(customerId: string, mode: ShiptoMode): boolean {
   const s = state;
   const was = modeOf(customerId, s);
-  if (was === mode) return;
+  if (was === mode) return false;
   const t = nowOf(s) + 60_000;
   const rec: ChangeRecord = {
     id: nextId(s),
@@ -810,35 +850,32 @@ export function setShiptoMode(customerId: string, mode: ShiptoMode, market?: str
     note: `Market: ${was === "nearest" ? "Nearest market" : "One market"} → ${mode === "nearest" ? "Nearest market" : "One market"}`,
   };
   set({ shiptoMode: { ...s.shiptoMode, [customerId]: mode }, changes: [rec, ...s.changes], tick: s.tick + 1 });
-  /* THE RECORDS IT REWRITES — unconfigured ship-tos, and the existing ones
-     when asked — counted now, written when the update finishes. */
-  const open = mode === "nearest"
-    ? state.rows.filter((r) => r.customerId === customerId && !r.market)
-    : market ? state.rows.filter((r) => r.customerId === customerId && !r.configured && r.market !== market) : [];
-  const existing = opts.existing ? rowsOffMode(customerId).length : 0;
-  runJob(customerId, open.length + existing, () => {
-    if (mode !== "nearest") {
-      /* ONE MARKET AGAIN — unconfigured ship-tos take it. */
-      const now = market ? state.rows.filter((r) => r.customerId === customerId && !r.configured && r.market !== market) : [];
-      if (!now.length) return null;
-      const marketVia = { ...state.marketVia };
-      now.forEach((r) => delete marketVia[r.id]);
-      return writeStates(new Map(now.map((r) => [r.id, { ...r, market: market! }])), {
-        source: "customer",
-        customerId,
-        note: `Market: ${marketName(state, market!)} · ${plural(new Set(now.map((r) => r.shiptoId)).size, "unconfigured ship-to")}`,
-        marketVia,
-      });
-    }
-    const empty = state.rows.filter((r) => r.customerId === customerId && !r.market);
-    if (!empty.length) return null;
-    const n = new Set(empty.map((r) => r.shiptoId)).size;
+  return true;
+}
+
+/**
+ * CONFIGURING A CUSTOMER UPDATES ITS SHIP-TOS (Yash, 2026-12-03) — on
+ * Configure pricing, not before: the market source is logged, and every
+ * unconfigured ship-to takes the customer's pricing (on Nearest market, with
+ * its nearest market) as an update that plays out.
+ */
+export function configureShiptos(customerId: string, nearest: boolean): void {
+  logMode(customerId, nearest ? "nearest" : "customer");
+  const open = state.rows.filter((r) => r.customerId === customerId && !r.configured);
+  runJob(customerId, open.length, () => {
+    if (!nearest) return inheritUnpriced(customerId);
+    const d = customerDefault(state, customerId);
+    const now = state.rows.filter((r) => r.customerId === customerId && !r.configured);
+    if (!d || !now.length) return null;
+    const n = new Set(now.map((r) => r.shiptoId)).size;
     return assignNearest(
-      empty.map((r) => r.id),
-      { note: (k, first) => (k === 1 ? `Market assigned: ${first}` : `Nearest market assigned · ${plural(n, "ship-to")}`) }
+      now.map((r) => r.id),
+      {
+        base: (r) => ({ ...r, rateType: d.rateType, margins: d.margins, fees: d.fees, taxes: d.taxes, adders: d.adders, configured: true }),
+        note: () => `Customer pricing inherited · nearest market · ${plural(n, "ship-to")}`,
+      }
     );
   });
-  if (opts.existing) runJob(customerId, 0, () => moveExisting(customerId));
 }
 
 /** The customer's priced rows not on its ship-to pricing yet. */

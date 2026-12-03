@@ -119,10 +119,13 @@ const CUSTOMER_SEED: { id: string; name: string; account: string; sites: number;
   { id: "vermilion", name: "Vermilion Rice Growers", account: "9879338", sites: 172, region: ["Abbeville, LA", "Kaplan, LA", "Gueydan, LA"] },
   { id: "west-texas-rig", name: "West Texas Rig Services", account: "9879351", sites: 119, region: ["Midland, TX", "Odessa, TX", "Seminole, TX"] },
   /* THREE NEW ACCOUNTS, NOTHING PRICED YET (Yash, 2026-12-02) — the customer
-     and every ship-to unconfigured, for showing Nearest market fill markets in. */
-  { id: "bluebonnet", name: "Bluebonnet Landscaping", account: "9879364", sites: 7, region: ["New Braunfels, TX", "Austin, TX", "Bryan, TX", "Corpus Christi, TX"] },
+     and every ship-to unconfigured, for showing Nearest market fill markets in.
+     BIG ENOUGH TO WATCH (Yash, 2026-12-03): Bluebonnet is a first-time setup,
+     about 1,200 records; Caprock is configured with 20 ship-tos set up and
+     about 110 new ones not yet — over 1,000 records either way. */
+  { id: "bluebonnet", name: "Bluebonnet Landscaping", account: "9879364", sites: 130, region: ["New Braunfels, TX", "Austin, TX", "Bryan, TX", "Corpus Christi, TX"] },
   { id: "gulf-bend", name: "Gulf Bend Marine", account: "9879377", sites: 6, region: ["Portland, TX", "Galveston, TX", "Lake Charles, LA"] },
-  { id: "caprock", name: "Caprock Ag Supply", account: "9879380", sites: 8, region: ["Levelland, TX", "Hereford, TX", "Midland, TX"] },
+  { id: "caprock", name: "Caprock Ag Supply", account: "9879380", sites: 130, region: ["Levelland, TX", "Hereford, TX", "Midland, TX"] },
 ];
 
 /* SITES NAMED THE WAY THE CUSTOMER WOULD (Yash, 2026-11-17: "use some

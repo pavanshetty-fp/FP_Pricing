@@ -692,7 +692,7 @@ const whyText = (s: State, id: string, via: { miles: number; next?: Candidate })
  * Logged as one change, Made via: System. Rows a person set are left alone
  * unless `force` (a reset, or moving every ship-to over).
  */
-function assignNearest(rowIds: string[], opts: { force?: boolean; base?: (r: ConfigRow) => ConfigRow; note?: (n: number, first: string) => string } = {}): string | null {
+function assignNearest(rowIds: string[], opts: { force?: boolean; base?: (r: ConfigRow) => ConfigRow; note?: (n: number, first: string) => string; marketOnly?: boolean } = {}): string | null {
   const s = state;
   const ids = new Set(rowIds);
   const targets = new Map<string, ConfigRow>();
@@ -711,7 +711,8 @@ function assignNearest(rowIds: string[], opts: { force?: boolean; base?: (r: Con
     const via = { by: "system" as const, miles: ranked[0].miles, next: ranked[1] };
     marketVia[row.id] = via;
     first ||= whyText(s, ranked[0].id, via);
-    targets.set(row.id, { ...from, market: ranked[0].id, applied: "shipto", configured: from.configured || !!from.rateType });
+    /* A DRAFT'S MARKET ONLY — the ship-to stays unconfigured. */
+    targets.set(row.id, opts.marketOnly ? { ...from, market: ranked[0].id } : { ...from, market: ranked[0].id, applied: "shipto", configured: from.configured || !!from.rateType });
   }
   const n = new Set([...targets.keys()].map((id) => s.rows.find((r) => r.id === id)!.shiptoId)).size;
   const id = writeStates(targets, {
@@ -875,6 +876,33 @@ export function configureShiptos(customerId: string, nearest: boolean): void {
         note: () => `Customer pricing inherited · nearest market · ${plural(n, "ship-to")}`,
       }
     );
+  });
+}
+
+/**
+ * SAVE AS DRAFT WRITES THE MARKET (Yash, 2026-12-03) — an unconfigured
+ * customer's market setting reaches its unconfigured ship-tos as an update
+ * that plays out: Nearest market gives each its nearest, one market gives
+ * them that one. Only the market — they stay unconfigured until Configure
+ * pricing.
+ */
+export function saveDraftMarket(customerId: string, nearest: boolean, market?: string): void {
+  logMode(customerId, nearest ? "nearest" : "customer");
+  const open = () => state.rows.filter((r) => r.customerId === customerId && !r.configured && (nearest || (!!market && r.market !== market)));
+  if (!nearest && !market) return;
+  runJob(customerId, open().length, () => {
+    const now = open();
+    if (!now.length) return null;
+    const n = new Set(now.map((r) => r.shiptoId)).size;
+    if (nearest) return assignNearest(now.map((r) => r.id), { marketOnly: true, note: () => `Market saved as draft · nearest market · ${plural(n, "ship-to")}` });
+    const marketVia = { ...state.marketVia };
+    now.forEach((r) => delete marketVia[r.id]);
+    return writeStates(new Map(now.map((r) => [r.id, { ...r, market: market! }])), {
+      source: "customer",
+      customerId,
+      note: `Market saved as draft · ${marketName(state, market!)} · ${plural(n, "ship-to")}`,
+      marketVia,
+    });
   });
 }
 

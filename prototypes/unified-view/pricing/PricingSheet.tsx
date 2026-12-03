@@ -5,7 +5,6 @@ import { Plus, Search } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
-import { Spinner } from "@/components/ui/spinner";
 import { Combobox } from "@/components/ui/combobox";
 import { Pill } from "@/components/ui/pill";
 import { Label } from "@/components/ui/label";
@@ -31,18 +30,9 @@ import {
   type Edit,
   type Setting,
 } from "./changeLog";
-import { addEntity, configureShiptos, jobFor, jobMessage, modeOf, nearestFrom, shiptoPoint, rowsOffMode, savePricing, setShiptoMode, useChangeLog, type ShiptoMode } from "./changeLogStore";
+import { addEntity, configureShiptos, jobFor, jobMessage, modeOf, nearestFrom, saveDraftMarket, shiptoPoint, savePricing, setShiptoMode, useChangeLog } from "./changeLogStore";
+import { PendingStrip, attend } from "../PendingStrip";
 import { Progress } from "@/components/ui/progress";
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from "@/components/ui/alert-dialog";
 import { lockMessage, useBulkLock } from "./bulkRules";
 import { BannerInline } from "@/components/ui/banner";
 import { CATEGORIES } from "./seed";
@@ -62,6 +52,13 @@ import { miles } from "./nearestMarket";
   AN UNCONFIGURED RECORD is a draft until it is configured: its picks are
   kept, and the footer's act — Configure pricing — sets it up and writes
   the "Configured" change. A configured record has no next act, so no footer.
+
+  SAVE AS DRAFT AND UPDATE CONFIGURATION (Yash, 2026-12-03) — an
+  unconfigured customer's footer has Save as Draft (outline, UX-75) beside
+  Configure pricing: it writes the market setting to the unconfigured
+  ship-tos, nothing else. A configured customer's market waits for Update
+  configuration, and reaches new and unconfigured ship-tos only. While the
+  update runs, the button that started it says so ("Configuring…").
 
   The right column: what the price is made of, and the record's activity.
   The history icon opens the full log for the ship-to or customer.
@@ -172,7 +169,8 @@ function PricingSheetBody({
   /* AFTER CONFIGURE PRICING the sheet stays and reads the configured record
      (Yash, 2026-12-03) — its update plays out on top, no close and reopen. */
   const [reread, setReread] = React.useState(false);
-  const holdOpen = React.useRef(false);
+  /** The footer button whose update is running — its label says so. */
+  const [busy, setBusy] = React.useState<"save" | "configure" | "update" | null>(null);
   React.useEffect(() => {
     if (!reread) return;
     setFound(readFound());
@@ -270,11 +268,22 @@ function PricingSheetBody({
     NEAREST_DRAFTS.delete(keyOf(target));
     setConfigured(true);
     toast.success(`Pricing configured${id ? ` · ${id}` : ""}`);
-    /* The shared sheet closes after its primary — held open this once. */
+    /* THE SHEET STAYS while its update runs; the button says "Configuring…". */
     if (customerId && jobFor(customerId)) {
-      holdOpen.current = true;
+      setBusy("configure");
       setReread(true);
     } else onClose();
+  };
+  /* SAVE AS DRAFT — the picks are kept (they already are, as typed) and the
+     market setting reaches the unconfigured ship-tos. */
+  const saveDraft = () => {
+    if (lockText) return void toast.warning(lockText);
+    DRAFTS.set(keyOf(target), draft);
+    const customerId = isRow ? undefined : (target as { customerId: string }).customerId;
+    if (customerId) saveDraftMarket(customerId, draftNearest, draftNearest ? undefined : draft.market[0]);
+    toast.success("Saved as draft");
+    if (customerId && jobFor(customerId)) setBusy("save");
+    else onClose();
   };
 
   /* THE RECORD AS IT STANDS NOW — for the summary. */
@@ -332,51 +341,45 @@ function PricingSheetBody({
      ship-tos already set up is asked after, and logged on its own. */
   const customerId = isRow ? null : (target as { customerId: string }).customerId;
   const mode = customerId ? modeOf(customerId, log) : "customer";
-  /* THE CHOICE COMES FIRST (Yash, 2026-12-03) — nothing is written until the
-     dialog is answered; then the update runs with its count. */
-  const [asking, setAsking] = React.useState<{ mode: ShiptoMode; market?: string } | null>(null);
-  const answered = React.useRef(false);
-  const [counting, setCounting] = React.useState(false);
-  /** The one market picked over Nearest market — named in the dialog. */
-  const [askMarket, setAskMarket] = React.useState("");
-  const offMode = customerId && asking ? uniq(rowsOffMode(customerId, { rows: log.rows, shiptoMode: { ...log.shiptoMode, [customerId]: asking.mode }, marketVia: log.marketVia }).map((r) => r.shiptoId)).length : 0;
-  const switchTo = (m: ShiptoMode, market: string | undefined, existing: boolean) => {
-    if (!customerId) return;
-    setShiptoMode(customerId, m, market, { existing });
-    if (!jobFor(customerId)) toast.success(`Market: ${m === "nearest" ? NEAREST : nameOf(market ?? "")}`);
-  };
-  const answer = (existing: boolean) => {
-    if (!asking || answered.current) return;
-    answered.current = true;
-    switchTo(asking.mode, asking.market, existing);
-    setAsking(null);
-  };
-  const pickMode = (m: ShiptoMode, market?: string) => {
-    if (!customerId) return;
+  /* A CONFIGURED CUSTOMER'S MARKET WAITS FOR UPDATE CONFIGURATION (Yash,
+     2026-12-03) — the pick shows in the field; the press writes it. Nearest
+     market reaches new and unconfigured ship-tos only; configured ones keep
+     their market, inheriting or not. */
+  const [nextMarket, setNextMarket] = React.useState<{ nearest: boolean; market?: string } | null>(null);
+  const updateConfiguration = () => {
+    if (!customerId || !nextMarket) return;
     if (lockText) return void toast.warning(lockText);
-    if (rowsOffMode(customerId, { rows: log.rows, shiptoMode: { ...log.shiptoMode, [customerId]: m }, marketVia: log.marketVia }).length) {
-      /* THE COUNT CAN TAKE A MOMENT on thousands of ship-tos — the dialog
-         opens at once and fills in when it is in. */
-      answered.current = false;
-      setCounting(true);
-      setAsking({ mode: m, market });
-      window.setTimeout(() => setCounting(false), 900);
-    } else switchTo(m, market, false);
+    const m = nextMarket;
+    setNextMarket(null);
+    if (!m.nearest && m.market) setDraft((d) => ({ ...d, market: [m.market!] }));
+    setShiptoMode(customerId, m.nearest ? "nearest" : "customer", m.market);
+    toast.success(`Market: ${m.nearest ? NEAREST : nameOf(m.market ?? "")}`);
+    if (jobFor(customerId)) setBusy("update");
   };
+  /* THE LABEL GOES BACK when the update is done. */
+  const job2 = jobFor(customerId, log);
+  React.useEffect(() => {
+    if (busy && !job2) setBusy(null);
+  }, [busy, job2]);
   /** The customer's Market field: Nearest market on top, then the markets. */
-  const marketValue = (configured ? mode === "nearest" : draftNearest) ? NEAREST : nameOf(draft.market[0] ?? "");
+  const marketValue = nextMarket
+    ? nextMarket.nearest
+      ? NEAREST
+      : nameOf(nextMarket.market ?? "")
+    : (configured ? mode === "nearest" : draftNearest)
+      ? NEAREST
+      : nameOf(draft.market[0] ?? "");
   const pickMarket = (v: string) => {
     if (!configured) {
       setDraftNearest(v === NEAREST);
       if (v !== NEAREST) setDraft((d) => ({ ...d, market: [idOf("market", v)].filter(Boolean) }));
       return;
     }
-    if (v === NEAREST) return pickMode("nearest");
-    setDraft((d) => ({ ...d, market: [idOf("market", v)].filter(Boolean) }));
-    if (mode === "nearest") {
-      setAskMarket(v);
-      pickMode("customer", idOf("market", v));
-    }
+    if (lockText) return void toast.warning(lockText);
+    const pick = v === NEAREST ? { nearest: true } : { nearest: false, market: idOf("market", v) };
+    /* Picking what is already set clears the change. */
+    const same = pick.nearest ? mode === "nearest" : mode !== "nearest" && pick.market === draft.market[0];
+    setNextMarket(same ? null : pick);
   };
   /* THE IMPACT — how many ship-tos the customer's market reaches. */
   const reach = customerId && mode === "customer" ? uniq(log.rows.filter((r) => found.customerRows.includes(r.id)).map((r) => r.shiptoId)).length : 0;
@@ -418,14 +421,42 @@ function PricingSheetBody({
     </SheetSection>
   );
 
+  /* THE FOOTER — Save as Draft and Configure pricing while unconfigured
+     (Configure pricing pressable, raising what it waits on — G25); Update
+     configuration once a configured customer's market is changed. */
+  const [pendingShown, setPendingShown] = React.useState(false);
+  const footer = configured ? (
+    <Button disabled={!!busy} onClick={updateConfiguration}>
+      {busy === "configure" ? "Configuring…" : busy === "update" ? "Updating…" : "Update configuration"}
+    </Button>
+  ) : (
+    <div className="flex items-center gap-3">
+      {!isRow && (
+        <Button variant="outline" disabled={!!busy} onClick={saveDraft}>
+          {busy === "save" ? "Saving…" : "Save as Draft"}
+        </Button>
+      )}
+      <Button
+        disabled={!!busy}
+        onClick={() => {
+          if (missing.length) {
+            setPendingShown(true);
+            const first = missing.find((p) => p.target);
+            if (first?.target) attend(first.target);
+            return;
+          }
+          configure();
+        }}
+      >
+        Configure pricing
+      </Button>
+    </div>
+  );
+
   return (
     <RecordSheet
       open
-      onOpenChange={(v) => {
-        if (v) return;
-        if (holdOpen.current) return void (holdOpen.current = false);
-        onClose();
-      }}
+      onOpenChange={(v) => !v && onClose()}
       mode="edit"
       size="data"
       fit={{ tables: [[CELL.name, 280, 280]], rail: true }}
@@ -434,8 +465,9 @@ function PricingSheetBody({
       createAction=""
       editAction="Configure pricing"
       showCancel={false}
-      noFooter={configured}
-      pending={configured ? undefined : missing}
+      noFooter={configured && !nextMarket && !busy}
+      footerBanner={!configured && pendingShown && missing.length ? <PendingStrip tone="caution" pending={missing} /> : undefined}
+      footerPrimary={footer}
       headerAside={
         <span className="flex items-center gap-1.5">
           {configured ? <Pill>{applied}</Pill> : <Pill kind="caution">{UNCONFIGURED}</Pill>}
@@ -636,38 +668,6 @@ function PricingSheetBody({
           />
         </SheetRail>
       </div>
-      <AlertDialog open={!!asking && offMode > 0} onOpenChange={(o) => !o && answer(false)}>
-        <AlertDialogContent>
-          {/* THE SAFE CHOICE LEADS (Yash, 2026-12-03) — New & unconfigured is the
-              primary; taking the existing ship-tos along is the other. */}
-          <AlertDialogHeader>
-            <AlertDialogTitle>{asking?.mode === "nearest" ? "Who should get the nearest market?" : `Who should use ${askMarket || nameOf(draft.market[0] ?? "")}?`}</AlertDialogTitle>
-            <AlertDialogDescription>
-              {counting ? (
-                <span className="flex items-center gap-2">
-                  <Spinner className="size-4" />
-                  Counting ship-tos…
-                </span>
-              ) : asking?.mode === "nearest" ? (
-                `New and unconfigured ship-tos will use their nearest market. ${plural(offMode, "existing ship-to already has", "existing ship-tos already have")} a market. Do you want to update ${offMode === 1 ? "it" : "those"} to the nearest market too?`
-              ) : (
-                `New and unconfigured ship-tos will use ${askMarket || nameOf(draft.market[0] ?? "")}. ${plural(offMode, "existing ship-to already has", "existing ship-tos already have")} a market.`
-              )}
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel
-              disabled={counting}
-              onClick={() => answer(true)}
-            >
-              {counting ? "Include existing" : asking?.mode === "nearest" ? `Update all ${plural(offMode, "ship-to")}` : `Include ${offMode} existing`}
-            </AlertDialogCancel>
-            <AlertDialogAction disabled={counting} onClick={() => answer(false)}>
-              {asking?.mode === "nearest" ? "New & unconfigured only" : "New & unconfigured"}
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
       <NewEntitySheet
         setting={creating}
         onClose={() => setCreating(null)}

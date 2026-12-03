@@ -716,8 +716,8 @@ function PricingSheetBody({
           </DialogHeader>
           {/* THE SAFE CHOICE LEADS — New & unconfigured is the primary. */}
           <DialogFooter>
-            <Button variant="outline" onClick={() => answer(true)}>{`Include ${offCount} inherited`}</Button>
-            <Button onClick={() => answer(false)}>New & unconfigured only</Button>
+            <Button variant="outline" onClick={() => answer(true)}>{`Include ${offCount} inherited ${offCount === 1 ? "ship-to" : "ship-tos"}`}</Button>
+            <Button onClick={() => answer(false)}>New & unconfigured ship-tos only</Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>

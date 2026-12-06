@@ -408,11 +408,19 @@ function FeeSheet({
         label: "Add a condition",
         target: "fee-rule",
       },
-    !d.scope.some((s) => s.mode === "include") && {
-      key: "scope",
-      label: "Include a customer or ship-to",
-      target: "fee-scope",
-    },
+    /* EXCLUDING EVERYONE LEAVES NO ONE — pick who to leave out. */
+    d.scope.every((s) => s.mode === "exclude") &&
+      d.scope.some((s) => !s.customer && !s.hubs.length && !s.shiptos.length) && {
+        key: "scope",
+        label: "Choose ship-tos to exclude",
+        target: "fee-scope",
+      },
+    d.products.every((p) => p.mode === "exclude") &&
+      d.products.some((p) => !p.category && !p.products.length) && {
+        key: "products",
+        label: "Choose products to exclude",
+        target: "fee-scope-products",
+      },
   ].filter(Boolean) as { key: string; label: string; target: string }[];
 
   const create = () => {
@@ -1047,39 +1055,49 @@ function ScopeSection({
     patch({
       products: d.products.map((s, k) => (k === i ? { ...s, ...p } : s)),
     });
+  /* INCLUDE OR EXCLUDE, ONCE PER SECTION (Yash, 2026-12-05) — the rows are
+     what is included, or what is left out; every row carries the section's. */
+  const whoMode: ScopeRow["mode"] = d.scope.every((s) => s.mode === "exclude") ? "exclude" : "include";
+  const whatMode: ProductRow["mode"] = d.products.every((p) => p.mode === "exclude") ? "exclude" : "include";
+  const [added, setAdded] = React.useState<{ at: "who" | "what"; i: number } | null>(null);
   return (
     <>
       <SheetSection
         title="Scope · customers, hubs & ship-tos"
         id="fee-scope"
         flush
+        action={
+          <Choice<ScopeRow["mode"]>
+            id="fee-who-mode"
+            value={whoMode}
+            options={MODES}
+            onChange={(mode) => patch({ scope: d.scope.map((s) => ({ ...s, mode })) })}
+          />
+        }
         hanging={
           <HangingAdd
-            label="Add row"
-            onClick={() =>
+            label="Add customer"
+            onClick={() => {
+              setAdded({ at: "who", i: d.scope.length });
               patch({
                 scope: [
                   ...d.scope,
-                  { mode: "exclude", customer: "", hubs: [], shiptos: [] },
+                  { mode: whoMode, customer: "", hubs: [], shiptos: [] },
                 ],
-              })
-            }
+              });
+            }}
           />
         }
       >
         <table className="w-full table-fixed border-collapse">
           <colgroup>
-            <col className="w-[120px]" />
-            <col className="w-[30%]" />
+            <col className="w-[34%]" />
             <col />
             <col />
             <col className="w-[52px]" />
           </colgroup>
           <thead>
             <tr className="border-b border-border bg-fp-table-header">
-              <th className={TH}>
-                <TableRequiredLabel required>Include</TableRequiredLabel>
-              </th>
               <th className={TH}>Customer</th>
               <th className={TH}>Hubs</th>
               <th className={TH}>Ship-tos</th>
@@ -1097,21 +1115,9 @@ function ScopeSection({
               return (
                 <tr key={i} className={TR}>
                   <td className="relative p-0">
-                    {/* ONE VALUE — a row either includes or excludes. */}
-                    <TableCellSelect
-                      value={MODES.find(([m]) => m === s.mode)![1]}
-                      options={MODES.map(([, l]) => l)}
-                      aria-label={`Include or exclude, row ${i + 1}`}
-                      onChange={(l) =>
-                        setRow(i, {
-                          mode: l === "Exclude" ? "exclude" : "include",
-                        })
-                      }
-                    />
-                  </td>
-                  <td className="relative p-0">
                     {/* ONE VALUE — a row is one customer (or all); its hubs and ship-tos narrow it. */}
                     <TableCellSelect
+                      autoFocus={added?.at === "who" && added.i === i}
                       value={s.customer ? cname(s.customer) : ALL_C}
                       options={[ALL_C, ...CUSTOMERS.map((c) => c.name)]}
                       aria-label={`Customer, row ${i + 1}`}
@@ -1183,33 +1189,39 @@ function ScopeSection({
       </SheetSection>
       <SheetSection
         title="Scope · products"
+        id="fee-scope-products"
         flush
+        action={
+          <Choice<ProductRow["mode"]>
+            id="fee-what-mode"
+            value={whatMode}
+            options={MODES}
+            onChange={(mode) => patch({ products: d.products.map((p) => ({ ...p, mode })) })}
+          />
+        }
         hanging={
           <HangingAdd
-            label="Add row"
-            onClick={() =>
+            label="Add category"
+            onClick={() => {
+              setAdded({ at: "what", i: d.products.length });
               patch({
                 products: [
                   ...d.products,
-                  { mode: "exclude", category: "", products: [] },
+                  { mode: whatMode, category: "", products: [] },
                 ],
-              })
-            }
+              });
+            }}
           />
         }
       >
         <table className="w-full table-fixed border-collapse">
           <colgroup>
-            <col className="w-[120px]" />
-            <col className="w-[36%]" />
+            <col className="w-[40%]" />
             <col />
             <col className="w-[52px]" />
           </colgroup>
           <thead>
             <tr className="border-b border-border bg-fp-table-header">
-              <th className={TH}>
-                <TableRequiredLabel required>Include</TableRequiredLabel>
-              </th>
               <th className={TH}>Product category</th>
               <th className={TH}>Products</th>
               <th aria-hidden className={BIN_TH} />
@@ -1223,21 +1235,9 @@ function ScopeSection({
               return (
                 <tr key={i} className={TR}>
                   <td className="relative p-0">
-                    {/* ONE VALUE — a row either includes or excludes. */}
-                    <TableCellSelect
-                      value={MODES.find(([m]) => m === p.mode)![1]}
-                      options={MODES.map(([, l]) => l)}
-                      aria-label={`Include or exclude products, row ${i + 1}`}
-                      onChange={(l) =>
-                        setProd(i, {
-                          mode: l === "Exclude" ? "exclude" : "include",
-                        })
-                      }
-                    />
-                  </td>
-                  <td className="relative p-0">
                     {/* ONE VALUE — a row is one category (or all); its products are picked beside it. */}
                     <TableCellSelect
+                      autoFocus={added?.at === "what" && added.i === i}
                       value={
                         p.category
                           ? CATEGORIES.find((c) => c.id === p.category)!.name

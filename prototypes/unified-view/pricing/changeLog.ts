@@ -94,6 +94,10 @@ const TAX_SEED: [string, number, string][] = [
   ["AL State Excise", 0.29, "Alabama state excise"],
   ["LUST Fee", 0.001, "Leaking underground storage tank fee"],
   ["LA Parish Sales Tax", 0.03, "Parish sales tax, Louisiana"],
+  /* TAX SETUP (Yash, 2026-12-05) — the setup page's two more, so both
+     pages name the same taxes. */
+  ["LA Inspection Fee", 0.00125, "Louisiana petroleum inspection"],
+  ["Harris County Sales Tax", 0.02, "County sales tax, Houston area"],
 ];
 const ADDER_SEED: [string, number, string][] = [
   ["Hurricane Season Surcharge", 0.04, "Gulf Coast storm-season supply cost"],
@@ -213,7 +217,7 @@ function seedRows(): ConfigRow[] {
         market: setUp(s) ? "k-midland" : pick(MARKET_BY_STATE[st] ?? ["k-houston"], `mk${s.id}`),
         margins: hash(`fr${s.id}`) > 0.78 ? [margin, "m-freight-recovery-margin"] : [margin],
         fees: hash(`fd${id}`) > 0.55 ? ["f-environmental-fee", "f-delivery-fee"] : ["f-environmental-fee"],
-        taxes: ["t-federal-excise", `t-${st.toLowerCase()}-state-excise`].filter((t) => TAX_SEED.some(([nm]) => `t-${slug(nm)}` === t)),
+        taxes: ["t-federal-excise", `t-${st.toLowerCase()}-state-excise`, ...(st === "LA" ? ["t-la-inspection-fee"] : [])].filter((t) => TAX_SEED.some(([nm]) => `t-${slug(nm)}` === t)),
         adders: s.customerId === "gulf" || s.customerId === "pelican" ? ["a-hurricane-season-surcharge"] : [],
         discount: hash(`dc${s.customerId}`) > 0.6 ? 0.01 : 0,
         // Most ShipTos inherit their customer's pricing; some carry their own; a few price from a hub.

@@ -1,0 +1,281 @@
+import * as React from "react";
+import { CURRENT_USER, DAY, NOW } from "./changeLog";
+import { addEntity, saveSetupChange, setSetupActive, updateSetup } from "./changeLogStore";
+import { CATEGORIES, CUSTOMERS, PRODUCTS, SHIPTOS } from "./seed";
+
+/*
+  PRICING SETUP › TAX (Yash, 2026-12-05) — the tax artifact, as on dev
+  (customer-pricing dev.fleetpanda) and the location-based tenant.
+
+  · Two types. Excise / motor fuel: amount based (% of base price or of the
+    total amount at product level) or quantity based ($ per gallon). Sales:
+    amount based %, on all applicable fees and the other taxes picked.
+  · Scope. Sales: ship-tos (include / exclude, customer → ship-tos) and
+    products. Excise: none — unless the tenant has location-based taxes on
+    (Settings › Pricing); then both types carry an applicable jurisdiction
+    (state → counties), and excise carries products too (PR #337).
+  · Exemption is later (ClickUp 86ey1de6y) — location-based excise only.
+
+  Ids match the change log's tax entities (t-federal-excise …), so the names
+  read the same on the configuration's Tax column.
+*/
+
+export type TaxType = "excise" | "sales";
+export type TaxBasis = "amount" | "quantity";
+export type TaxComponent = "basePrice" | "productTotal" | "fees" | "otherTaxes";
+
+export const TYPE_LABEL: Record<TaxType, string> = { excise: "Excise/Motor-Fuel", sales: "Sales" };
+export const BASIS_LABEL: Record<TaxBasis, string> = { amount: "Amount based", quantity: "Quantity based" };
+export const COMPONENT_LABEL: Record<TaxComponent, string> = {
+  basePrice: "Base price",
+  productTotal: "Total amount at product level",
+  fees: "Fee",
+  otherTaxes: "Other taxes",
+};
+/** Which components a type offers (dev). */
+export const COMPONENTS_OF: Record<TaxType, TaxComponent[]> = {
+  excise: ["basePrice", "productTotal"],
+  sales: ["fees", "otherTaxes"],
+};
+
+/** A jurisdiction row on every state. */
+export const ALL_STATES = "*";
+export interface JurisdictionRow {
+  /** ALL_STATES = every state; "" = not chosen yet. */
+  state: string;
+  /** [] = all counties of the state. */
+  counties: string[];
+}
+/** INCLUDE OR EXCLUDE, ONCE PER SECTION (Yash, 2026-12-05) — the rows are
+ *  what is included, or what is left out. */
+export type ScopeMode = "include" | "exclude";
+export interface ShiptoScopeRow {
+  /** "" = all customers. */
+  customer: string;
+  /** [] = all ship-tos. */
+  shiptos: string[];
+}
+export interface ProductScopeRow {
+  /** "" = all categories. */
+  category: string;
+  /** [] = all products (of the category). */
+  products: string[];
+}
+export interface ComponentRow {
+  component: TaxComponent | "";
+  /** Other taxes: the taxes it is charged on. */
+  taxes: string[];
+}
+
+export interface Tax {
+  id: string;
+  name: string;
+  erpId: string;
+  desc: string;
+  type: TaxType;
+  /** Sales is always amount based. */
+  basis: TaxBasis;
+  /** Amount based: percent. Quantity based: $ per gallon. */
+  rate: number;
+  jurisdiction: JurisdictionRow[];
+  shiptoMode: ScopeMode;
+  shiptos: ShiptoScopeRow[];
+  productMode: ScopeMode;
+  products: ProductScopeRow[];
+  components: ComponentRow[];
+  active: boolean;
+}
+
+/* STATES AND COUNTIES — the states the sample ship-tos are in. */
+export const STATE_NAME: Record<string, string> = {
+  AL: "Alabama",
+  LA: "Louisiana",
+  MS: "Mississippi",
+  NM: "New Mexico",
+  TX: "Texas",
+};
+export const COUNTIES: Record<string, string[]> = {
+  AL: ["Baldwin", "Clarke", "Mobile"],
+  LA: ["Acadia", "Calcasieu", "Cameron", "East Baton Rouge", "Jefferson", "Lafayette", "Orleans", "St. Bernard", "Terrebonne", "Vermilion"],
+  MS: ["Bolivar", "Harrison", "Leflore", "Sunflower", "Washington"],
+  NM: ["Eddy", "Lea"],
+  TX: ["Bexar", "Brazos", "Dallas", "Ector", "Galveston", "Harris", "Jefferson", "Kerr", "Lubbock", "Midland", "Nueces", "Tarrant", "Travis"],
+};
+export const STATE_CODES = Object.keys(STATE_NAME);
+
+// ------------------------------------------------------------------- seed --
+
+const tax = (t: Partial<Tax> & Pick<Tax, "id" | "name" | "type" | "basis" | "rate">): Tax => ({
+  erpId: "",
+  desc: "",
+  jurisdiction: [{ state: ALL_STATES, counties: [] }],
+  shiptoMode: "include",
+  shiptos: [{ customer: "", shiptos: [] }],
+  productMode: "include",
+  products: [{ category: "", products: [] }],
+  components: [{ component: "", taxes: [] }],
+  active: true,
+  ...t,
+});
+const fuel = (cats: string[]): ProductScopeRow[] => cats.map((category) => ({ category, products: [] }));
+
+const SEED: Tax[] = [
+  tax({ id: "t-federal-excise", name: "Federal Excise", erpId: "TX-1001", desc: "Federal excise tax", type: "excise", basis: "quantity", rate: 0.244, products: fuel(["diesel", "bio"]) }),
+  tax({ id: "t-la-state-excise", name: "LA State Excise", erpId: "TX-1101", desc: "Louisiana state excise", type: "excise", basis: "quantity", rate: 0.2, jurisdiction: [{ state: "LA", counties: [] }], products: fuel(["diesel", "gasoline", "bio"]) }),
+  tax({ id: "t-tx-state-excise", name: "TX State Excise", erpId: "TX-1102", desc: "Texas state excise", type: "excise", basis: "quantity", rate: 0.2, jurisdiction: [{ state: "TX", counties: [] }], products: fuel(["diesel", "gasoline", "bio"]) }),
+  tax({ id: "t-ms-state-excise", name: "MS State Excise", erpId: "TX-1103", desc: "Mississippi state excise", type: "excise", basis: "quantity", rate: 0.18, jurisdiction: [{ state: "MS", counties: [] }], products: fuel(["diesel", "gasoline"]) }),
+  tax({ id: "t-nm-state-excise", name: "NM State Excise", erpId: "TX-1104", desc: "New Mexico state excise", type: "excise", basis: "quantity", rate: 0.21, jurisdiction: [{ state: "NM", counties: [] }], products: fuel(["diesel", "gasoline"]) }),
+  tax({ id: "t-al-state-excise", name: "AL State Excise", erpId: "TX-1105", desc: "Alabama state excise", type: "excise", basis: "quantity", rate: 0.29, jurisdiction: [{ state: "AL", counties: [] }], products: fuel(["diesel", "gasoline"]) }),
+  tax({ id: "t-lust-fee", name: "LUST Fee", erpId: "TX-1201", desc: "Leaking underground storage tank fee", type: "excise", basis: "quantity", rate: 0.001 }),
+  tax({ id: "t-la-inspection-fee", name: "LA Inspection Fee", erpId: "TX-1202", desc: "Louisiana petroleum inspection", type: "excise", basis: "amount", rate: 0.125, jurisdiction: [{ state: "LA", counties: [] }], components: [{ component: "basePrice", taxes: [] }] }),
+  tax({
+    id: "t-la-parish-sales-tax",
+    name: "LA Parish Sales Tax",
+    erpId: "TX-2101",
+    desc: "Parish sales tax, Louisiana",
+    type: "sales",
+    basis: "amount",
+    rate: 3.5,
+    jurisdiction: [{ state: "LA", counties: ["Calcasieu", "Cameron", "Lafayette", "Vermilion"] }],
+    shiptos: ["onsite", "bayou", "pelican", "delta-ag", "natchez"].map((customer) => ({ customer, shiptos: [] })),
+    productMode: "exclude",
+    products: [{ category: "def", products: [] }],
+    components: [{ component: "fees", taxes: [] }, { component: "otherTaxes", taxes: ["t-federal-excise", "t-la-state-excise"] }],
+  }),
+  tax({
+    id: "t-harris-county-sales-tax",
+    name: "Harris County Sales Tax",
+    erpId: "TX-2102",
+    desc: "County sales tax, Houston area",
+    type: "sales",
+    basis: "amount",
+    rate: 2,
+    jurisdiction: [{ state: "TX", counties: ["Harris", "Galveston"] }],
+    components: [{ component: "fees", taxes: [] }],
+    active: false,
+  }),
+];
+
+// ----------------------------------------------------------------- store --
+
+export interface TaxAudit {
+  at: number;
+  by: string;
+  change: string;
+  action: string;
+}
+interface State {
+  taxes: Tax[];
+  audit: Record<string, TaxAudit[]>;
+  tick: number;
+}
+let state: State = {
+  taxes: SEED,
+  audit: Object.fromEntries(
+    SEED.map((t, i) => [t.id, [{ at: NOW - (45 + i * 2) * DAY, by: ["Priya Nair", "Cody McLelland", "Marcus Hale"][i % 3], change: "Created", action: "Added" }]]),
+  ),
+  tick: 0,
+};
+const listeners = new Set<() => void>();
+const set = (next: Partial<State>) => {
+  state = { ...state, ...next };
+  listeners.forEach((l) => l());
+};
+const subscribe = (l: () => void) => {
+  listeners.add(l);
+  return () => listeners.delete(l);
+};
+const log = (id: string, change: string, action: string, patch: Partial<State>) => {
+  const entry: TaxAudit = { at: NOW + (state.tick + 1) * 60_000, by: CURRENT_USER, change, action };
+  set({ ...patch, audit: { ...state.audit, [id]: [entry, ...(state.audit[id] ?? [])] }, tick: state.tick + 1 });
+};
+
+export const useTaxes = () => React.useSyncExternalStore(subscribe, () => state);
+export const taxName = (id: string) => state.taxes.find((t) => t.id === id)?.name ?? id;
+
+/* ONE LIST OF TAXES (Yash, 2026-12-05) — the configuration's Tax column
+   and pickers read the change log's tax records; every tax made or changed
+   here is written there too, under the same id. Its price per gallon: the
+   rate for quantity based, the percent as a share for amount based. */
+const perGal = (t: Pick<Tax, "basis" | "rate">) => (t.basis === "quantity" ? t.rate : t.rate / 100);
+
+export function createTax(t: Tax): string {
+  const id = addEntity("tax", t.name, perGal(t), t.desc);
+  log(id, "Created", "Added", { taxes: [...state.taxes, { ...t, id }] });
+  return id;
+}
+/** Autosave of an open tax sheet — `edits` are what moved since its last save. */
+export function updateTax(t: Tax, edits: string[]) {
+  const prev = state.taxes.find((x) => x.id === t.id);
+  const taxes = state.taxes.map((x) => (x.id === t.id ? t : x));
+  if (prev && (prev.name !== t.name || prev.desc !== t.desc)) updateSetup(t.id, { name: t.name, desc: t.desc });
+  if (prev && perGal(prev) !== perGal(t)) saveSetupChange({ changeId: null, id: t.id, fields: [], value: { base: perGal(prev), amount: perGal(t) } });
+  if (prev && prev.active !== t.active) setSetupActive(t.id, t.active);
+  if (!edits.length) return set({ taxes });
+  log(t.id, edits.join(" · "), "Updated", { taxes });
+}
+export function setTaxActive(id: string, active: boolean) {
+  setSetupActive(id, active);
+  log(id, active ? "Activated" : "Deactivated", active ? "Activated" : "Deactivated", {
+    taxes: state.taxes.map((x) => (x.id === id ? { ...x, active } : x)),
+  });
+}
+
+// ------------------------------------------------------------------ text --
+
+export const rateText = (t: Pick<Tax, "basis" | "rate">) =>
+  t.basis === "quantity" ? `$${t.rate.toFixed(4)}/gal` : `${t.rate}%`;
+
+const stateName = (c: string) => STATE_NAME[c] ?? c;
+/** "Louisiana · 4 counties", "Texas, Louisiana", "5 states". */
+export function jurisdictionText(t: Pick<Tax, "jurisdiction">): string {
+  const rows = t.jurisdiction.filter((j) => j.state);
+  if (!rows.length || rows.some((j) => j.state === ALL_STATES)) return "All states";
+  if (rows.length === 1) {
+    const [j] = rows;
+    if (!j.counties.length) return stateName(j.state);
+    return `${stateName(j.state)} · ${j.counties.length === 1 ? j.counties[0] : `${j.counties.length} counties`}`;
+  }
+  return rows.length > 2 ? `${rows.length} states` : rows.map((j) => stateName(j.state)).join(", ");
+}
+
+/** What a sales tax's ship-to scope takes in, in a few words. */
+export function shiptoScopeText(t: Pick<Tax, "shiptos" | "shiptoMode">): string {
+  const name = (id: string) => CUSTOMERS.find((c) => c.id === id)?.name ?? id;
+  const one = (s: ShiptoScopeRow) => (s.shiptos.length ? `${s.shiptos.length} ship-tos` : s.customer ? name(s.customer) : "All customers");
+  const list = t.shiptos.map(one);
+  const said = list.length > 2 ? `${list.length} customers` : list.join(", ");
+  return t.shiptoMode === "include" ? said : `All except ${said}`;
+}
+
+/** "Base price", "Fee, 2 taxes". */
+export function componentsText(t: Pick<Tax, "components" | "basis">): string {
+  if (t.basis === "quantity") return "Per gallon";
+  const parts = t.components
+    .filter((c) => c.component)
+    .map((c) => (c.component === "otherTaxes" ? (c.taxes.length === 1 ? taxName(c.taxes[0]) : `${c.taxes.length} taxes`) : COMPONENT_LABEL[c.component as TaxComponent]));
+  return parts.join(", ") || "None";
+}
+
+/** What an open sheet changed, in words. */
+export function taxEdits(a: Tax, b: Tax): string[] {
+  const out: string[] = [];
+  const pair = (label: string, x: string, y: string) => x !== y && out.push(`${label}: ${x || "Not set"} → ${y || "Not set"}`);
+  pair("Name", a.name, b.name);
+  pair("ERP ID", a.erpId, b.erpId);
+  pair("Description", a.desc, b.desc);
+  pair("Tax type", TYPE_LABEL[a.type], TYPE_LABEL[b.type]);
+  pair("Rate calculation", BASIS_LABEL[a.basis], BASIS_LABEL[b.basis]);
+  pair("Rate", rateText(a), rateText(b));
+  pair("Applicable jurisdiction", jurisdictionText(a), jurisdictionText(b));
+  if (a.shiptoMode !== b.shiptoMode || JSON.stringify(a.shiptos) !== JSON.stringify(b.shiptos)) pair("Ship-tos", shiptoScopeText(a), shiptoScopeText(b));
+  if (a.productMode !== b.productMode || JSON.stringify(a.products) !== JSON.stringify(b.products)) out.push("Products changed");
+  pair("Taxable components", componentsText(a), componentsText(b));
+  if (a.active !== b.active) out.push(b.active ? "Activated" : "Deactivated");
+  return out;
+}
+
+export const blankTax = (): Tax =>
+  tax({ id: "", name: "", type: "excise", basis: "amount", rate: 0 });
+
+export { CATEGORIES, CUSTOMERS, PRODUCTS, SHIPTOS };

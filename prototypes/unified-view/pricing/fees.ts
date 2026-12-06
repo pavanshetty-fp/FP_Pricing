@@ -711,10 +711,9 @@ const SEED: Fee[] = [
     code: "HAZMAT",
     desc: "Covers hazmat compliance on propane",
     amount: flat(0.0195, "gallon"),
-    scope: [
-      ...ALL_SCOPE,
-      { mode: "exclude", customer: "coastal", hubs: [], shiptos: [] },
-    ],
+    /* INCLUDE OR EXCLUDE PER SECTION (Yash, 2026-12-05) — every customer
+       but Coastal. */
+    scope: [{ mode: "exclude", customer: "coastal", hubs: [], shiptos: [] }],
     products: [{ mode: "include", category: "heating", products: ["lpg"] }],
   }),
   fee({
@@ -863,10 +862,7 @@ const SEED: Fee[] = [
     desc: "Tank ran empty, leak check needed",
     review: true,
     amount: flat(125, "delivery"),
-    scope: [
-      ...ALL_SCOPE,
-      { mode: "exclude", customer: "delta-ag", hubs: [], shiptos: [] },
-    ],
+    scope: [{ mode: "exclude", customer: "delta-ag", hubs: [], shiptos: [] }],
   }),
   fee({
     id: "fe-customer-delivery",
@@ -960,7 +956,8 @@ let state: State = {
    shared between tabs: an edit in one shows in the other. */
 /* v3 (2026-11-27): history entries carry what they changed and reached, so
    the Activity feed can read them; older saved fees start from the sample. */
-const KEY = "fp-pricing-fees-v3";
+/* v4 (2026-12-05): a scope section is all Include or all Exclude. */
+const KEY = "fp-pricing-fees-v4";
 try {
   const raw = typeof window !== "undefined" ? window.localStorage.getItem(KEY) : null;
   if (raw) state = { ...state, ...(JSON.parse(raw) as Partial<State>) };
@@ -1186,7 +1183,10 @@ function viaOf(f: Fee, row: ConfigRow, hub: string): FeeVia {
 export function matchText(f: Fee, row: ConfigRow, hub: string): string {
   const hit = f.scope.find((s) => s.mode === "include" && rowHit(s, row.customerId, hub, row.shiptoId));
   const cname = (id: string) => CUSTOMERS.find((c) => c.id === id)?.name ?? id;
-  const who = !hit
+  /* An Exclude scope takes in everyone it does not leave out. */
+  const who = !f.scope.some((s) => s.mode === "include")
+    ? "All customers"
+    : !hit
     ? "—"
     : hit.shiptos.length
       ? "Picked ship-to"
@@ -1539,7 +1539,7 @@ export function scopeText(f: Fee): string {
         : (CATEGORIES.find((c) => c.id === p.category)?.name ?? ""),
     );
   return [
-    inc.length > 2 ? `${inc.length} customers` : inc.join(", ") || "None",
+    inc.length > 2 ? `${inc.length} customers` : inc.join(", ") || (exc.length ? "All customers" : "None"),
     exc.length ? `except ${exc.join(", ")}` : "",
     cats.length ? `· ${cats.join(", ")}` : "",
   ]

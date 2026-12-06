@@ -57,6 +57,9 @@ interface State {
   shiptoMode: Record<string, ShiptoMode>;
   /** Tenant setting: nearest market selection for ship-tos (Settings › Pricing). */
   nearestOn: boolean;
+  /** Tenant setting: location-based taxes (Settings › Pricing) — taxes carry
+   *  an applicable jurisdiction (Yash, 2026-12-05). */
+  locationTaxOn: boolean;
   marketVia: Record<string, MarketVia>;
   points: Record<string, Point>;
   /** MARKETS BEING UPDATED, by customer (Yash, 2026-12-03) — a switch to or
@@ -137,10 +140,11 @@ const SEED_META = (): Record<string, SetupMeta> => {
   for (const e of SEED.entities) {
     if (e.id === "k-lake-charles") out[e.id] = { ...metaOf(e, {}), hubs: ["Lake Charles hub", "Sulphur hub"] };
     if (e.id === "r-opis-rack-high") out[e.id] = { ...metaOf(e, {}), active: false };
+    if (e.id === "t-harris-county-sales-tax") out[e.id] = { ...metaOf(e, {}), active: false };
   }
   return out;
 };
-let state: State = { rows: SEED.rows, entities: SEED.entities, changes: SEED.changes, customerOwn: {}, meta: {}, audit: seedAudit(SEED.entities, SEED.changes), feeChanges: [], feeEnts: [], shiptoMode: {}, nearestOn: true, marketVia: {}, points: {}, jobs: {}, tick: 0 };
+let state: State = { rows: SEED.rows, entities: SEED.entities, changes: SEED.changes, customerOwn: {}, meta: {}, audit: seedAudit(SEED.entities, SEED.changes), feeChanges: [], feeEnts: [], shiptoMode: {}, nearestOn: true, locationTaxOn: false, marketVia: {}, points: {}, jobs: {}, tick: 0 };
 const listeners = new Set<() => void>();
 const set = (next: Partial<State>) => {
   state = { ...state, ...next };
@@ -671,6 +675,29 @@ export function setNearestOn(on: boolean): void {
   set({ nearestOn: on, changes: [rec, ...s.changes], tick: s.tick + 1 });
 }
 
+/** LOCATION-BASED TAXES (Yash, 2026-12-05) — the tenant setting, logged
+ *  like nearest market. */
+export function setLocationTaxOn(on: boolean): void {
+  const s = state;
+  if (s.locationTaxOn === on) return;
+  const t = nowOf(s) + 60_000;
+  const rec: ChangeRecord = {
+    id: nextId(s),
+    title: "Settings",
+    edits: [],
+    source: "customer",
+    by: CURRENT_USER,
+    madeAt: t,
+    effectiveAt: t,
+    status: "applied",
+    noChange: 0,
+    lines: [],
+    orders: [],
+    note: `Location-based taxes: ${on ? "Off → On" : "On → Off"}`,
+  };
+  set({ locationTaxOn: on, changes: [rec, ...s.changes], tick: s.tick + 1 });
+}
+
 /** The pricing a customer's new or reset ship-to starts from. */
 function customerDefault(s: State, customerId: string): ConfigRow | null {
   return (
@@ -1132,6 +1159,7 @@ export function useChangeLog() {
     now: nowOf(s),
     shiptoMode: s.shiptoMode,
     nearestOn: s.nearestOn,
+    locationTaxOn: s.locationTaxOn,
     marketVia: s.marketVia,
     points: s.points,
     jobs: s.jobs,

@@ -30,7 +30,7 @@ import {
   type Edit,
   type Setting,
 } from "./changeLog";
-import { addEntity, configureShiptos, existingOff, jobFor, jobMessage, modeOf, nearestFrom, saveDraftMarket, shiptoPoint, savePricing, setShiptoMode, useChangeLog } from "./changeLogStore";
+import { addEntity, configureShiptos, metaOf, existingOff, jobFor, jobMessage, modeOf, nearestFrom, saveDraftMarket, shiptoPoint, savePricing, setShiptoMode, useChangeLog } from "./changeLogStore";
 import { PendingStrip, attend } from "../PendingStrip";
 import { Progress } from "@/components/ui/progress";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -310,7 +310,8 @@ function PricingSheetBody({
   const base = isRow && now.rateType ? sample.base : null;
   const effective = (base ?? 0) + part("margin") + part("fee") + part("tax") + part("adder") - now.discount;
 
-  const names = (s: Setting) => log.changes && [...ents.values()].filter((e) => e.setting === s);
+  /* A DEACTIVATED TAX IS NOT OFFERED (Yash, 2026-12-05) — Pricing setup › Tax. */
+  const names = (s: Setting) => log.changes && [...ents.values()].filter((e) => e.setting === s && (s !== "tax" || metaOf(e, log.meta).active));
   const nameOf = (id: string) => ents.get(id)?.name ?? "";
   const idOf = (s: Setting, name: string) => names(s).find((e) => e.name === name)?.id ?? "";
   const history = historyOf(log.changes, target);

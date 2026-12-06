@@ -1,0 +1,841 @@
+import * as React from "react";
+import { toast } from "sonner";
+import { Copy, History, Landmark, MoreHorizontal, Pencil, Power } from "lucide-react";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
+import { Button } from "@/components/ui/button";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import { Input } from "@/components/ui/input";
+import { InputGroup, InputGroupAddon, InputGroupInput, InputGroupText } from "@/components/ui/input-group";
+import { Label } from "@/components/ui/label";
+import { Pill } from "@/components/ui/pill";
+import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
+import { Switch } from "@/components/ui/switch";
+import { Textarea } from "@/components/ui/textarea";
+import { SheetField, SheetSection } from "@/components/side-sheet/parts";
+import {
+  TableCellMultiSelect,
+  TableCellSelect,
+  TableRequiredLabel,
+  TableRowRemove,
+} from "@/components/form-layout/table-cells";
+import { HangingAdd } from "../HangingAdd";
+import type { ListColumn } from "../ListTable";
+import type { ListFacet } from "../ListFilters";
+import { RecordSheet, useDraftSaveState, DraftStatusChip } from "../RecordSheet";
+import { ActivityCard, RailRow, SheetRail, SummaryCard, type TimelineEntry } from "../SheetCards";
+import { StandardList } from "../StandardList";
+import { uniq } from "./changeLog";
+import { useChangeLog } from "./changeLogStore";
+import { HistorySheet, type HistoryItem } from "./HistorySheet";
+import { fitColumns } from "./fitColumns";
+import {
+  ALL_STATES,
+  BASIS_LABEL,
+  CATEGORIES,
+  COMPONENTS_OF,
+  COMPONENT_LABEL,
+  COUNTIES,
+  CUSTOMERS,
+  PRODUCTS,
+  SHIPTOS,
+  STATE_CODES,
+  STATE_NAME,
+  TYPE_LABEL,
+  blankTax,
+  componentsText,
+  createTax,
+  jurisdictionText,
+  rateText,
+  setTaxActive,
+  taxEdits,
+  updateTax,
+  useTaxes,
+  type ComponentRow,
+  type JurisdictionRow,
+  type ProductScopeRow,
+  type ScopeMode,
+  type ShiptoScopeRow,
+  type Tax,
+  type TaxBasis,
+  type TaxComponent,
+  type TaxType,
+} from "./taxes";
+
+/*
+  PRICING SETUP › TAX (Yash, 2026-12-05) — the Fee setup pattern: the shared
+  list, and a tax on the record sheet: Details · Tax type · Applicable
+  jurisdiction (location-based taxes on) · Ship-tos (sales) · Products ·
+  Rate calculation · Taxable components, its reach and history on the right.
+  A new tax is created from the footer; an open tax autosaves.
+*/
+
+type K = "name" | "type" | "rate" | "jurisdiction" | "components" | "status" | "actions";
+const COLUMNS: ListColumn<K>[] = [
+  { key: "name", label: "Name", width: 240, sortable: true },
+  { key: "type", label: "Tax type", width: 160, sortable: true },
+  { key: "rate", label: "Rate", width: 140, sortable: true },
+  { key: "jurisdiction", label: "Applicable jurisdiction", width: 240, sortable: true },
+  { key: "components", label: "Taxable components", width: 240, sortable: true },
+  { key: "status", label: "Status", width: 120, sortable: true },
+  { key: "actions", label: "", width: 44 },
+];
+
+export function TaxSetupScreen() {
+  const { taxes } = useTaxes();
+  const { locationTaxOn } = useChangeLog();
+  const [open, setOpen] = React.useState<{ id: string | null; from?: string } | null>(null);
+  const [off, setOff] = React.useState<Tax | null>(null);
+  const [history, setHistory] = React.useState<string | null>(null);
+  const text = (t: Tax, key: K): string => {
+    switch (key) {
+      case "name":
+        return t.name;
+      case "type":
+        return TYPE_LABEL[t.type];
+      case "rate":
+        return rateText(t);
+      case "jurisdiction":
+        return jurisdictionText(t);
+      case "components":
+        return componentsText(t);
+      case "status":
+        return t.active ? "Active" : "Deactivated";
+      default:
+        return "";
+    }
+  };
+  /* THE JURISDICTION COLUMN COMES WITH THE SETTING — off, a tax has none. */
+  const shown = React.useMemo(() => COLUMNS.filter((c) => locationTaxOn || c.key !== "jurisdiction"), [locationTaxOn]);
+  const columns = React.useMemo(
+    () => fitColumns(shown, taxes, (t, key) => [text(t, key)], ["type", "status"]),
+    [taxes, shown],
+  ); // eslint-disable-line react-hooks/exhaustive-deps
+  const facets: ListFacet[] = (["type", "status"] as K[]).map((key) => ({
+    key,
+    label: COLUMNS.find((c) => c.key === key)!.label,
+    options: uniq(taxes.map((t) => text(t, key))).sort(),
+  }));
+
+  return (
+    <>
+      <StandardList<Tax, K>
+        rows={taxes}
+        columns={columns}
+        rowId={(t) => t.id}
+        text={text}
+        sortValue={(t, key) => (key === "rate" ? t.rate : undefined)}
+        renderCell={(t, key) => {
+          if (key === "status") return t.active ? <Pill kind="success">Active</Pill> : <Pill>Deactivated</Pill>;
+          if (key === "type") return <Pill>{TYPE_LABEL[t.type]}</Pill>;
+          if (key === "name")
+            return (
+              <span className="flex min-w-0 flex-col">
+                <span className="truncate text-sm text-foreground">{t.name}</span>
+                <span className="truncate text-xs text-muted-foreground">{t.erpId}</span>
+              </span>
+            );
+          return text(t, key);
+        }}
+        rowMenu={(t) => (
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button variant="ghost" size="icon-sm" aria-label={`Actions for ${t.name}`} onClick={(e) => e.stopPropagation()}>
+                <MoreHorizontal />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" className="w-44">
+              <DropdownMenuItem onSelect={() => setOpen({ id: t.id })}>
+                <Pencil />
+                Edit
+              </DropdownMenuItem>
+              <DropdownMenuItem onSelect={() => setHistory(t.id)}>
+                <History />
+                History
+              </DropdownMenuItem>
+              <DropdownMenuItem onSelect={() => setOpen({ id: null, from: t.id })}>
+                <Copy />
+                Duplicate
+              </DropdownMenuItem>
+              <DropdownMenuItem
+                variant={t.active ? "destructive" : "default"}
+                onSelect={() => {
+                  if (t.active) return setOff(t);
+                  setTaxActive(t.id, true);
+                  toast.success(`${t.name} activated`);
+                }}
+              >
+                <Power />
+                {t.active ? "Deactivate" : "Activate"}
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+        )}
+        facets={facets}
+        facetValues={(t, k) => [text(t, k as K)]}
+        storageKey="pricing-setup-tax"
+        noun="taxes"
+        nounOne="tax"
+        searchPlaceholder="Search taxes…"
+        ctaLabel="Add tax"
+        onCreate={() => setOpen({ id: null })}
+        onOpen={(t) => setOpen({ id: t.id })}
+        openLabel={(t) => `Open ${t.name}`}
+        emptyIcon={<Landmark />}
+      />
+      {open && <TaxSheet key={`${open.id ?? "new"}:${open.from ?? ""}`} id={open.id} from={open.from} onClose={() => setOpen(null)} />}
+      {history && <TaxHistorySheet id={history} onClose={() => setHistory(null)} />}
+      <AlertDialog open={!!off} onOpenChange={(o) => !o && setOff(null)}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Deactivate {off?.name}?</AlertDialogTitle>
+            <AlertDialogDescription>New and undelivered orders drop it; delivered orders keep it.</AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Keep active</AlertDialogCancel>
+            <AlertDialogAction
+              variant="destructive"
+              onClick={() => {
+                if (!off) return;
+                setTaxActive(off.id, false);
+                toast.success(`${off.name} deactivated`);
+                setOff(null);
+              }}
+            >
+              Deactivate
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+    </>
+  );
+}
+
+function TaxHistorySheet({ id, onClose }: { id: string; onClose: () => void }) {
+  const store = useTaxes();
+  const t = store.taxes.find((x) => x.id === id);
+  const items: HistoryItem[] = (store.audit[id] ?? []).map((a, k) => ({
+    key: `${id}-${k}`,
+    at: a.at,
+    action: a.action,
+    change: a.change,
+    text: a.change,
+    by: a.by,
+  }));
+  return <HistorySheet title={`${t?.name ?? ""} history`} subtitle="Tax" items={items} onClose={onClose} historyKey="pricing-setup-activity-tax" />;
+}
+
+// ------------------------------------------------------------- the sheet --
+
+const ISO = (t: number) => new Date(t).toISOString();
+const TH = "px-3 py-2.5 text-left text-sm font-medium";
+const TR = "group/row h-11 border-b border-border last:border-b-0";
+const BIN_TD = "sticky right-0 z-10 bg-popover p-0 text-center";
+const BIN_TH = "sticky right-0 z-10 bg-fp-table-header";
+const MODES: [ScopeMode, string][] = [
+  ["include", "Include"],
+  ["exclude", "Exclude"],
+];
+const ALL_C = "All customers";
+const ALL_S = "All ship-tos";
+const ALL_G = "All categories";
+const ALL_P = "All products";
+const ALL_K = "All counties";
+const cname = (id: string) => CUSTOMERS.find((c) => c.id === id)?.name ?? "";
+const sname = (id: string) => SHIPTOS.find((s) => s.id === id)?.name ?? id;
+const pname = (id: string) => PRODUCTS.find((p) => p.id === id)?.name ?? id;
+/** "All …" stands for an empty list — every one, including ones added later. */
+const toAll = (xs: string[], all: string) => (xs.length ? xs : [all]);
+const fromAll = (xs: string[], all: string) => (xs.includes(all) ? [] : xs);
+
+type Patch = (p: Partial<Tax>) => void;
+
+function TaxSheet({ id, from, onClose }: { id: string | null; from?: string; onClose: () => void }) {
+  const store = useTaxes();
+  const { locationTaxOn: located, rows } = useChangeLog();
+  const creating = id === null;
+  const [start] = React.useState<Tax>(() => {
+    const src = store.taxes.find((t) => t.id === (id ?? from));
+    if (!src) return blankTax();
+    return id ? src : { ...src, id: "", name: `${src.name} (copy)` };
+  });
+  const [d, setD] = React.useState<Tax>(start);
+  const saveState = useDraftSaveState(d);
+  const patch: Patch = (p) => setD((x) => ({ ...x, ...p }));
+
+  /* AUTOSAVE — an existing tax, 600ms after an edit settles. */
+  const saved = React.useRef<Tax>(start);
+  React.useEffect(() => {
+    if (creating) return;
+    const t = window.setTimeout(() => {
+      if (!d.name.trim()) return;
+      const edits = taxEdits(saved.current, d);
+      saved.current = d;
+      updateTax(d, edits);
+    }, 600);
+    return () => window.clearTimeout(t);
+  }, [d]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const amount = d.type === "sales" || d.basis === "amount";
+  const missing = [
+    !d.name.trim() && { key: "name", label: "Enter a name", target: "tax-details" },
+    !d.erpId.trim() && { key: "erp", label: "Enter an ERP ID", target: "tax-details" },
+    located && d.jurisdiction.some((j) => !j.state) && { key: "jur", label: "Choose a state", target: "tax-jurisdiction" },
+    /* EXCLUDING EVERYTHING LEAVES NOTHING — as dev: pick what to exclude. */
+    d.type === "sales" && d.shiptoMode === "exclude" && d.shiptos.some((s) => !s.customer && !s.shiptos.length) && { key: "ship", label: "Choose ship-tos to exclude", target: "tax-shiptos" },
+    (d.type === "sales" || located) && d.productMode === "exclude" && d.products.some((p) => !p.category && !p.products.length) && { key: "prod", label: "Choose products to exclude", target: "tax-products" },
+    !(d.rate > 0) && { key: "rate", label: "Enter a rate", target: "tax-rate" },
+    amount && !d.components.some((c) => c.component) && { key: "comp", label: "Choose a component", target: "tax-components" },
+  ].filter(Boolean) as { key: string; label: string; target: string }[];
+
+  const create = () => {
+    if (missing.length) return;
+    createTax({ ...d, name: d.name.trim(), erpId: d.erpId.trim() });
+    toast.success(`${d.name.trim()} created`);
+    onClose();
+  };
+
+  /* REACH — the ship-tos and products a tax can land on, by its scope. */
+  const reach = React.useMemo(() => reachOf(d, located, rows), [d, located, rows]);
+  const entries: TimelineEntry[] = creating
+    ? []
+    : [...(store.audit[id!] ?? [])].reverse().map((a) => ({ at: ISO(a.at), by: a.by, changes: [a.change] }));
+
+  return (
+    <RecordSheet
+      open
+      onOpenChange={(v) => !v && onClose()}
+      mode={creating ? "create" : "edit"}
+      size="data"
+      fit={{ tables: [[200, 320, 52]], rail: true }}
+      createTitle="Add tax"
+      editTitle={d.name || "Tax"}
+      createAction="Create tax"
+      editAction=""
+      showCancel={false}
+      noFooter={!creating}
+      pending={creating ? missing : undefined}
+      headerAside={
+        creating ? undefined : (
+          <span className="flex items-center gap-1.5">
+            {d.active ? <Pill kind="success">Active</Pill> : <Pill>Deactivated</Pill>}
+            <DraftStatusChip tone="neutral" label="Draft" saveState={saveState} showStatus={false} />
+          </span>
+        )
+      }
+      headerSubtitle={<span className="text-sm text-muted-foreground">{creating ? "Pricing setup" : `Tax · ${TYPE_LABEL[d.type]}`}</span>}
+      onSubmit={create}
+    >
+      <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_var(--fp-rail-w,340px)]">
+        <div className="flex min-w-0 flex-col gap-10">
+          <SheetSection title="Details" id="tax-details">
+            <div className="grid grid-cols-2 gap-4">
+              <SheetField label="Name" required>
+                <Input value={d.name} onChange={(e) => patch({ name: e.target.value })} placeholder="Enter tax name" />
+              </SheetField>
+              <SheetField label="ERP ID" required>
+                <Input value={d.erpId} onChange={(e) => patch({ erpId: e.target.value })} placeholder="Enter ERP ID" />
+              </SheetField>
+            </div>
+            <SheetField label="Description">
+              <Textarea value={d.desc} onChange={(e) => patch({ desc: e.target.value })} placeholder="Enter description" rows={2} />
+            </SheetField>
+            {!creating && (
+              <div className="flex items-center justify-between">
+                <span className="text-sm font-medium">Active</span>
+                <Switch checked={d.active} onCheckedChange={(v) => patch({ active: v })} aria-label="Active" />
+              </div>
+            )}
+          </SheetSection>
+
+          <SheetSection title="Tax type" id="tax-type">
+            <Choice<TaxType>
+              id="tax-type"
+              value={d.type}
+              options={[
+                ["excise", TYPE_LABEL.excise],
+                ["sales", TYPE_LABEL.sales],
+              ]}
+              onChange={(type) =>
+                patch({
+                  type,
+                  basis: type === "sales" ? "amount" : d.basis,
+                  /* Components are the type's own — a switch starts them over. */
+                  components: [{ component: "", taxes: [] }],
+                })
+              }
+            />
+          </SheetSection>
+
+          {located && <JurisdictionSection d={d} patch={patch} />}
+          {d.type === "sales" && <ShiptoSection d={d} patch={patch} />}
+          {(d.type === "sales" || located) && <ProductSection d={d} patch={patch} />}
+          <RateSection d={d} patch={patch} />
+          {amount && <ComponentSection d={d} patch={patch} taxes={store.taxes} />}
+        </div>
+        <SheetRail>
+          <SummaryCard title="Reach">
+            <dl className="flex flex-col">
+              <RailRow variant="line" label="Tax type" value={TYPE_LABEL[d.type]} />
+              <RailRow variant="line" label="Rate" value={rateText(d)} />
+              {reach ? (
+                <>
+                  <RailRow variant="line" label="Customers" value={reach.customers.toLocaleString()} />
+                  <RailRow variant="total" label="Ship-tos" value={reach.shiptos.toLocaleString()} />
+                </>
+              ) : (
+                <RailRow variant="total" label="Ship-tos" value="Assigned on pricing" />
+              )}
+            </dl>
+          </SummaryCard>
+          {!creating && <ActivityCard title="History" entries={entries} />}
+        </SheetRail>
+      </div>
+    </RecordSheet>
+  );
+}
+
+/** The configured ship-tos a tax's scope takes in. Excise without location-
+ *  based taxes has no scope — it is assigned on a ship-to's pricing. */
+function reachOf(d: Tax, located: boolean, rows: { configured: boolean; customerId: string; shiptoId: string; productId: string }[]) {
+  if (d.type === "excise" && !located) return null;
+  const stateOfShipto = (sid: string) => SHIPTOS.find((s) => s.id === sid)?.address.split(", ").slice(-1)[0] ?? "";
+  const shipOk = (cid: string, sid: string) => {
+    if (d.type !== "sales") return true;
+    const hit = d.shiptos.some((s) => (!s.customer || s.customer === cid) && (!s.shiptos.length || s.shiptos.includes(sid)));
+    return d.shiptoMode === "include" ? hit : !hit;
+  };
+  const prodOk = (pid: string) => {
+    if (d.type === "excise" && !located) return true;
+    const cat = PRODUCTS.find((p) => p.id === pid)?.categoryId ?? "";
+    const hit = d.products.some((p) => (!p.category || p.category === cat) && (!p.products.length || p.products.includes(pid)));
+    return d.productMode === "include" ? hit : !hit;
+  };
+  /* Counties are not on the sample ship-tos — a state match stands in. */
+  const jurOk = (sid: string) => !located || d.jurisdiction.some((j) => j.state === ALL_STATES || (j.state && j.state === stateOfShipto(sid)));
+  const hit = rows.filter((r) => r.configured && jurOk(r.shiptoId) && shipOk(r.customerId, r.shiptoId) && prodOk(r.productId));
+  return { customers: uniq(hit.map((r) => r.customerId)).length, shiptos: uniq(hit.map((r) => r.shiptoId)).length };
+}
+
+function Choice<T extends string>({ id, value, options, onChange }: { id: string; value: T; options: [T, string][]; onChange: (v: T) => void }) {
+  return (
+    <RadioGroup value={value} onValueChange={(v) => onChange(v as T)} className="flex flex-wrap gap-6">
+      {options.map(([v, text]) => (
+        <div key={v} className="flex items-center gap-2">
+          <RadioGroupItem value={v} id={`${id}-${v}`} />
+          <Label htmlFor={`${id}-${v}`} className="font-normal">
+            {text}
+          </Label>
+        </div>
+      ))}
+    </RadioGroup>
+  );
+}
+
+/** INCLUDE OR EXCLUDE, ONCE FOR THE SECTION (Yash, 2026-12-05) — on its
+ *  heading row: the rows below are what is included, or what is left out. */
+function ModeChoice({ id, value, onChange }: { id: string; value: ScopeMode; onChange: (v: ScopeMode) => void }) {
+  return <Choice<ScopeMode> id={id} value={value} options={MODES} onChange={onChange} />;
+}
+
+/* ----------------------------------------------------------- jurisdiction -- */
+
+const ALL_ST = "All states";
+const stateLabel = (c: string) => (c === ALL_STATES ? ALL_ST : (STATE_NAME[c] ?? ""));
+const stateCode = (n: string) => (n === ALL_ST ? ALL_STATES : (STATE_CODES.find((c) => STATE_NAME[c] === n) ?? ""));
+
+/** STATE → COUNTIES (location-based taxes) — a row per state, All states by
+ *  default; no counties picked is every county of it. */
+function JurisdictionSection({ d, patch }: { d: Tax; patch: Patch }) {
+  const rows = d.jurisdiction.length ? d.jurisdiction : [{ state: ALL_STATES, counties: [] }];
+  const setRow = (i: number, p: Partial<JurisdictionRow>) => patch({ jurisdiction: rows.map((j, k) => (k === i ? { ...j, ...p } : j)) });
+  const everywhere = rows.some((j) => j.state === ALL_STATES);
+  const [added, setAdded] = React.useState<number | null>(null);
+  /* All states is the whole list — picked, it stands alone. */
+  const pick = (i: number, codes: string[]) => {
+    if (codes.includes(ALL_STATES)) return patch({ jurisdiction: [{ state: ALL_STATES, counties: [] }] });
+    const next = rows.map((x, k) => (k === i ? { state: codes[0], counties: [] } : x));
+    patch({ jurisdiction: [...next, ...codes.slice(1).map((state) => ({ state, counties: [] }))] });
+  };
+  return (
+    <SheetSection
+      title="Applicable jurisdiction"
+      id="tax-jurisdiction"
+      flush
+      hanging={
+        <HangingAdd
+          label="Add state"
+          disabled={everywhere}
+          onClick={() => {
+            setAdded(rows.length);
+            patch({ jurisdiction: [...rows, { state: "", counties: [] }] });
+          }}
+        />
+      }
+    >
+      <table className="w-full table-fixed border-collapse">
+        <colgroup>
+          <col className="w-[36%]" />
+          <col />
+          <col className="w-[52px]" />
+        </colgroup>
+        <thead>
+          <tr className="border-b border-border bg-fp-table-header">
+            <th className={TH}>
+              <TableRequiredLabel required>State</TableRequiredLabel>
+            </th>
+            <th className={TH}>Counties</th>
+            <th aria-hidden className={BIN_TH} />
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((j, i) => {
+            const taken = rows.map((x) => x.state).filter((s, k) => s && k !== i);
+            const one = j.state && j.state !== ALL_STATES;
+            return (
+              <tr key={i} className={TR}>
+                <td className="relative p-0">
+                  {/* SEVERAL STATES MAKE ROWS — the first fills this row, each other its own. */}
+                  <TableCellSelect
+                    value={stateLabel(j.state)}
+                    placeholder="Select state"
+                    options={[ALL_ST, ...STATE_CODES.map((c) => STATE_NAME[c])]}
+                    autoFocus={i === added}
+                    aria-label={`State, row ${i + 1}`}
+                    onChange={(n) => pick(i, [stateCode(n)])}
+                    multiple={{
+                      taken: taken.map(stateLabel),
+                      onApply: (picked) => {
+                        const codes = picked.map(stateCode).filter((c) => c && !taken.includes(c));
+                        if (codes.length) pick(i, codes);
+                      },
+                    }}
+                  />
+                </td>
+                <td className="relative p-0">
+                  <TableCellMultiSelect
+                    values={j.state ? toAll(j.counties, ALL_K) : []}
+                    options={one ? COUNTIES[j.state] : []}
+                    allOption={ALL_K}
+                    disabled={!one}
+                    placeholder="Select counties"
+                    unitLabel="county"
+                    summary={j.counties.length > 1 ? `${j.counties.length} counties` : undefined}
+                    aria-label={`Counties, row ${i + 1}`}
+                    onChange={(v) => setRow(i, { counties: fromAll(v, ALL_K) })}
+                  />
+                </td>
+                <td className={BIN_TD}>
+                  {rows.length > 1 && (
+                    <TableRowRemove aria-label={`Remove ${stateLabel(j.state) || `state row ${i + 1}`}`} onRemove={() => patch({ jurisdiction: rows.filter((_, k) => k !== i) })} />
+                  )}
+                </td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+    </SheetSection>
+  );
+}
+
+/* --------------------------------------------------------------- ship-tos -- */
+
+/** SALES: WHO — customers and their ship-tos, included or left out. */
+function ShiptoSection({ d, patch }: { d: Tax; patch: Patch }) {
+  const setRow = (i: number, p: Partial<ShiptoScopeRow>) => patch({ shiptos: d.shiptos.map((s, k) => (k === i ? { ...s, ...p } : s)) });
+  const [added, setAdded] = React.useState<number | null>(null);
+  return (
+    <SheetSection
+      title="Ship-tos"
+      id="tax-shiptos"
+      flush
+      action={<ModeChoice id="tax-ship-mode" value={d.shiptoMode} onChange={(shiptoMode) => patch({ shiptoMode })} />}
+      hanging={
+        <HangingAdd
+          label="Add customer"
+          onClick={() => {
+            setAdded(d.shiptos.length);
+            patch({ shiptos: [...d.shiptos, { customer: "", shiptos: [] }] });
+          }}
+        />
+      }
+    >
+      <table className="w-full table-fixed border-collapse">
+        <colgroup>
+          <col className="w-[40%]" />
+          <col />
+          <col className="w-[52px]" />
+        </colgroup>
+        <thead>
+          <tr className="border-b border-border bg-fp-table-header">
+            <th className={TH}>Customer</th>
+            <th className={TH}>Ship-tos</th>
+            <th aria-hidden className={BIN_TH} />
+          </tr>
+        </thead>
+        <tbody>
+          {d.shiptos.map((s, i) => {
+            const ships = SHIPTOS.filter((x) => !s.customer || x.customerId === s.customer);
+            return (
+              <tr key={i} className={TR}>
+                <td className="relative p-0">
+                  {/* ONE VALUE — a row is one customer (or all); its ship-tos narrow it. */}
+                  <TableCellSelect
+                    autoFocus={i === added}
+                    value={s.customer ? cname(s.customer) : ALL_C}
+                    options={[ALL_C, ...CUSTOMERS.map((c) => c.name)]}
+                    aria-label={`Customer, row ${i + 1}`}
+                    onChange={(n) => setRow(i, { customer: n === ALL_C ? "" : CUSTOMERS.find((c) => c.name === n)!.id, shiptos: [] })}
+                  />
+                </td>
+                <td className="relative p-0">
+                  <TableCellMultiSelect
+                    values={toAll(s.shiptos.map(sname), ALL_S)}
+                    options={[...s.shiptos.map(sname), ...ships.filter((x) => !s.shiptos.includes(x.id)).map((x) => x.name)]}
+                    allOption={ALL_S}
+                    placeholder="Select ship-tos"
+                    unitLabel="ship-to"
+                    aria-label={`Ship-tos, row ${i + 1}`}
+                    onChange={(v) => setRow(i, { shiptos: fromAll(v, ALL_S).map((n) => SHIPTOS.find((x) => x.name === n)!.id) })}
+                  />
+                </td>
+                <td className={BIN_TD}>
+                  {d.shiptos.length > 1 && (
+                    <TableRowRemove aria-label={`Remove ${s.customer ? cname(s.customer) : ALL_C}`} onRemove={() => patch({ shiptos: d.shiptos.filter((_, k) => k !== i) })} />
+                  )}
+                </td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+    </SheetSection>
+  );
+}
+
+/* --------------------------------------------------------------- products -- */
+
+function ProductSection({ d, patch }: { d: Tax; patch: Patch }) {
+  const setRow = (i: number, p: Partial<ProductScopeRow>) => patch({ products: d.products.map((s, k) => (k === i ? { ...s, ...p } : s)) });
+  const [added, setAdded] = React.useState<number | null>(null);
+  const catName = (id: string) => (id ? CATEGORIES.find((c) => c.id === id)!.name : ALL_G);
+  return (
+    <SheetSection
+      title="Products"
+      id="tax-products"
+      flush
+      action={<ModeChoice id="tax-product-mode" value={d.productMode} onChange={(productMode) => patch({ productMode })} />}
+      hanging={
+        <HangingAdd
+          label="Add category"
+          onClick={() => {
+            setAdded(d.products.length);
+            patch({ products: [...d.products, { category: "", products: [] }] });
+          }}
+        />
+      }
+    >
+      <table className="w-full table-fixed border-collapse">
+        <colgroup>
+          <col className="w-[40%]" />
+          <col />
+          <col className="w-[52px]" />
+        </colgroup>
+        <thead>
+          <tr className="border-b border-border bg-fp-table-header">
+            <th className={TH}>Product category</th>
+            <th className={TH}>Products</th>
+            <th aria-hidden className={BIN_TH} />
+          </tr>
+        </thead>
+        <tbody>
+          {d.products.map((p, i) => {
+            const opts = PRODUCTS.filter((x) => !p.category || x.categoryId === p.category);
+            return (
+              <tr key={i} className={TR}>
+                <td className="relative p-0">
+                  {/* ONE VALUE — a row is one category (or all); its products are picked beside it. */}
+                  <TableCellSelect
+                    autoFocus={i === added}
+                    value={catName(p.category)}
+                    options={[ALL_G, ...CATEGORIES.map((c) => c.name)]}
+                    aria-label={`Product category, row ${i + 1}`}
+                    onChange={(n) => setRow(i, { category: n === ALL_G ? "" : CATEGORIES.find((c) => c.name === n)!.id, products: [] })}
+                  />
+                </td>
+                <td className="relative p-0">
+                  <TableCellMultiSelect
+                    values={toAll(p.products.map(pname), ALL_P)}
+                    options={[...p.products.map(pname), ...opts.filter((x) => !p.products.includes(x.id)).map((x) => x.name)]}
+                    allOption={ALL_P}
+                    placeholder="Select products"
+                    unitLabel="product"
+                    aria-label={`Products, row ${i + 1}`}
+                    onChange={(v) => setRow(i, { products: fromAll(v, ALL_P).map((n) => PRODUCTS.find((x) => x.name === n)!.id) })}
+                  />
+                </td>
+                <td className={BIN_TD}>
+                  {d.products.length > 1 && (
+                    <TableRowRemove aria-label={`Remove ${catName(p.category)}`} onRemove={() => patch({ products: d.products.filter((_, k) => k !== i) })} />
+                  )}
+                </td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+    </SheetSection>
+  );
+}
+
+/* ------------------------------------------------------------------- rate -- */
+
+/** A number typed as text — "0.0" stays "0.0" while it is being typed. */
+function RateField({ value, unit, onChange }: { value: number; unit: string; onChange: (v: number) => void }) {
+  const [t, setT] = React.useState(value ? String(value) : "");
+  React.useEffect(() => {
+    if ((Number(t) || 0) !== value) setT(value ? String(value) : "");
+  }, [value]); // eslint-disable-line react-hooks/exhaustive-deps
+  return (
+    <InputGroup>
+      <InputGroupInput
+        inputMode="decimal"
+        value={t}
+        placeholder="0.00"
+        aria-label="Rate"
+        onChange={(e) => {
+          setT(e.target.value);
+          onChange(Number(e.target.value) || 0);
+        }}
+      />
+      <InputGroupAddon align="inline-end">
+        <InputGroupText>{unit}</InputGroupText>
+      </InputGroupAddon>
+    </InputGroup>
+  );
+}
+
+/** EXCISE: AMOUNT (%) OR QUANTITY ($ PER GALLON), in dev's order. SALES: AMOUNT (%). */
+function RateSection({ d, patch }: { d: Tax; patch: Patch }) {
+  return (
+    <SheetSection title="Rate calculation" id="tax-rate">
+      {d.type === "excise" && (
+        <Choice<TaxBasis>
+          id="tax-basis"
+          value={d.basis}
+          options={[
+            ["amount", BASIS_LABEL.amount],
+            ["quantity", BASIS_LABEL.quantity],
+          ]}
+          onChange={(basis) => patch({ basis, rate: 0, components: [{ component: "", taxes: [] }] })}
+        />
+      )}
+      <SheetField label="Rate" required>
+        <RateField value={d.rate} unit={d.basis === "quantity" && d.type === "excise" ? "$/gal" : "%"} onChange={(rate) => patch({ rate })} />
+      </SheetField>
+    </SheetSection>
+  );
+}
+
+/* ------------------------------------------------------------- components -- */
+
+/** WHAT IT IS CHARGED ON — the type's own components (dev). Fee is every
+ *  applicable fee on the order; Other taxes are the taxes picked. */
+function ComponentSection({ d, patch, taxes }: { d: Tax; patch: Patch; taxes: Tax[] }) {
+  const setRow = (i: number, p: Partial<ComponentRow>) => patch({ components: d.components.map((c, k) => (k === i ? { ...c, ...p } : c)) });
+  const own = COMPONENTS_OF[d.type];
+  const others = taxes.filter((t) => t.id !== d.id && t.active);
+  const tname = (id: string) => taxes.find((t) => t.id === id)?.name ?? id;
+  const used = d.components.map((c) => c.component);
+  const [added, setAdded] = React.useState<number | null>(null);
+  return (
+    <SheetSection
+      title="Taxable components"
+      id="tax-components"
+      flush
+      hanging={
+        <HangingAdd
+          label="Add component"
+          disabled={d.components.length >= own.length}
+          onClick={() => {
+            setAdded(d.components.length);
+            patch({ components: [...d.components, { component: "", taxes: [] }] });
+          }}
+        />
+      }
+    >
+      <table className="w-full table-fixed border-collapse">
+        <colgroup>
+          <col className="w-[40%]" />
+          <col />
+          <col className="w-[52px]" />
+        </colgroup>
+        <thead>
+          <tr className="border-b border-border bg-fp-table-header">
+            <th className={TH}>
+              <TableRequiredLabel required>Component</TableRequiredLabel>
+            </th>
+            <th className={TH}>Value</th>
+            <th aria-hidden className={BIN_TH} />
+          </tr>
+        </thead>
+        <tbody>
+          {d.components.map((c, i) => (
+            <tr key={i} className={TR}>
+              <td className="relative p-0">
+                {/* ONE VALUE — a row is one component; what it takes sits beside it. */}
+                <TableCellSelect
+                  autoFocus={i === added}
+                  value={c.component ? COMPONENT_LABEL[c.component] : ""}
+                  placeholder="Select component"
+                  options={own.filter((o) => o === c.component || !used.includes(o)).map((o) => COMPONENT_LABEL[o])}
+                  aria-label={`Component, row ${i + 1}`}
+                  onChange={(l) => setRow(i, { component: (own.find((o) => COMPONENT_LABEL[o] === l) ?? "") as TaxComponent | "", taxes: [] })}
+                />
+              </td>
+              <td className="relative p-0">
+                {c.component === "otherTaxes" ? (
+                  <TableCellMultiSelect
+                    values={c.taxes.map(tname)}
+                    options={others.map((t) => t.name)}
+                    placeholder="Select taxes"
+                    unitLabel="tax"
+                    summary={c.taxes.length > 1 ? `${c.taxes.length} taxes` : undefined}
+                    aria-label={`Taxes, row ${i + 1}`}
+                    onChange={(v) => setRow(i, { taxes: v.map((n) => others.find((t) => t.name === n)?.id ?? n) })}
+                  />
+                ) : c.component ? (
+                  <span className="flex h-11 items-center px-3 text-sm text-muted-foreground">
+                    {c.component === "fees" ? "All applicable fees" : "Not applicable"}
+                  </span>
+                ) : (
+                  /* ONE VALUE — waits for its component; Other taxes opens it. */
+                  <TableCellSelect value="" placeholder="Select value" options={[]} disabled aria-label={`Value, row ${i + 1}`} onChange={() => {}} />
+                )}
+              </td>
+              <td className={BIN_TD}>
+                {d.components.length > 1 && (
+                  <TableRowRemove aria-label={`Remove component row ${i + 1}`} onRemove={() => patch({ components: d.components.filter((_, k) => k !== i) })} />
+                )}
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </SheetSection>
+  );
+}

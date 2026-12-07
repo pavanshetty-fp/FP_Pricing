@@ -406,8 +406,8 @@ function TaxSheet({ id, from, onClose }: { id: string | null; from?: string; onC
                 id="tax-per"
                 value={d.per}
                 options={[
-                  ["unit", PER_LABEL.unit, "Apply the tax to each selected product included in the delivery."],
-                  ["delivery", PER_LABEL.delivery, "Apply the tax once per delivery if any selected product is included."],
+                  ["unit", PER_LABEL.unit, "Apply the tax to each selected product."],
+                  ["delivery", PER_LABEL.delivery, "Apply the tax once if any selected product is included."],
                 ]}
                 onChange={(per) =>
                   patch(
@@ -476,7 +476,7 @@ function reachOf(d: Tax, located: boolean, rows: { configured: boolean; customer
 function Choice<T extends string>({ id, value, options, onChange }: { id: string; value: T; options: [T, string, string?][]; onChange: (v: T) => void }) {
   const noted = options.some((o) => o[2]);
   return (
-    <RadioGroup value={value} onValueChange={(v) => onChange(v as T)} className={noted ? "grid grid-cols-2 gap-6" : "flex flex-wrap gap-6"}>
+    <RadioGroup value={value} onValueChange={(v) => onChange(v as T)} className={noted ? "flex flex-wrap gap-x-10 gap-y-4" : "flex flex-wrap gap-6"}>
       {options.map(([v, text, sub]) => (
         <div key={v} className={noted ? "flex items-start gap-2" : "flex items-center gap-2"}>
           <RadioGroupItem value={v} id={`${id}-${v}`} className={noted ? "mt-0.5" : undefined} />
@@ -484,7 +484,7 @@ function Choice<T extends string>({ id, value, options, onChange }: { id: string
             <Label htmlFor={`${id}-${v}`} className="font-normal">
               {text}
             </Label>
-            {sub && <span className="text-sm text-muted-foreground">{sub}</span>}
+            {sub && <span className="text-sm whitespace-nowrap text-muted-foreground">{sub}</span>}
           </div>
         </div>
       ))}

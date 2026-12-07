@@ -23,6 +23,7 @@ import {
   type EntityMap,
 } from "./changeLog";
 import { customerOf, registerVolume, shiptoOf, type ShipTo } from "./seed";
+import { currentTenant, customerIn, useTenant, type TenantId } from "./tenant";
 import { MARKET_POINT, cityOfMarket, rankMarkets, townPoint, type Candidate, type Point } from "./nearestMarket";
 
 /*
@@ -58,8 +59,9 @@ interface State {
   /** Tenant setting: nearest market selection for ship-tos (Settings › Pricing). */
   nearestOn: boolean;
   /** Tenant setting: location-based taxes (Settings › Pricing) — taxes carry
-   *  an applicable jurisdiction (Yash, 2026-12-05). */
-  locationTaxOn: boolean;
+   *  an applicable jurisdiction (Yash, 2026-12-05). One per tenant: Rolfson's
+   *  taxes are location based on dev and UAT (2026-12-07). */
+  locationTaxOn: Record<TenantId, boolean>;
   marketVia: Record<string, MarketVia>;
   points: Record<string, Point>;
   /** MARKETS BEING UPDATED, by customer (Yash, 2026-12-03) — a switch to or
@@ -144,7 +146,7 @@ const SEED_META = (): Record<string, SetupMeta> => {
   }
   return out;
 };
-let state: State = { rows: SEED.rows, entities: SEED.entities, changes: SEED.changes, customerOwn: {}, meta: {}, audit: seedAudit(SEED.entities, SEED.changes), feeChanges: [], feeEnts: [], shiptoMode: {}, nearestOn: true, locationTaxOn: false, marketVia: {}, points: {}, jobs: {}, tick: 0 };
+let state: State = { rows: SEED.rows, entities: SEED.entities, changes: SEED.changes, customerOwn: {}, meta: {}, audit: seedAudit(SEED.entities, SEED.changes), feeChanges: [], feeEnts: [], shiptoMode: {}, nearestOn: true, locationTaxOn: { all: false, agriland: false, rolfson: true }, marketVia: {}, points: {}, jobs: {}, tick: 0 };
 const listeners = new Set<() => void>();
 const set = (next: Partial<State>) => {
   state = { ...state, ...next };
@@ -679,7 +681,8 @@ export function setNearestOn(on: boolean): void {
  *  like nearest market. */
 export function setLocationTaxOn(on: boolean): void {
   const s = state;
-  if (s.locationTaxOn === on) return;
+  const tenant = currentTenant();
+  if (s.locationTaxOn[tenant] === on) return;
   const t = nowOf(s) + 60_000;
   const rec: ChangeRecord = {
     id: nextId(s),
@@ -695,7 +698,7 @@ export function setLocationTaxOn(on: boolean): void {
     orders: [],
     note: `Location-based taxes: ${on ? "Off → On" : "On → Off"}`,
   };
-  set({ locationTaxOn: on, changes: [rec, ...s.changes], tick: s.tick + 1 });
+  set({ locationTaxOn: { ...s.locationTaxOn, [tenant]: on }, changes: [rec, ...s.changes], tick: s.tick + 1 });
 }
 
 /** The pricing a customer's new or reset ship-to starts from. */
@@ -1144,12 +1147,16 @@ export const logSnapshot = () => ({ rows: state.rows, ents: entityMapOf(state) }
 
 export function useChangeLog() {
   const s = React.useSyncExternalStore(subscribe, () => state);
+  /* THE TENANT'S PRICES (2026-12-07) — All shows every price; a tenant its own customers'. */
+  const tenant = useTenant();
+  const rows = React.useMemo(() => (tenant === "all" ? s.rows : s.rows.filter((r) => customerIn(r.customerId, tenant))), [s.rows, tenant]);
   const entityMap = React.useMemo(() => entityMapOf(s), [s.entities, s.feeEnts]); // eslint-disable-line react-hooks/exhaustive-deps
   const latestId = React.useMemo(() => latestIdOf(s.changes), [s.changes]);
   const changes = React.useMemo(() => (s.feeChanges.length ? [...s.changes, ...s.feeChanges] : s.changes), [s.changes, s.feeChanges]);
   return {
     changes,
-    rows: s.rows,
+    rows,
+    tenant,
     customerOwn: s.customerOwn,
     entities: s.entities,
     meta: s.meta,
@@ -1159,7 +1166,7 @@ export function useChangeLog() {
     now: nowOf(s),
     shiptoMode: s.shiptoMode,
     nearestOn: s.nearestOn,
-    locationTaxOn: s.locationTaxOn,
+    locationTaxOn: s.locationTaxOn[tenant],
     marketVia: s.marketVia,
     points: s.points,
     jobs: s.jobs,

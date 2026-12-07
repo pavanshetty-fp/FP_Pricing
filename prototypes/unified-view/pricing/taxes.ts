@@ -2,6 +2,7 @@ import * as React from "react";
 import { CURRENT_USER, DAY, NOW } from "./changeLog";
 import { addEntity, saveSetupChange, setSetupActive, updateSetup } from "./changeLogStore";
 import { CATEGORIES, CUSTOMERS, PRODUCTS, SHIPTOS } from "./seed";
+import { currentTenant, type TenantId } from "./tenant";
 
 /*
   PRICING SETUP › TAX (Yash, 2026-12-05) — the tax artifact, as on dev
@@ -15,6 +16,13 @@ import { CATEGORIES, CUSTOMERS, PRODUCTS, SHIPTOS } from "./seed";
     (Settings › Pricing); then both types carry an applicable jurisdiction
     (state → counties), and excise carries products too (PR #337).
   · Exemption is later (ClickUp 86ey1de6y) — location-based excise only.
+  · ROLFSON (Yash, 2026-12-07). Excise asks Charge per first: Per unit (as
+    before) or Per delivery — a flat $ once per ticket when any product
+    picked is on it (TX $5.45); products include only, no rate calculation,
+    no components. Per unit, amount based, %: Fees too — order-level fees it
+    is charged on, include only (an NM county tax on frack fuel service).
+    Rate in $ or % for both bases, as dev (its amount-based $ bug is dev's
+    to settle; the mock builds it as it is). Sales stays amount based, %.
 
   Ids match the change log's tax entities (t-federal-excise …), so the names
   read the same on the configuration's Tax column.
@@ -26,6 +34,9 @@ export type TaxComponent = "basePrice" | "productTotal" | "fees" | "otherTaxes";
 
 export const TYPE_LABEL: Record<TaxType, string> = { excise: "Excise/Motor-Fuel", sales: "Sales" };
 export const BASIS_LABEL: Record<TaxBasis, string> = { amount: "Amount based", quantity: "Quantity based" };
+export type TaxPer = "unit" | "delivery";
+export const PER_LABEL: Record<TaxPer, string> = { unit: "Per unit", delivery: "Per delivery" };
+export type TaxUnit = "$" | "%";
 export const COMPONENT_LABEL: Record<TaxComponent, string> = {
   basePrice: "Base price",
   productTotal: "Total amount at product level",
@@ -73,9 +84,12 @@ export interface Tax {
   erpId: string;
   desc: string;
   type: TaxType;
+  /** Excise: once per unit (item level) or once per delivery (ticket level). Sales: per unit. */
+  per: TaxPer;
   /** Sales is always amount based. */
   basis: TaxBasis;
-  /** Amount based: percent. Quantity based: $ per gallon. */
+  /** Sales: %. Per delivery: $. Excise per unit: either, as dev. */
+  unit: TaxUnit;
   rate: number;
   jurisdiction: JurisdictionRow[];
   shiptoMode: ScopeMode;
@@ -83,7 +97,11 @@ export interface Tax {
   productMode: ScopeMode;
   products: ProductScopeRow[];
   components: ComponentRow[];
+  /** Excise per unit, amount based, %: the order-level fees it is charged on (include only). */
+  fees: string[];
   active: boolean;
+  /** A tenant's own tax; none = every tenant's. */
+  tenant?: TenantId;
 }
 
 /* STATES AND COUNTIES — the states the sample ship-tos are in. */
@@ -108,6 +126,9 @@ export const STATE_CODES = Object.keys(STATE_NAME);
 const tax = (t: Partial<Tax> & Pick<Tax, "id" | "name" | "type" | "basis" | "rate">): Tax => ({
   erpId: "",
   desc: "",
+  per: "unit",
+  unit: t.basis === "quantity" ? "$" : "%",
+  fees: [],
   jurisdiction: [{ state: ALL_STATES, counties: [] }],
   shiptoMode: "include",
   shiptos: [{ customer: "", shiptos: [] }],
@@ -154,6 +175,36 @@ const SEED: Tax[] = [
     components: [{ component: "fees", taxes: [] }],
     active: false,
   }),
+  /* ROLFSON — once per ticket in Texas when diesel is on it, and an NM
+     county tax on the frack fuel service fee. */
+  tax({
+    id: "t-tx-per-delivery-excise",
+    name: "TX Per-Delivery Excise",
+    erpId: "TX-1301",
+    desc: "Texas, once per delivery ticket",
+    type: "excise",
+    per: "delivery",
+    basis: "quantity",
+    unit: "$",
+    rate: 5.45,
+    jurisdiction: [{ state: "TX", counties: [] }],
+    products: fuel(["diesel"]),
+    tenant: "rolfson",
+  }),
+  tax({
+    id: "t-lea-county-excise",
+    name: "Lea County Excise",
+    erpId: "TX-1302",
+    desc: "Lea County, New Mexico",
+    type: "excise",
+    basis: "amount",
+    rate: 5,
+    jurisdiction: [{ state: "NM", counties: ["Lea"] }],
+    products: fuel(["diesel"]),
+    components: [{ component: "basePrice", taxes: [] }],
+    fees: ["fe-frack-fuel"],
+    tenant: "rolfson",
+  }),
 ];
 
 // ----------------------------------------------------------------- store --
@@ -197,7 +248,7 @@ export const taxName = (id: string) => state.taxes.find((t) => t.id === id)?.nam
    and pickers read the change log's tax records; every tax made or changed
    here is written there too, under the same id. Its price per gallon: the
    rate for quantity based, the percent as a share for amount based. */
-const perGal = (t: Pick<Tax, "basis" | "rate">) => (t.basis === "quantity" ? t.rate : t.rate / 100);
+const perGal = (t: Pick<Tax, "per" | "unit" | "rate">) => (t.per === "delivery" ? 0 : t.unit === "%" ? t.rate / 100 : t.rate);
 
 export function createTax(t: Tax): string {
   const id = addEntity("tax", t.name, perGal(t), t.desc);
@@ -223,8 +274,14 @@ export function setTaxActive(id: string, active: boolean) {
 
 // ------------------------------------------------------------------ text --
 
-export const rateText = (t: Pick<Tax, "basis" | "rate">) =>
-  t.basis === "quantity" ? `$${t.rate.toFixed(4)}/gal` : `${t.rate}%`;
+export const rateText = (t: Pick<Tax, "per" | "basis" | "unit" | "rate">) =>
+  t.per === "delivery"
+    ? `$${t.rate.toFixed(2)}/delivery`
+    : t.unit === "%"
+      ? `${t.rate}%${t.basis === "quantity" ? "/gal" : ""}`
+      : t.basis === "quantity"
+        ? `$${t.rate.toFixed(4)}/gal`
+        : `$${t.rate.toFixed(2)}`;
 
 const stateName = (c: string) => STATE_NAME[c] ?? c;
 /** "Louisiana · 4 counties", "Texas, Louisiana", "5 states". */
@@ -249,7 +306,8 @@ export function shiptoScopeText(t: Pick<Tax, "shiptos" | "shiptoMode">): string 
 }
 
 /** "Base price", "Fee, 2 taxes". */
-export function componentsText(t: Pick<Tax, "components" | "basis">): string {
+export function componentsText(t: Pick<Tax, "components" | "basis" | "per">): string {
+  if (t.per === "delivery") return "Per delivery";
   if (t.basis === "quantity") return "Per gallon";
   const parts = t.components
     .filter((c) => c.component)
@@ -265,17 +323,23 @@ export function taxEdits(a: Tax, b: Tax): string[] {
   pair("ERP ID", a.erpId, b.erpId);
   pair("Description", a.desc, b.desc);
   pair("Tax type", TYPE_LABEL[a.type], TYPE_LABEL[b.type]);
+  pair("Charge per", PER_LABEL[a.per], PER_LABEL[b.per]);
   pair("Rate calculation", BASIS_LABEL[a.basis], BASIS_LABEL[b.basis]);
   pair("Rate", rateText(a), rateText(b));
   pair("Applicable jurisdiction", jurisdictionText(a), jurisdictionText(b));
   if (a.shiptoMode !== b.shiptoMode || JSON.stringify(a.shiptos) !== JSON.stringify(b.shiptos)) pair("Ship-tos", shiptoScopeText(a), shiptoScopeText(b));
   if (a.productMode !== b.productMode || JSON.stringify(a.products) !== JSON.stringify(b.products)) out.push("Products changed");
   pair("Taxable components", componentsText(a), componentsText(b));
+  if (a.fees.join() !== b.fees.join()) out.push("Fees changed");
   if (a.active !== b.active) out.push(b.active ? "Activated" : "Deactivated");
   return out;
 }
 
 export const blankTax = (): Tax =>
-  tax({ id: "", name: "", type: "excise", basis: "amount", rate: 0 });
+  tax({ id: "", name: "", type: "excise", basis: "amount", rate: 0, tenant: currentTenant() === "all" ? undefined : currentTenant() });
 
 export { CATEGORIES, CUSTOMERS, PRODUCTS, SHIPTOS };
+
+/** INCLUDE OR EXCLUDE READS IN THE TABLE (Yash, 2026-12-07) — the columns a
+ *  scope section picks carry its choice, so the rows say what they do. */
+export const modeHead = (mode: "include" | "exclude", noun: string) => `${mode === "exclude" ? "Excluded" : "Included"} ${noun}`;

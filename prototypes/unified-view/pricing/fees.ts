@@ -16,6 +16,7 @@ import {
   type SetupField,
 } from "./changeLog";
 import { logSnapshot, setFeeLog } from "./changeLogStore";
+import { currentTenant, customerTenant, type TenantId } from "./tenant";
 import {
   CUSTOMERS,
   SHIPTOS,
@@ -163,6 +164,8 @@ export interface Fee {
   products: ProductRow[];
   amount: FeeAmount;
   active: boolean;
+  /** A tenant's own fee — it reaches that tenant's customers only. None = every tenant's. */
+  tenant?: TenantId;
 }
 
 /** How a fee applies, as the lists and pills say it. */
@@ -610,6 +613,37 @@ export function calcText(f: Fee, o: OrderFacts): string {
   return `Band ${band} → ${m(b.rate)} × ${unitsOf(a.per)}`;
 }
 
+/** INLINE RATE ON AN ORDER (Rolfson, 2026-12-07) — the units a fee charges
+ *  on this order and the rate it charges them at, so a rate put in by hand
+ *  prices the same units. Flat: the charge-per units. Range: the band's. */
+export function feeUnits(f: Fee, o: OrderFacts): number | null {
+  if (o.deliveredAt === null || o.deliveredGallons === null) return null;
+  const a = f.amount;
+  if (a.unit === "%") return null;
+  const per = (p: ChargePer) =>
+    p === "gallon" ? o.deliveredGallons! : p === "asset" ? o.assets : p === "hour" ? Math.ceil((o.minutesOnSite ?? 0) / 60) : p === "mile" ? o.miles : 1;
+  if (a.kind === "flat") return per(a.per);
+  const band = bandOn(f, o);
+  if (band && a.rangeBy === "time" && a.per === "hour") return Math.max(0, Math.ceil(((o.minutesOnSite ?? 0) - band.from) / 60));
+  return per(a.per);
+}
+function bandOn(f: Fee, o: OrderFacts): Band | undefined {
+  const a = f.amount;
+  const x = a.rangeBy === "quantity" ? (o.deliveredGallons ?? o.orderedGallons) : a.rangeBy === "distance" ? o.miles : (o.minutesOnSite ?? 0);
+  return a.bands.find((b) => x >= b.from && (b.to === null || x <= b.to)) ?? a.bands[a.bands.length - 1];
+}
+/** The rate the fee's setup gives this order: flat (by vendor) or the band's. */
+export function setupRate(f: Fee, o: OrderFacts): number {
+  const a = f.amount;
+  return a.kind === "flat" ? rateFor(a, o.vendor) : (bandOn(f, o)?.rate ?? 0);
+}
+/** The amount at a given rate — the setup's units, or % of the product lines. */
+export function amountAt(f: Fee, o: OrderFacts, rate: number): number | null {
+  if (f.amount.unit === "%") return o.deliveredAt === null ? null : (o.productTotal * rate) / 100;
+  const u = feeUnits(f, o);
+  return u === null ? null : rate * u;
+}
+
 export function amountOn(f: Fee, o: OrderFacts): number | null {
   if (o.deliveredAt === null || o.deliveredGallons === null) return null;
   const a = f.amount;
@@ -886,6 +920,27 @@ const SEED: Fee[] = [
       }),
     ),
   }),
+  /* ROLFSON (2026-12-07) — services billed on the ticket, offered for
+     review: frack fuel by the hour, and a fuel cube set up at $0 — the rate
+     is put in on the order. */
+  fee({
+    id: "fe-frack-fuel",
+    name: "Frack fuel service",
+    code: "FRACK",
+    desc: "Fueling on a frac spread, by the hour",
+    review: true,
+    amount: flat(750, "hour"),
+    tenant: "rolfson",
+  }),
+  fee({
+    id: "fe-fuel-cube",
+    name: "Fuel cube rental",
+    code: "CUBE",
+    desc: "Rate agreed per job",
+    review: true,
+    amount: flat(0, "delivery"),
+    tenant: "rolfson",
+  }),
 ];
 
 // ----------------------------------------------------------------- store --
@@ -922,6 +977,8 @@ interface State {
   ownSnap: Record<string, string[]>;
   /** Review fees applied on an order: orderId → fee ids. */
   orderApplied: Record<string, string[]>;
+  /** A fee's rate put in by hand on an order: orderId → feeId → rate. */
+  orderRate: Record<string, Record<string, number>>;
   /** An order's status set by hand in Order well (demo): orderId → status. */
   orderStatus: Record<string, "Scheduled" | "Delivered" | "Invoiced">;
   audit: Record<string, FeeAudit[]>;
@@ -934,6 +991,7 @@ let state: State = {
   rowOff: {},
   ownSnap: {},
   orderApplied: {},
+  orderRate: {},
   orderStatus: {},
   audit: Object.fromEntries(
     SEED.map((f, i) => [
@@ -957,7 +1015,8 @@ let state: State = {
 /* v3 (2026-11-27): history entries carry what they changed and reached, so
    the Activity feed can read them; older saved fees start from the sample. */
 /* v4 (2026-12-05): a scope section is all Include or all Exclude. */
-const KEY = "fp-pricing-fees-v4";
+/* v5 (2026-12-07): Rolfson's fees; rates put in by hand on an order. */
+const KEY = "fp-pricing-fees-v5";
 try {
   const raw = typeof window !== "undefined" ? window.localStorage.getItem(KEY) : null;
   if (raw) state = { ...state, ...(JSON.parse(raw) as Partial<State>) };
@@ -967,8 +1026,8 @@ try {
 const listeners = new Set<() => void>();
 const save = () => {
   try {
-    const { fees, customerOff, rowOff, ownSnap, orderApplied, orderStatus, audit, tick } = state;
-    window.localStorage.setItem(KEY, JSON.stringify({ fees, customerOff, rowOff, ownSnap, orderApplied, orderStatus, audit, tick }));
+    const { fees, customerOff, rowOff, ownSnap, orderApplied, orderRate, orderStatus, audit, tick } = state;
+    window.localStorage.setItem(KEY, JSON.stringify({ fees, customerOff, rowOff, ownSnap, orderApplied, orderRate, orderStatus, audit, tick }));
   } catch {
     /* storage full or blocked — this tab keeps working */
   }
@@ -1247,8 +1306,10 @@ export function feesOnRow(
 ): RowFee[] {
   const custOff = customerOffFor(row, s);
   const own = s.rowOff[row.id] ?? [];
+  /* A tenant's own fee reaches its customers only. */
+  const tenant = customerTenant(row.customerId);
   return s.fees
-    .filter((f) => f.active && inScope(f, row, hub).ok)
+    .filter((f) => f.active && (!f.tenant || f.tenant === tenant) && inScope(f, row, hub).ok)
     .map((f): RowFee => {
       const removedAt = own.includes(f.id)
         ? "row"
@@ -1415,6 +1476,20 @@ export function setOrderFee(orderId: string, feeId: string, on: boolean) {
   );
 }
 
+/** Put a fee's rate in by hand on one order, or reset it to the setup's (null). */
+export function setOrderFeeRate(orderId: string, feeId: string, rate: number | null, unit: string) {
+  const cur = { ...(state.orderRate[orderId] ?? {}) };
+  if (rate === null) delete cur[feeId];
+  else cur[feeId] = rate;
+  log(
+    feeId,
+    rate === null ? `Rate reset on order ${orderId}` : `Rate set to ${unit === "%" ? `${rate}%` : `$${rate.toFixed(2)}`} on order ${orderId}`,
+    "Updated",
+    { orderRate: { ...state.orderRate, [orderId]: cur } },
+    { kind: "order" },
+  );
+}
+
 // ---------------------------------------------------------- on an order --
 
 export type OrderFeeState = "charged" | "pending" | "offered" | "applied";
@@ -1423,6 +1498,12 @@ export interface OrderFee {
   state: OrderFeeState;
   /** $ — null until the delivery is in. */
   amount: number | null;
+  /** The rate it charges at — the setup's, or one put in by hand. */
+  rate: number;
+  /** The setup's rate, for Reset. */
+  setupRate: number;
+  /** Put in by hand on this order. */
+  manual: boolean;
   /** Why it is here: "Always applied", the rule's reading. */
   why: string;
 }
@@ -1437,6 +1518,7 @@ export function feesOnOrder(
   s: State = state,
 ): OrderFee[] {
   const applied = s.orderApplied[orderId] ?? [];
+  const manual = s.orderRate[orderId] ?? {};
   const out: OrderFee[] = [];
   for (const x of feesOnRow(row, hub, s)) {
     if (x.state !== "applied") continue;
@@ -1450,22 +1532,25 @@ export function feesOnOrder(
     if (holds === "no") continue;
     /* A rule that can't be read yet (delivered quantity) waits for delivery. */
     if (holds === "unknown") continue;
-    const amount = amountOn(f, o);
-    if (amount === 0) continue;
+    const base = setupRate(f, o);
+    const own = f.id in manual;
+    const rate = own ? manual[f.id] : base;
+    const amount = own ? amountAt(f, o, rate) : amountOn(f, o);
+    /* A review fee set up at $0 still comes up — its rate is put in on the order. */
+    if (amount === 0 && !f.review && !own) continue;
     const why = f.when === "rule" ? ruleText(f.rule) : MODE_LABEL[modeOf(f)];
+    const priced = { amount, rate, setupRate: base, manual: own, why };
     if (f.review)
       out.push({
         fee: f,
         state: applied.includes(f.id) ? "applied" : "offered",
-        amount,
-        why,
+        ...priced,
       });
     else
       out.push({
         fee: f,
         state: o.deliveredAt === null ? "pending" : "charged",
-        amount,
-        why,
+        ...priced,
       });
   }
   return out;
@@ -1548,7 +1633,7 @@ export function scopeText(f: Fee): string {
 }
 
 export const blankFee = (): Fee =>
-  fee({ id: "", name: "", code: "", erpId: "", amount: flat(0, "delivery") });
+  fee({ id: "", name: "", code: "", erpId: "", amount: flat(0, "delivery"), tenant: currentTenant() === "all" ? undefined : currentTenant() });
 
 export { PRODUCTS, CATEGORIES, CUSTOMERS, SHIPTOS };
 

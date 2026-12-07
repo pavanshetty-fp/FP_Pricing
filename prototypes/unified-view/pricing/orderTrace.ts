@@ -155,9 +155,12 @@ export function buildOrders(
 
   const orders: PricedOrder[] = [];
   let n = 0;
+  /* A HOBBS, NM DIESEL TICKET, DELIVERED (Rolfson, 2026-12-07) — so an NM
+     county's tax on a service fee has an order to show on. */
+  const hobbs = rows.find((r) => r.configured && shiptoOf(r.shiptoId).address.endsWith("Hobbs, NM") && productOf(r.productId).categoryId === "diesel");
   for (const row of rows) {
     if (!row.configured) continue;
-    const delivered = hash(`o${row.id}`) <= 0.09;
+    const delivered = hash(`o${row.id}`) <= 0.09 || row === hobbs;
     /* A FEW ORDERS STILL TO DELIVER, later today — one placed this morning
        (inside 4 hours of delivery), one for the evening. */
     const scheduled = hash(`sc${row.id}`) <= 0.03;
@@ -171,11 +174,13 @@ export function buildOrders(
       const forced = statusFor?.(id);
       const wasScheduled = !delivered;
       const isScheduled = forced ? forced === "Scheduled" : wasScheduled;
-      const daysAgo = wasScheduled ? 0 : 1 + Math.floor(hash(`d${seed}`) * 75);
+      const daysAgo = wasScheduled ? 0 : row === hobbs ? 1 : 1 + Math.floor(hash(`d${seed}`) * 75);
       const evening = hash(`ev${seed}`) > 0.5;
       const deliveredAt = wasScheduled
         ? at(0, evening ? 18 : 13, evening ? 30 : 0)
-        : at(daysAgo, 7 + Math.floor(hash(`h${seed}`) * 12), Math.floor(hash(`m${seed}`) * 60));
+        : row === hobbs
+          ? at(1, 20, 30)
+          : at(daysAgo, 7 + Math.floor(hash(`h${seed}`) * 12), Math.floor(hash(`m${seed}`) * 60));
       const placedAt = wasScheduled
         ? at(evening ? 1 : 0, evening ? 15 : 9, 30)
         : at(daysAgo + 1 + Math.floor(hash(`p${seed}`) * 3), 8 + Math.floor(hash(`ph${seed}`) * 3), Math.floor(hash(`pm${seed}`) * 60));

@@ -30,6 +30,8 @@ import {
   type Edit,
   type Setting,
 } from "./changeLog";
+import { useTaxes } from "./taxes";
+import { inTenant } from "./tenant";
 import { addEntity, configureShiptos, metaOf, existingOff, jobFor, jobMessage, modeOf, nearestFrom, saveDraftMarket, shiptoPoint, savePricing, setShiptoMode, useChangeLog } from "./changeLogStore";
 import { PendingStrip, attend } from "../PendingStrip";
 import { Progress } from "@/components/ui/progress";
@@ -143,6 +145,7 @@ function PricingSheetBody({
   onHistory: (t: PricingTarget) => void;
 }) {
   const log = useChangeLog();
+  const taxStore = useTaxes();
   const ents = log.entityMap;
   const isRow = target.kind === "row";
   /* A BULK RULE IN PROGRESS HOLDS CONFIGURATION (Yash, 2026-11-26) — the
@@ -311,7 +314,10 @@ function PricingSheetBody({
   const effective = (base ?? 0) + part("margin") + part("fee") + part("tax") + part("adder") - now.discount;
 
   /* A DEACTIVATED TAX IS NOT OFFERED (Yash, 2026-12-05) — Pricing setup › Tax. */
-  const names = (s: Setting) => log.changes && [...ents.values()].filter((e) => e.setting === s && (s !== "tax" || metaOf(e, log.meta).active));
+  /* A tenant's own tax is offered in that tenant only. */
+  const taxTenant = (id: string) => taxStore.taxes.find((t) => t.id === id)?.tenant;
+  const names = (s: Setting) =>
+    log.changes && [...ents.values()].filter((e) => e.setting === s && (s !== "tax" || (metaOf(e, log.meta).active && inTenant(taxTenant(e.id), log.tenant))));
   const nameOf = (id: string) => ents.get(id)?.name ?? "";
   const idOf = (s: Setting, name: string) => names(s).find((e) => e.name === name)?.id ?? "";
   const history = historyOf(log.changes, target);

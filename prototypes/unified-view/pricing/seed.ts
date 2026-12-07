@@ -266,9 +266,25 @@ export function registerVolume(customers: Customer[], shiptos: ShipTo[]) {
   customers.forEach((c) => VOLUME_CUSTOMERS.set(c.id, c));
   shiptos.forEach((s) => VOLUME_SHIPTOS.set(s.id, s));
 }
-export const customerOf = (id: string) => VOLUME_CUSTOMERS.get(id) ?? CUSTOMERS.find((c) => c.id === id)!;
-export const shiptoOf = (id: string) => VOLUME_SHIPTOS.get(id) ?? SHIPTOS.find((s) => s.id === id)!;
-export const productOf = (id: string) => PRODUCTS.find((p) => p.id === id)!;
+/* Looked up by id from a map, not a scan — lists call these for every cell.
+   Rebuilt if a list grew (a ship-to added in the session). */
+function byId<T extends { id: string }>(list: T[]) {
+  let m = new Map<string, T>();
+  let n = -1;
+  return (id: string) => {
+    if (n !== list.length) {
+      m = new Map(list.map((x) => [x.id, x]));
+      n = list.length;
+    }
+    return m.get(id) ?? list.find((x) => x.id === id);
+  };
+}
+const CUSTOMER_BY_ID = byId(CUSTOMERS);
+const SHIPTO_BY_ID = byId(SHIPTOS);
+const PRODUCT_BY_ID = byId(PRODUCTS);
+export const customerOf = (id: string) => VOLUME_CUSTOMERS.get(id) ?? CUSTOMER_BY_ID(id)!;
+export const shiptoOf = (id: string) => VOLUME_SHIPTOS.get(id) ?? SHIPTO_BY_ID(id)!;
+export const productOf = (id: string) => PRODUCT_BY_ID(id)!;
 export const categoryOf = (id: string) => CATEGORIES.find((c) => c.id === id)!;
 export const shiptosOfCustomer = (customerId: string) => SHIPTOS.filter((s) => s.customerId === customerId);
 /** ShipTo names repeat inside a customer, so a picker's option key carries the

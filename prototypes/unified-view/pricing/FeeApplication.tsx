@@ -45,6 +45,7 @@ import {
   useFees,
   useHubMap,
   type Fee,
+  type RowFee,
 } from "./fees";
 import { APPLIED_LABEL } from "./pricingConfig";
 import { ShiptoCount } from "./customerShiptoParts";
@@ -67,10 +68,16 @@ export function useRowFees() {
   syncOwn(log.rows);
   const fees = useFees();
   const hub = useHubMap(log.rows, log.entityMap);
-  return React.useCallback(
-    (r: ConfigRow) => feesOnRow(r, hub(r.shiptoId), fees),
-    [fees, hub, log.rows],
-  ); // eslint-disable-line react-hooks/exhaustive-deps
+  /* One answer per price until the fees or prices change — lists call this
+     for every row, more than once. */
+  return React.useMemo(() => {
+    const cache = new WeakMap<ConfigRow, RowFee[]>();
+    return (r: ConfigRow) => {
+      let v = cache.get(r);
+      if (!v) cache.set(r, (v = feesOnRow(r, hub(r.shiptoId), fees)));
+      return v;
+    };
+  }, [fees, hub, log.rows]); // eslint-disable-line react-hooks/exhaustive-deps
 }
 
 interface Line {

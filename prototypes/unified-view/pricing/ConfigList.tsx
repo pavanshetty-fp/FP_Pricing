@@ -157,17 +157,47 @@ export function ConfigList<T, K extends string>(p: ConfigListProps<T, K>) {
     [p.rows] // eslint-disable-line react-hooks/exhaustive-deps
   );
 
-  const q = search.trim().toLowerCase();
-  const cq = colQuery.trim().toLowerCase();
+  /* SEARCH SPEED (2026-12-07) — a row's column text is worked out once per
+     data change, on the first search, not on every keystroke; typing goes
+     first and the results follow (deferred). */
+  const q = React.useDeferredValue(search.trim().toLowerCase());
+  const cq = React.useDeferredValue(colQuery.trim().toLowerCase());
+  const searching = !!q || !!cq || activeColFilters.length > 0;
+  const index = React.useMemo(() => {
+    const cache = new Map<T, Map<string, string>>();
+    return (r: T, key: string) => {
+      let m = cache.get(r);
+      if (!m) cache.set(r, (m = new Map()));
+      let t = m.get(key);
+      if (t === undefined) m.set(key, (t = text(r, key as K).toLowerCase()));
+      return t;
+    };
+  }, [p.rows, p.lines]); // eslint-disable-line react-hooks/exhaustive-deps
+  /* Fill it in spare moments after the list opens, so the first search is quick too. */
+  React.useEffect(() => {
+    let i = 0;
+    let handle = 0;
+    const idle = (cb: () => void) => (window.requestIdleCallback ? window.requestIdleCallback(cb) : window.setTimeout(cb, 50));
+    const stop = (h: number) => (window.cancelIdleCallback ? window.cancelIdleCallback(h) : window.clearTimeout(h));
+    const step = () => {
+      const end = Math.min(p.rows.length, i + 150);
+      for (; i < end; i++) for (const c of toggle) index(p.rows[i], c.key);
+      if (i < p.rows.length) handle = idle(step);
+    };
+    handle = idle(step);
+    return () => stop(handle);
+  }, [index, toggle]); // eslint-disable-line react-hooks/exhaustive-deps
   const searched = React.useMemo(
     () =>
-      p.rows.filter(
-        (r) =>
-          (!q || toggle.some((c) => text(r, c.key).toLowerCase().includes(q))) &&
-          (!cq || text(r, colScope as K).toLowerCase().includes(cq)) &&
-          activeColFilters.every(([k, v]) => text(r, k as K).toLowerCase().includes(v.trim().toLowerCase()))
-      ),
-    [p.rows, q, cq, colScope, activeColFilters] // eslint-disable-line react-hooks/exhaustive-deps
+      searching
+        ? p.rows.filter(
+            (r) =>
+              (!q || toggle.some((c) => index(r, c.key).includes(q))) &&
+              (!cq || index(r, colScope).includes(cq)) &&
+              activeColFilters.every(([k, v]) => index(r, k).includes(v.trim().toLowerCase()))
+          )
+        : p.rows,
+    [p.rows, q, cq, colScope, activeColFilters, index] // eslint-disable-line react-hooks/exhaustive-deps
   );
   const narrowFacets = React.useCallback(
     (sel: ReadonlySet<string>) => {
@@ -277,6 +307,69 @@ export function ConfigList<T, K extends string>(p: ConfigListProps<T, K>) {
   ];
 
   const narrowed = q !== "" || cq !== "" || facetSel.size > 0 || activeColFilters.length > 0;
+  /* The table skips a re-render while only the search box is being typed in:
+     the rows it shows have not changed yet (deferred). */
+  const table = React.useMemo(
+    () => (
+            <ListTable
+        topBar={bar.slot}
+        rows={g.visibleRows}
+        nodes={g.grouped ? g.groups.nodes : undefined}
+        collapsedGroups={g.collapsed}
+        onToggleGroupCollapse={g.toggleGroupCollapse}
+        groupNoun={p.one}
+        columns={columns}
+        hidden={g.effectiveHidden}
+        sort={sort}
+        onSort={onSort}
+        rowId={p.rowId}
+        renderCell={p.renderCell}
+        actionsKey={"actions" as K}
+        rowMenu={(r) => (
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button variant="ghost" size="icon-sm" aria-label={`Actions for ${p.nameOf(r)}`}>
+                <MoreHorizontal />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" className="w-60">
+              <DropdownMenuItem onSelect={() => p.onOpen(r)}>
+                {p.configured(r) ? <Pencil /> : <SlidersHorizontal />}
+                {p.configured(r) ? "Edit pricing" : "Configure pricing"}
+              </DropdownMenuItem>
+              <DropdownMenuItem onSelect={() => p.onHistory(r)}>
+                <History />
+                History
+              </DropdownMenuItem>
+              {p.menuExtra?.(r)}
+            </DropdownMenuContent>
+          </DropdownMenu>
+        )}
+        columnOrder={columnOrder}
+        onReorderColumns={setColumnOrder}
+        columnWidths={columnWidths}
+        onResizeColumns={setColumnWidths}
+        openLabel={(r) => `Open the pricing of ${p.nameOf(r)}`}
+        onOpenRow={p.onOpen}
+        showColumnFilters={colFiltersOpen}
+        onToggleColumnFilters={() =>
+          setColFiltersOpen((open) => {
+            if (open) {
+              setColFilters({});
+              setPage(1);
+            }
+            return !open;
+          })
+        }
+        columnFilters={colFilters}
+        onColumnFilterChange={(key, value) => {
+          setColFilters((prev) => ({ ...prev, [key]: value }));
+          setPage(1);
+        }}
+      />
+    ),
+    [g.visibleRows, g.grouped, g.groups, g.collapsed, g.effectiveHidden, columns, sort, colFiltersOpen, colFilters, columnOrder, columnWidths, bar.slot, p.renderCell] // eslint-disable-line react-hooks/exhaustive-deps
+  );
   const fold = useHeadFold();
   return (
     <div className="flex min-h-0 flex-1 flex-col">
@@ -402,62 +495,7 @@ export function ConfigList<T, K extends string>(p: ConfigListProps<T, K>) {
               )}
             </Empty>
           ) : (
-            <ListTable
-              topBar={bar.slot}
-              rows={g.visibleRows}
-              nodes={g.grouped ? g.groups.nodes : undefined}
-              collapsedGroups={g.collapsed}
-              onToggleGroupCollapse={g.toggleGroupCollapse}
-              groupNoun={p.one}
-              columns={columns}
-              hidden={g.effectiveHidden}
-              sort={sort}
-              onSort={onSort}
-              rowId={p.rowId}
-              renderCell={p.renderCell}
-              actionsKey={"actions" as K}
-              rowMenu={(r) => (
-                <DropdownMenu>
-                  <DropdownMenuTrigger asChild>
-                    <Button variant="ghost" size="icon-sm" aria-label={`Actions for ${p.nameOf(r)}`}>
-                      <MoreHorizontal />
-                    </Button>
-                  </DropdownMenuTrigger>
-                  <DropdownMenuContent align="end" className="w-60">
-                    <DropdownMenuItem onSelect={() => p.onOpen(r)}>
-                      {p.configured(r) ? <Pencil /> : <SlidersHorizontal />}
-                      {p.configured(r) ? "Edit pricing" : "Configure pricing"}
-                    </DropdownMenuItem>
-                    <DropdownMenuItem onSelect={() => p.onHistory(r)}>
-                      <History />
-                      History
-                    </DropdownMenuItem>
-                    {p.menuExtra?.(r)}
-                  </DropdownMenuContent>
-                </DropdownMenu>
-              )}
-              columnOrder={columnOrder}
-              onReorderColumns={setColumnOrder}
-              columnWidths={columnWidths}
-              onResizeColumns={setColumnWidths}
-              openLabel={(r) => `Open the pricing of ${p.nameOf(r)}`}
-              onOpenRow={p.onOpen}
-              showColumnFilters={colFiltersOpen}
-              onToggleColumnFilters={() =>
-                setColFiltersOpen((open) => {
-                  if (open) {
-                    setColFilters({});
-                    setPage(1);
-                  }
-                  return !open;
-                })
-              }
-              columnFilters={colFilters}
-              onColumnFilterChange={(key, value) => {
-                setColFilters((prev) => ({ ...prev, [key]: value }));
-                setPage(1);
-              }}
-            />
+            table
           )}
         </div>
       </div>

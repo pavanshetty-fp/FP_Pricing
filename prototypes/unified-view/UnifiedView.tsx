@@ -71,6 +71,7 @@ import { BulkRulesScreen, BulkTemplatesScreen } from "./pricing/BulkRulesScreen"
 import { MarginSetupScreen, MarketSetupScreen, RateTypeSetupScreen } from "./pricing/SetupScreens";
 import { FeeSetupScreen } from "./pricing/FeeSetup";
 import { TaxSetupScreen } from "./pricing/TaxSetup";
+import { TenantMenu } from "./pricing/TenantMenu";
 import { OrderWellScreen } from "./pricing/OrderWell";
 import { HubPricingScreen } from "./pricing/HubPricing";
 import { MasterCustomersScreen } from "./masterdata/CustomersScreen";
@@ -1142,6 +1143,7 @@ const [archiveVersion, setArchiveVersion] = React.useState<"v1" | "v2">("v1");
         topBar={
           <TopBar
             viewConfig={<AccessibilityPanel />}
+            accountItems={<TenantMenu />}
             divider={!flushTop}
             user={user}
             unread={3 + salesUnread}

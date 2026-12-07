@@ -59,6 +59,11 @@ export interface TopBarProps {
    * and it opens as a panel under the avatar.
    */
   viewConfig?: React.ReactNode;
+  /**
+   * Items a module adds to the account menu, under the name — the mock's
+   * tenant switch (Yash, 2026-12-07). Left out, the menu is unchanged.
+   */
+  accountItems?: React.ReactNode;
 }
 
 /**
@@ -76,6 +81,7 @@ export function TopBar({
   onLogout,
   divider = true,
   viewConfig,
+  accountItems,
 }: TopBarProps) {
   const [shortcutsOpen, setShortcutsOpen] = React.useState(false);
   const [configOpen, setConfigOpen] = React.useState(false);
@@ -207,6 +213,12 @@ export function TopBar({
               <span className="text-xs font-normal text-muted-foreground">{user.email}</span>
             </DropdownMenuLabel>
             <DropdownMenuSeparator />
+            {accountItems && (
+              <>
+                {accountItems}
+                <DropdownMenuSeparator />
+              </>
+            )}
             <DropdownMenuItem onSelect={onProfile}><UserRound /> Profile</DropdownMenuItem>
             {viewConfig && (
               <DropdownMenuItem onSelect={() => setConfigOpen(true)}>

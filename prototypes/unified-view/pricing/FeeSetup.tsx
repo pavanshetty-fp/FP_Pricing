@@ -1,4 +1,5 @@
 import * as React from "react";
+import { modeHead } from "./taxes";
 import { toast } from "sonner";
 import { Copy, FlaskConical, History, MoreHorizontal, Pencil, Power, Receipt } from "lucide-react";
 import {
@@ -60,6 +61,7 @@ import {
 import { StandardList } from "../StandardList";
 import { NOW, plural, readSetting, uniq, type ConfigRow } from "./changeLog";
 import { useChangeLog } from "./changeLogStore";
+import { customerIn, inTenant, useTenant } from "./tenant";
 import { HistorySheet, type HistoryItem } from "./HistorySheet";
 import { fitColumns } from "./fitColumns";
 import {
@@ -149,7 +151,10 @@ function useReach() {
 }
 
 export function FeeSetupScreen() {
-  const { fees } = useFees();
+  const store = useFees();
+  const tenant = useTenant();
+  /* THE TENANT'S FEES — shared ones and its own; All shows every one. */
+  const fees = React.useMemo(() => store.fees.filter((f) => inTenant(f.tenant, tenant)), [store.fees, tenant]);
   const reach = useReach();
   const [open, setOpen] = React.useState<{
     id: string | null;
@@ -1048,6 +1053,8 @@ function ScopeSection({
   rows: ConfigRow[];
 }) {
   const log = useChangeLog();
+  const tenant = useTenant();
+  const customers = CUSTOMERS.filter((c) => customerIn(c.id, tenant));
   const hub = useHubMap(rows, log.entityMap);
   const setRow = (i: number, p: Partial<ScopeRow>) =>
     patch({ scope: d.scope.map((s, k) => (k === i ? { ...s, ...p } : s)) });
@@ -1098,9 +1105,9 @@ function ScopeSection({
           </colgroup>
           <thead>
             <tr className="border-b border-border bg-fp-table-header">
-              <th className={TH}>Customer</th>
-              <th className={TH}>Hubs</th>
-              <th className={TH}>Ship-tos</th>
+              <th className={TH}>{modeHead(whoMode, "customers")}</th>
+              <th className={TH}>{modeHead(whoMode, "hubs")}</th>
+              <th className={TH}>{modeHead(whoMode, "ship-tos")}</th>
               <th aria-hidden className={BIN_TH} />
             </tr>
           </thead>
@@ -1109,7 +1116,7 @@ function ScopeSection({
               const hubs = hubsIn(rows, log.entityMap, s.customer || undefined);
               const ships = SHIPTOS.filter(
                 (x) =>
-                  (!s.customer || x.customerId === s.customer) &&
+                  (s.customer ? x.customerId === s.customer : customerIn(x.customerId, tenant)) &&
                   (!s.hubs.length || s.hubs.includes(hub(x.id))),
               );
               return (
@@ -1119,7 +1126,7 @@ function ScopeSection({
                     <TableCellSelect
                       autoFocus={added?.at === "who" && added.i === i}
                       value={s.customer ? cname(s.customer) : ALL_C}
-                      options={[ALL_C, ...CUSTOMERS.map((c) => c.name)]}
+                      options={[ALL_C, ...customers.map((c) => c.name)]}
                       aria-label={`Customer, row ${i + 1}`}
                       onChange={(n) =>
                         setRow(i, {
@@ -1222,8 +1229,8 @@ function ScopeSection({
           </colgroup>
           <thead>
             <tr className="border-b border-border bg-fp-table-header">
-              <th className={TH}>Product category</th>
-              <th className={TH}>Products</th>
+              <th className={TH}>{modeHead(whatMode, "categories")}</th>
+              <th className={TH}>{modeHead(whatMode, "products")}</th>
               <th aria-hidden className={BIN_TH} />
             </tr>
           </thead>

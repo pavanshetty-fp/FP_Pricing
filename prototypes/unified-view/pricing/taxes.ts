@@ -160,7 +160,7 @@ const SEED: Tax[] = [
     jurisdiction: [{ state: "LA", counties: ["Calcasieu", "Cameron", "Lafayette", "Vermilion"] }],
     shiptos: ["onsite", "bayou", "pelican", "delta-ag", "natchez"].map((customer) => ({ customer, shiptos: [] })),
     productMode: "exclude",
-    products: [{ category: "def", products: [] }],
+    products: [{ category: "def", products: ["def"] }],
     components: [{ component: "fees", taxes: [] }, { component: "otherTaxes", taxes: ["t-federal-excise", "t-la-state-excise"] }],
   }),
   tax({
@@ -299,7 +299,7 @@ export function jurisdictionText(t: Pick<Tax, "jurisdiction">): string {
 /** What a sales tax's ship-to scope takes in, in a few words. */
 export function shiptoScopeText(t: Pick<Tax, "shiptos" | "shiptoMode">): string {
   const name = (id: string) => CUSTOMERS.find((c) => c.id === id)?.name ?? id;
-  const one = (s: ShiptoScopeRow) => (s.shiptos.length ? `${s.shiptos.length} ship-tos` : s.customer ? name(s.customer) : "All customers");
+  const one = (s: ShiptoScopeRow) => (s.shiptos.length || t.shiptoMode === "exclude" ? `${s.shiptos.length} ship-tos` : s.customer ? name(s.customer) : "All customers");
   const list = t.shiptos.map(one);
   const said = list.length > 2 ? `${list.length} customers` : list.join(", ");
   return t.shiptoMode === "include" ? said : `All except ${said}`;

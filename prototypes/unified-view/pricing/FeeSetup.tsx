@@ -413,15 +413,15 @@ function FeeSheet({
         label: "Add a condition",
         target: "fee-rule",
       },
-    /* EXCLUDING EVERYONE LEAVES NO ONE — pick who to leave out. */
+    /* EXCLUDE NAMES WHAT IT LEAVES OUT (Yash, 2026-12-09) — every row picks. */
     d.scope.every((s) => s.mode === "exclude") &&
-      d.scope.some((s) => !s.customer && !s.hubs.length && !s.shiptos.length) && {
+      d.scope.some((s) => !s.hubs.length && !s.shiptos.length) && {
         key: "scope",
         label: "Choose ship-tos to exclude",
         target: "fee-scope",
       },
     d.products.every((p) => p.mode === "exclude") &&
-      d.products.some((p) => !p.category && !p.products.length) && {
+      d.products.some((p) => !p.products.length) && {
         key: "products",
         label: "Choose products to exclude",
         target: "fee-scope-products",
@@ -1066,6 +1066,8 @@ function ScopeSection({
      what is included, or what is left out; every row carries the section's. */
   const whoMode: ScopeRow["mode"] = d.scope.every((s) => s.mode === "exclude") ? "exclude" : "include";
   const whatMode: ProductRow["mode"] = d.products.every((p) => p.mode === "exclude") ? "exclude" : "include";
+  const whoEx = whoMode === "exclude";
+  const whatEx = whatMode === "exclude";
   const [added, setAdded] = React.useState<{ at: "who" | "what"; i: number } | null>(null);
   return (
     <>
@@ -1142,36 +1144,36 @@ function ScopeSection({
                   </td>
                   <td className="relative p-0">
                     <TableCellMultiSelect
-                      values={toAll(s.hubs, ALL_H)}
+                      values={whoEx ? s.hubs : toAll(s.hubs, ALL_H)}
                       options={[
                         ...s.hubs,
                         ...hubs.filter((h) => !s.hubs.includes(h)),
                       ]}
-                      allOption={ALL_H}
-                      placeholder="Select hubs"
+                      allOption={whoEx ? undefined : ALL_H}
+                      placeholder={whoEx ? "Select hubs to exclude" : "Select hubs"}
                       unitLabel="hub"
                       aria-label={`Hubs, row ${i + 1}`}
                       onChange={(v) =>
-                        setRow(i, { hubs: fromAll(v, ALL_H), shiptos: [] })
+                        setRow(i, { hubs: whoEx ? v : fromAll(v, ALL_H), shiptos: [] })
                       }
                     />
                   </td>
                   <td className="relative p-0">
                     <TableCellMultiSelect
-                      values={toAll(s.shiptos.map(sname), ALL_S)}
+                      values={whoEx ? s.shiptos.map(sname) : toAll(s.shiptos.map(sname), ALL_S)}
                       options={[
                         ...s.shiptos.map(sname),
                         ...ships
                           .filter((x) => !s.shiptos.includes(x.id))
                           .map((x) => x.name),
                       ]}
-                      allOption={ALL_S}
-                      placeholder="Select ship-tos"
+                      allOption={whoEx ? undefined : ALL_S}
+                      placeholder={whoEx ? "Select ship-tos to exclude" : "Select ship-tos"}
                       unitLabel="ship-to"
                       aria-label={`Ship-tos, row ${i + 1}`}
                       onChange={(v) =>
                         setRow(i, {
-                          shiptos: fromAll(v, ALL_S).map(
+                          shiptos: (whoEx ? v : fromAll(v, ALL_S)).map(
                             (n) => SHIPTOS.find((x) => x.name === n)!.id,
                           ),
                         })
@@ -1265,20 +1267,20 @@ function ScopeSection({
                   </td>
                   <td className="relative p-0">
                     <TableCellMultiSelect
-                      values={toAll(p.products.map(pname), ALL_P)}
+                      values={whatEx ? p.products.map(pname) : toAll(p.products.map(pname), ALL_P)}
                       options={[
                         ...p.products.map(pname),
                         ...opts
                           .filter((x) => !p.products.includes(x.id))
                           .map((x) => x.name),
                       ]}
-                      allOption={ALL_P}
-                      placeholder="Select products"
+                      allOption={whatEx ? undefined : ALL_P}
+                      placeholder={whatEx ? "Select products to exclude" : "Select products"}
                       unitLabel="product"
                       aria-label={`Products, row ${i + 1}`}
                       onChange={(v) =>
                         setProd(i, {
-                          products: fromAll(v, ALL_P).map(
+                          products: (whatEx ? v : fromAll(v, ALL_P)).map(
                             (n) => PRODUCTS.find((x) => x.name === n)!.id,
                           ),
                         })

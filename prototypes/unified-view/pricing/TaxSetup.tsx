@@ -26,6 +26,8 @@ import { Pill } from "@/components/ui/pill";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { cn } from "@/lib/utils";
 import { SheetField, SheetSection, SheetSectionNote } from "@/components/side-sheet/parts";
 import {
   TableCellMultiSelect,
@@ -303,18 +305,23 @@ function TaxSheet({ id, from, onClose }: { id: string | null; from?: string; onC
      calculation, no components, products include only. */
   const perDelivery = d.type === "excise" && d.per === "delivery";
   const amount = !perDelivery && (d.type === "sales" || d.basis === "amount");
-  const products = d.type === "sales" || located || perDelivery;
+  /* PRODUCTS (Rolfson, 2026-12-07) — every tax picks its products. */
+  const products = true;
   /* FEES (Rolfson, 2026-12-07) — a % of an order-level fee's amount. */
   const onFees = d.type === "excise" && !perDelivery && d.basis === "amount" && d.unit === "%";
+  /* FEES PICKED (Rolfson, 2026-12-07) — Quantity based, the unit and the
+     components are held; the reason shows on hover (IX-8). */
+  const feeLock = onFees && d.fees.length > 0;
   const missing = [
     !d.name.trim() && { key: "name", label: "Enter a name", target: "tax-details" },
     !d.erpId.trim() && { key: "erp", label: "Enter an ERP ID", target: "tax-details" },
     located && d.jurisdiction.some((j) => !j.state) && { key: "jur", label: "Choose a state", target: "tax-jurisdiction" },
-    /* EXCLUDING EVERYTHING LEAVES NOTHING — as dev: pick what to exclude. */
-    d.type === "sales" && d.shiptoMode === "exclude" && d.shiptos.some((s) => !s.customer && !s.shiptos.length) && { key: "ship", label: "Choose ship-tos to exclude", target: "tax-shiptos" },
-    products && d.productMode === "exclude" && d.products.some((p) => !p.category && !p.products.length) && { key: "prod", label: "Choose products to exclude", target: "tax-products" },
+    /* EXCLUDE NAMES WHAT IT LEAVES OUT (Yash, 2026-12-09) — nothing is excluded
+       until it is picked; "All" is never the default of an exclude. */
+    d.type === "sales" && d.shiptoMode === "exclude" && d.shiptos.some((s) => !s.shiptos.length) && { key: "ship", label: "Choose ship-tos to exclude", target: "tax-shiptos" },
+    products && d.productMode === "exclude" && d.products.some((p) => !p.products.length) && { key: "prod", label: "Choose products to exclude", target: "tax-products" },
     !(d.rate > 0) && { key: "rate", label: "Enter a rate", target: "tax-rate" },
-    amount && !d.components.some((c) => c.component) && { key: "comp", label: "Choose a component", target: "tax-components" },
+    amount && !feeLock && !d.components.some((c) => c.component) && { key: "comp", label: "Choose a component", target: "tax-components" },
   ].filter(Boolean) as { key: string; label: string; target: string }[];
 
   const create = () => {
@@ -402,12 +409,12 @@ function TaxSheet({ id, from, onClose }: { id: string | null; from?: string; onC
 
           {d.type === "excise" && (
             <SheetSection title="Charge per" id="tax-per">
-              <Choice<TaxPer>
+              <CardChoice<TaxPer>
                 id="tax-per"
                 value={d.per}
                 options={[
-                  ["unit", PER_LABEL.unit, "Apply the tax to each selected product."],
-                  ["delivery", PER_LABEL.delivery, "Apply the tax once if any selected product is included."],
+                  ["unit", PER_LABEL.unit, "Tax is calculated and applied per line item in the order."],
+                  ["delivery", PER_LABEL.delivery, "A flat tax applied once per order whenever it qualifies."],
                 ]}
                 onChange={(per) =>
                   patch(
@@ -423,8 +430,8 @@ function TaxSheet({ id, from, onClose }: { id: string | null; from?: string; onC
           {d.type === "sales" && <ShiptoSection d={d} patch={patch} />}
           {products && <ProductSection d={d} patch={patch} includeOnly={perDelivery} />}
           {onFees && <FeeSection d={d} patch={patch} />}
-          <RateSection d={d} patch={patch} />
-          {amount && <ComponentSection d={d} patch={patch} taxes={store.taxes} />}
+          <RateSection d={d} patch={patch} feeLock={feeLock} />
+          {amount && <ComponentSection d={d} patch={patch} taxes={store.taxes} locked={feeLock} />}
         </div>
         <SheetRail>
           <SummaryCard title="Reach">
@@ -456,13 +463,13 @@ function reachOf(d: Tax, located: boolean, rows: { configured: boolean; customer
   const stateOfShipto = (sid: string) => SHIPTOS.find((s) => s.id === sid)?.address.split(", ").slice(-1)[0] ?? "";
   const shipOk = (cid: string, sid: string) => {
     if (d.type !== "sales") return true;
-    const hit = d.shiptos.some((s) => (!s.customer || s.customer === cid) && (!s.shiptos.length || s.shiptos.includes(sid)));
+    const hit = d.shiptos.some((s) => (!s.customer || s.customer === cid) && (s.shiptos.length ? s.shiptos.includes(sid) : d.shiptoMode === "include"));
     return d.shiptoMode === "include" ? hit : !hit;
   };
   const prodOk = (pid: string) => {
     if (d.type === "excise" && !located && !perDelivery) return true;
     const cat = PRODUCTS.find((p) => p.id === pid)?.categoryId ?? "";
-    const hit = d.products.some((p) => (!p.category || p.category === cat) && (!p.products.length || p.products.includes(pid)));
+    const hit = d.products.some((p) => (!p.category || p.category === cat) && (p.products.length ? p.products.includes(pid) : d.productMode === "include"));
     return d.productMode === "include" ? hit : !hit;
   };
   /* Counties are not on the sample ship-tos — a state match stands in. */
@@ -471,22 +478,64 @@ function reachOf(d: Tax, located: boolean, rows: { configured: boolean; customer
   return { customers: uniq(hit.map((r) => r.customerId)).length, shiptos: uniq(hit.map((r) => r.shiptoId)).length };
 }
 
-/** A RADIO ROW. An option may carry a line under it (Yash, 2026-12-07 —
- *  Charge per; against UX-96, raised with Pavan). */
-function Choice<T extends string>({ id, value, options, onChange }: { id: string; value: T; options: [T, string, string?][]; onChange: (v: T) => void }) {
-  const noted = options.some((o) => o[2]);
+const FEE_LOCK = "Held while fees are selected. Remove the fees to change it.";
+
+/** A HELD CONTROL — dead, its reason on hover or focus (IX-8). */
+function Held({ reason, children, className }: { reason: string | false; children: React.ReactNode; className?: string }) {
+  if (!reason) return <>{children}</>;
   return (
-    <RadioGroup value={value} onValueChange={(v) => onChange(v as T)} className={noted ? "flex flex-wrap gap-x-10 gap-y-4" : "flex flex-wrap gap-6"}>
-      {options.map(([v, text, sub]) => (
-        <div key={v} className={noted ? "flex items-start gap-2" : "flex items-center gap-2"}>
-          <RadioGroupItem value={v} id={`${id}-${v}`} className={noted ? "mt-0.5" : undefined} />
-          <div className="flex flex-col gap-1">
-            <Label htmlFor={`${id}-${v}`} className="font-normal">
-              {text}
-            </Label>
-            {sub && <span className="text-sm whitespace-nowrap text-muted-foreground">{sub}</span>}
-          </div>
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <div tabIndex={0} className={cn("cursor-not-allowed rounded-md focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:outline-none", className)}>
+          <div className="pointer-events-none">{children}</div>
         </div>
+      </TooltipTrigger>
+      <TooltipContent className="max-w-xs">{reason}</TooltipContent>
+    </Tooltip>
+  );
+}
+
+/** A RADIO ROW. An option may be held, its reason on hover. */
+function Choice<T extends string>({ id, value, options, onChange, held }: { id: string; value: T; options: [T, string][]; onChange: (v: T) => void; held?: { value: T; reason: string | false } }) {
+  return (
+    <RadioGroup value={value} onValueChange={(v) => onChange(v as T)} className="flex flex-wrap gap-6">
+      {options.map(([v, text]) => {
+        const off = held?.value === v && held.reason;
+        return (
+          <Held key={v} reason={off}>
+            <div className="flex items-center gap-2">
+              <RadioGroupItem value={v} id={`${id}-${v}`} disabled={!!off} />
+              <Label htmlFor={`${id}-${v}`} className="font-normal">
+                {text}
+              </Label>
+            </div>
+          </Held>
+        );
+      })}
+    </RadioGroup>
+  );
+}
+
+/** RADIO CARDS (Yash, 2026-12-07 — Charge per; the line under each is
+ *  against UX-96, raised with Pavan). FPDS Radio Buttons – 1. */
+function CardChoice<T extends string>({ id, value, options, onChange }: { id: string; value: T; options: [T, string, string][]; onChange: (v: T) => void }) {
+  return (
+    <RadioGroup value={value} onValueChange={(v) => onChange(v as T)} className="grid grid-cols-2 gap-4">
+      {options.map(([v, text, sub]) => (
+        <label
+          key={v}
+          htmlFor={`${id}-${v}`}
+          className={cn(
+            "flex items-start gap-3 rounded-md border border-border bg-fp-surface-1a p-4 transition-colors",
+            "has-[[data-state=checked]]:border-ring has-[[data-state=checked]]:bg-fp-surface-1b",
+          )}
+        >
+          <RadioGroupItem value={v} id={`${id}-${v}`} className="mt-0.5" />
+          <span className="flex flex-col gap-1">
+            <span className="text-sm font-medium">{text}</span>
+            <span className="text-sm text-muted-foreground">{sub}</span>
+          </span>
+        </label>
       ))}
     </RadioGroup>
   );
@@ -607,6 +656,7 @@ function ShiptoSection({ d, patch }: { d: Tax; patch: Patch }) {
   const customers = CUSTOMERS.filter((c) => customerIn(c.id, tenant));
   const setRow = (i: number, p: Partial<ShiptoScopeRow>) => patch({ shiptos: d.shiptos.map((s, k) => (k === i ? { ...s, ...p } : s)) });
   const [added, setAdded] = React.useState<number | null>(null);
+  const ex = d.shiptoMode === "exclude";
   return (
     <SheetSection
       title="Ship-tos"
@@ -653,13 +703,13 @@ function ShiptoSection({ d, patch }: { d: Tax; patch: Patch }) {
                 </td>
                 <td className="relative p-0">
                   <TableCellMultiSelect
-                    values={toAll(s.shiptos.map(sname), ALL_S)}
+                    values={ex ? s.shiptos.map(sname) : toAll(s.shiptos.map(sname), ALL_S)}
                     options={[...s.shiptos.map(sname), ...ships.filter((x) => !s.shiptos.includes(x.id)).map((x) => x.name)]}
-                    allOption={ALL_S}
-                    placeholder="Select ship-tos"
+                    allOption={ex ? undefined : ALL_S}
+                    placeholder={ex ? "Select ship-tos to exclude" : "Select ship-tos"}
                     unitLabel="ship-to"
                     aria-label={`Ship-tos, row ${i + 1}`}
-                    onChange={(v) => setRow(i, { shiptos: fromAll(v, ALL_S).map((n) => SHIPTOS.find((x) => x.name === n)!.id) })}
+                    onChange={(v) => setRow(i, { shiptos: (ex ? v : fromAll(v, ALL_S)).map((n) => SHIPTOS.find((x) => x.name === n)!.id) })}
                   />
                 </td>
                 <td className={BIN_TD}>
@@ -682,6 +732,7 @@ function ProductSection({ d, patch, includeOnly }: { d: Tax; patch: Patch; inclu
   const setRow = (i: number, p: Partial<ProductScopeRow>) => patch({ products: d.products.map((s, k) => (k === i ? { ...s, ...p } : s)) });
   const [added, setAdded] = React.useState<number | null>(null);
   const catName = (id: string) => (id ? CATEGORIES.find((c) => c.id === id)!.name : ALL_G);
+  const ex = !includeOnly && d.productMode === "exclude";
   return (
     <SheetSection
       title="Products"
@@ -728,13 +779,14 @@ function ProductSection({ d, patch, includeOnly }: { d: Tax; patch: Patch; inclu
                 </td>
                 <td className="relative p-0">
                   <TableCellMultiSelect
-                    values={toAll(p.products.map(pname), ALL_P)}
+                    values={ex ? p.products.map(pname) : toAll(p.products.map(pname), ALL_P)}
                     options={[...p.products.map(pname), ...opts.filter((x) => !p.products.includes(x.id)).map((x) => x.name)]}
-                    allOption={ALL_P}
-                    placeholder="Select products"
+                    allOption={ex ? undefined : ALL_P}
+                    placeholder={ex ? "Select products to exclude" : "Select products"}
                     unitLabel="product"
+
                     aria-label={`Products, row ${i + 1}`}
-                    onChange={(v) => setRow(i, { products: fromAll(v, ALL_P).map((n) => PRODUCTS.find((x) => x.name === n)!.id) })}
+                    onChange={(v) => setRow(i, { products: (ex ? v : fromAll(v, ALL_P)).map((n) => PRODUCTS.find((x) => x.name === n)!.id) })}
                   />
                 </td>
                 <td className={BIN_TD}>
@@ -780,7 +832,7 @@ function RateField({ value, unit, onChange }: { value: number; unit: string; onC
 
 /** EXCISE PER UNIT: AMOUNT OR QUANTITY, in dev's order, the rate in $ or %
  *  (dev's unit picker). PER DELIVERY: a flat $. SALES: AMOUNT, %. */
-function RateSection({ d, patch }: { d: Tax; patch: Patch }) {
+function RateSection({ d, patch, feeLock }: { d: Tax; patch: Patch; feeLock: boolean }) {
   if (d.type === "excise" && d.per === "delivery")
     return (
       <SheetSection title="Rate" id="tax-rate">
@@ -800,6 +852,7 @@ function RateSection({ d, patch }: { d: Tax; patch: Patch }) {
             ["amount", BASIS_LABEL.amount],
             ["quantity", BASIS_LABEL.quantity],
           ]}
+          held={{ value: "quantity", reason: feeLock && FEE_LOCK }}
           onChange={(basis) => patch({ basis, rate: 0, unit: basis === "quantity" ? "$" : "%", components: [{ component: "", taxes: [] }], fees: [] })}
         />
       )}
@@ -809,13 +862,16 @@ function RateSection({ d, patch }: { d: Tax; patch: Patch }) {
             <RateField value={d.rate} unit={suffix} onChange={(rate) => patch({ rate })} />
           </SheetField>
           <SheetField label="Unit">
-            <Combobox
-              className="w-full"
-              value={d.unit}
-              options={["$", "%"]}
-              onValueChange={(u) => patch({ unit: u as TaxUnit, fees: u === "%" ? d.fees : [] })}
-              aria-label="Unit"
-            />
+            <Held reason={feeLock && FEE_LOCK}>
+              <Combobox
+                className="w-full"
+                value={d.unit}
+                options={["$", "%"]}
+                disabled={feeLock}
+                onValueChange={(u) => patch({ unit: u as TaxUnit, fees: u === "%" ? d.fees : [] })}
+                aria-label="Unit"
+              />
+            </Held>
           </SheetField>
         </div>
       ) : (
@@ -877,7 +933,7 @@ function FeeSection({ d, patch }: { d: Tax; patch: Patch }) {
 
 /** WHAT IT IS CHARGED ON — the type's own components (dev). Fee is every
  *  applicable fee on the order; Other taxes are the taxes picked. */
-function ComponentSection({ d, patch, taxes }: { d: Tax; patch: Patch; taxes: Tax[] }) {
+function ComponentSection({ d, patch, taxes, locked }: { d: Tax; patch: Patch; taxes: Tax[]; locked: boolean }) {
   const setRow = (i: number, p: Partial<ComponentRow>) => patch({ components: d.components.map((c, k) => (k === i ? { ...c, ...p } : c)) });
   const own = COMPONENTS_OF[d.type];
   const others = taxes.filter((t) => t.id !== d.id && t.active);
@@ -892,7 +948,7 @@ function ComponentSection({ d, patch, taxes }: { d: Tax; patch: Patch; taxes: Ta
       hanging={
         <HangingAdd
           label="Add component"
-          disabled={d.components.length >= own.length}
+          disabled={locked || d.components.length >= own.length}
           onClick={() => {
             setAdded(d.components.length);
             patch({ components: [...d.components, { component: "", taxes: [] }] });
@@ -900,6 +956,7 @@ function ComponentSection({ d, patch, taxes }: { d: Tax; patch: Patch; taxes: Ta
         />
       }
     >
+      <Held reason={locked && FEE_LOCK} className="rounded-none opacity-50">
       <table className="w-full table-fixed border-collapse">
         <colgroup>
           <col className="w-[40%]" />
@@ -958,6 +1015,7 @@ function ComponentSection({ d, patch, taxes }: { d: Tax; patch: Patch; taxes: Ta
           ))}
         </tbody>
       </table>
+      </Held>
     </SheetSection>
   );
 }

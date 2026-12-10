@@ -789,6 +789,7 @@ function ProductSection({ d, patch, includeOnly }: { d: Tax; patch: Patch; inclu
                       }}
                     />
                   ) : (
+                    /* ONE VALUE — an included row is one category (or all); its products are picked beside it. */
                     <TableCellSelect
                       autoFocus={i === added}
                       value={catName(p.category)}

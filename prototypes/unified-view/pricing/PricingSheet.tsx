@@ -34,7 +34,7 @@ import {
   type Setting,
 } from "./changeLog";
 import { useTaxes } from "./taxes";
-import { ApplicableTaxesSection } from "./TaxExemptions";
+import { ApplicableTaxesSection, exemptionCloseBlocked } from "./TaxExemptions";
 import { inTenant } from "./tenant";
 import { addEntity, configureShiptos, metaOf, existingOff, jobFor, jobMessage, modeOf, nearestFrom, saveDraftMarket, shiptoPoint, savePricing, setShiptoMode, useChangeLog } from "./changeLogStore";
 import { PendingStrip, attend } from "../PendingStrip";
@@ -513,7 +513,7 @@ function PricingSheetBody({
   return (
     <RecordSheet
       open
-      onOpenChange={(v) => !v && onClose()}
+      onOpenChange={(v) => !v && !exemptionCloseBlocked() && onClose()}
       mode="edit"
       size="data"
       fit={{ tables: [[CELL.name, 280, 280]], rail: true }}

@@ -1,6 +1,6 @@
 import * as React from "react";
 import { toast } from "sonner";
-import { ChevronDown, ChevronRight, FileText, Info, MapPin, Pencil, Receipt, RotateCcw, Trash2, Truck, X } from "lucide-react";
+import { ChevronDown, ChevronRight, FileText, MapPin, Pencil, Receipt, RotateCcw, Trash2, Truck, X } from "lucide-react";
 import { Textarea } from "@/components/ui/textarea";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -646,8 +646,7 @@ export function OrderDetailsSheet({ order: o, onClose, level }: { order: PricedO
                           {zero && e && (
                             /* THE EXEMPTION ON THE LINE (Yash's mock) — the pill carries
                                the certificate; its ✕ removes it on this order. */
-                            <span className={cn(PILL_SHAPE, pillColorClass(), "gap-1.5 pl-2", open ? "pr-1" : "pr-3")}>
-                              <Info className="size-3.5 shrink-0" aria-hidden />
+                            <span className={cn(PILL_SHAPE, pillColorClass(), "gap-1.5 pl-3", open ? "pr-1" : "pr-3")}>
                               <span className="truncate">{e.cert ? `Exempt · ${e.cert}` : "Exempt"}</span>
                               {open && (
                                 <Tooltip>

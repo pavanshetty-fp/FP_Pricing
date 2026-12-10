@@ -8,17 +8,22 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigge
 import { SheetField, SheetSection } from "@/components/side-sheet/parts";
 import { TableCellCombobox, TableCellInput, TableRequiredLabel, TableRowRemove } from "@/components/form-layout/table-cells";
 import { HangingAdd } from "../HangingAdd";
+import { attend, blink } from "../PendingStrip";
+import { Input } from "@/components/ui/input";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { PILL_SHAPE, pillColorClass } from "@/components/ui/pill";
+import { cn } from "@/lib/utils";
 import type { ListColumn } from "../ListTable";
 import type { ListFacet } from "../ListFilters";
 import { RecordSheet, useDraftSaveState, DraftStatusChip } from "../RecordSheet";
 import { ActivityCard, RailRow, SheetRail, SummaryCard, type TimelineEntry } from "../SheetCards";
 import { StandardList } from "../StandardList";
-import { uniq } from "./changeLog";
+import { fmtDateTime, uniq } from "./changeLog";
 import { customerIn, customerTenant, inTenant, useTenant } from "./tenant";
 import { HistorySheet, type HistoryItem } from "./HistorySheet";
 import { fitColumns } from "./fitColumns";
 import { SelectionTabsMultiSelect } from "./SelectionTabsMultiSelect";
-import { ALL_STATES, CUSTOMERS, SHIPTOS, TYPE_LABEL, jurisdictionText, rateText, taxName, useTaxes, type Tax } from "./taxes";
+import { ALL_STATES, CUSTOMERS, SHIPTOS, STATE_NAME, TYPE_LABEL, jurisdictionText, rateText, taxName, useTaxes, type Tax } from "./taxes";
 import {
   REASONS,
   REASON_LABEL,
@@ -451,22 +456,29 @@ export function CertCell({ customerId, taxId, label }: { customerId: string; tax
   );
 }
 
-/** APPLICABLE TAXES (Yash, 2026-12-11) — with location-based taxes on, a
- *  customer's or ship-to's taxes come from where it delivers, not from a
- *  pick: the list of them replaces "Add taxes". An excise tax can be exempted
- *  on the customer (reason, certificate); a ship-to shows the customer's
- *  exemptions and takes its certificate. Saved apart from pricing. */
-export function ApplicableTaxesSection({ customerId, shiptoId }: { customerId: string; shiptoId?: string }) {
-  const ex = useExemptions();
+/* THE REASON IS ASKED BEFORE THE SHEET CLOSES — a tax ticked exempt on the
+   customer without its reason is not saved; closing then would drop it
+   silently. The open section says which row waits; the sheet asks here. */
+let waiting: { taxId: string; name: string } | null = null;
+/** True when the pricing sheet may not close yet — and points at the row. */
+export function exemptionCloseBlocked(): boolean {
+  if (!waiting) return false;
+  const id = `exempt-reason-${waiting.taxId}`;
+  attend(id);
+  window.setTimeout(() => blink(id), 350);
+  toast.error(`Choose a reason for ${waiting.name}`);
+  return true;
+}
+
+function useApplicable(customerId: string, shiptoId?: string) {
   const store = useTaxes();
   const tenant = useTenant();
-  const [open, setOpen] = React.useState(false);
   const states = React.useMemo(
     () => (shiptoId ? [SHIPTOS.find((x) => x.id === shiptoId)?.address.split(", ").slice(-1)[0] ?? ""] : statesOf(customerId)),
     [customerId, shiptoId],
   );
   const own = customerTenant(customerId);
-  const applicable = React.useMemo(
+  return React.useMemo(
     () =>
       store.taxes
         .filter(
@@ -478,6 +490,20 @@ export function ApplicableTaxesSection({ customerId, shiptoId }: { customerId: s
         .sort((a, b) => (a.type === b.type ? a.name.localeCompare(b.name) : a.type === "excise" ? -1 : 1)),
     [store.taxes, states, tenant, own],
   );
+}
+
+/** APPLICABLE TAXES (Yash, 2026-12-11) — with location-based taxes on, a
+ *  customer's or ship-to's taxes come from where it delivers, not from a
+ *  pick: the list of them replaces "Add taxes". On the customer an excise tax
+ *  can be exempted (reason required, certificate any time); a ship-to only
+ *  lists them, as the earlier mock did. Saved apart from pricing. */
+export function ApplicableTaxesSection({ customerId, shiptoId }: { customerId: string; shiptoId?: string }) {
+  return shiptoId ? <ShiptoTaxList customerId={customerId} shiptoId={shiptoId} /> : <CustomerTaxTable customerId={customerId} />;
+}
+
+function CustomerTaxTable({ customerId }: { customerId: string }) {
+  const ex = useExemptions();
+  const applicable = useApplicable(customerId);
   const [rows, setRows] = React.useState<ExemptionDraft[]>(() => draftsOf(ex, customerId));
   const dirty = React.useRef(false);
   React.useEffect(() => {
@@ -485,6 +511,11 @@ export function ApplicableTaxesSection({ customerId, shiptoId }: { customerId: s
     const t = window.setTimeout(() => saveExemptions(customerId, rows, taxName), 600);
     return () => window.clearTimeout(t);
   }, [rows, customerId]);
+  React.useEffect(() => {
+    const r = rows.find((x) => !x.reason || (x.reason === "other" && !x.other.trim()));
+    waiting = r ? { taxId: r.taxId, name: taxName(r.taxId) } : null;
+  }, [rows]);
+  React.useEffect(() => () => void (waiting = null), []);
   const edit = (next: ExemptionDraft[]) => {
     dirty.current = true;
     setRows(next);
@@ -493,18 +524,7 @@ export function ApplicableTaxesSection({ customerId, shiptoId }: { customerId: s
   const setRow = (id: string, p: Partial<ExemptionDraft>) => edit(rows.map((r) => (r.taxId === id ? { ...r, ...p } : r)));
   const none = <span className="block px-3 text-sm text-muted-foreground">—</span>;
   return (
-    <SheetSection
-      title="Applicable taxes"
-      id="pricing-applicable-taxes"
-      flush
-      action={
-        shiptoId ? (
-          <Button variant="ghost" size="xs" onClick={() => setOpen(true)}>
-            Edit exemptions on customer
-          </Button>
-        ) : undefined
-      }
-    >
+    <SheetSection title="Applicable taxes" id="pricing-applicable-taxes" flush>
       <table className="w-full table-fixed border-collapse">
         <colgroup>
           <col className="w-[30%]" />
@@ -525,8 +545,7 @@ export function ApplicableTaxesSection({ customerId, shiptoId }: { customerId: s
         <tbody>
           {applicable.map((t) => {
             const excise = t.type === "excise";
-            const live = exemptionFor(ex, customerId, t.id);
-            const r = shiptoId ? (live ? { taxId: t.id, reason: live.reason, other: live.other, cert: live.cert } : undefined) : rowOf(t.id);
+            const r = rowOf(t.id);
             return (
               <tr key={t.id} className={TR}>
                 <td className="px-3 py-2">
@@ -540,22 +559,19 @@ export function ApplicableTaxesSection({ customerId, shiptoId }: { customerId: s
                   {!excise ? (
                     <span className="text-sm text-muted-foreground">—</span>
                   ) : (
-                    /* BOOLEANS IN A TABLE ARE CHECKBOXES (G39). A ship-to shows the customer's. */
+                    /* BOOLEANS IN A TABLE ARE CHECKBOXES (G39). */
                     <Checkbox
                       checked={!!r}
-                      disabled={!!shiptoId}
                       aria-label={`Exempt from ${t.name}`}
                       onCheckedChange={(on) => edit(on ? [...rows, { taxId: t.id, reason: "", other: "", cert: "" }] : rows.filter((x) => x.taxId !== t.id))}
                     />
                   )}
                 </td>
-                <td className="relative p-0">
+                <td className="relative p-0" id={`exempt-reason-${t.id}`}>
                   {!r ? (
                     excise ? null : none
-                  ) : shiptoId ? (
-                    <span className="block truncate px-3 text-sm">{reasonText(r)}</span>
                   ) : (
-                    /* ONE VALUE — the reason, asked once the tax is exempt. */
+                    /* ONE VALUE — the reason, required once the tax is exempt. */
                     <TableCellCombobox
                       value={reasonCell(r)}
                       options={PRESET}
@@ -563,6 +579,7 @@ export function ApplicableTaxesSection({ customerId, shiptoId }: { customerId: s
                       creatable
                       createLabel="Use"
                       aria-label={`Reason, ${t.name}`}
+                      aria-invalid={!reasonCell(r) ? true : undefined}
                       onChange={(v) => setRow(t.id, fromCell(v))}
                     />
                   )}
@@ -570,8 +587,6 @@ export function ApplicableTaxesSection({ customerId, shiptoId }: { customerId: s
                 <td className="relative p-0">
                   {!r ? (
                     excise ? null : none
-                  ) : shiptoId ? (
-                    <CertCell customerId={customerId} taxId={t.id} label={t.name} />
                   ) : (
                     <TableCellInput value={r.cert} placeholder="Enter certificate no." aria-label={`Certificate no., ${t.name}`} onChange={(v) => setRow(t.id, { cert: v })} />
                   )}
@@ -581,7 +596,105 @@ export function ApplicableTaxesSection({ customerId, shiptoId }: { customerId: s
           })}
         </tbody>
       </table>
-      {open && <ExemptionSheet customerId={customerId} level={2} onClose={() => setOpen(false)} />}
     </SheetSection>
+  );
+}
+
+const stateLine = (t: Tax) => {
+  const rows = t.jurisdiction.filter((j) => j.state);
+  if (!rows.length || rows.some((j) => j.state === ALL_STATES)) return { state: "All states", counties: "All counties" };
+  if (rows.length > 1) return { state: `${rows.length} states`, counties: "" };
+  const [j] = rows;
+  return { state: STATE_NAME[j.state] ?? j.state, counties: j.counties.length ? j.counties.join(", ") : "All counties" };
+};
+
+/** SHIP-TO › APPLICABLE TAXES — a list: the tax, an Exempt pill when its
+ *  customer is exempt (the certificate, or "Add certificate no." to add it),
+ *  and who exempted it and when. */
+function ShiptoTaxList({ customerId, shiptoId }: { customerId: string; shiptoId: string }) {
+  const ex = useExemptions();
+  const applicable = useApplicable(customerId, shiptoId);
+  return (
+    <SheetSection title="Applicable taxes" id="pricing-applicable-taxes" flush>
+      <table className="w-full table-fixed border-collapse">
+        <colgroup>
+          <col className="w-[46%]" />
+          <col className="w-[20%]" />
+          <col className="w-[14%]" />
+          <col />
+        </colgroup>
+        <thead>
+          <tr className="border-b border-border bg-fp-table-header">
+            <th className={TH}>Tax</th>
+            <th className={TH}>Type</th>
+            <th className={TH}>Rate</th>
+            <th className={TH}>Jurisdiction</th>
+          </tr>
+        </thead>
+        <tbody>
+          {applicable.map((t) => {
+            const e = exemptionFor(ex, customerId, t.id);
+            const j = stateLine(t);
+            return (
+              <tr key={t.id} className={TR}>
+                <td className="px-3 py-2">
+                  <span className="flex min-w-0 flex-col gap-1">
+                    <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+                      <span className="text-sm">{t.name}</span>
+                      {e && <CertPill customerId={customerId} taxId={t.id} cert={e.cert} name={t.name} />}
+                    </span>
+                    {e && <span className="text-xs text-pretty text-muted-foreground">{`${reasonText(e)} · exempted by ${e.by} · ${fmtDateTime(e.at)}`}</span>}
+                  </span>
+                </td>
+                <td className="truncate px-3 text-sm">{TYPE_LABEL[t.type]}</td>
+                <td className="truncate px-3 text-sm tabular-nums">{rateText(t)}</td>
+                <td className="px-3 py-2">
+                  <span className="flex min-w-0 flex-col">
+                    <span className="truncate text-sm">{j.state}</span>
+                    {j.counties && <span className="truncate text-xs text-muted-foreground">{j.counties}</span>}
+                  </span>
+                </td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+    </SheetSection>
+  );
+}
+
+/** THE EXEMPT PILL — "Exempt · certificate"; pressed, the certificate is
+ *  added or changed in place. */
+function CertPill({ customerId, taxId, cert, name }: { customerId: string; taxId: string; cert: string; name: string }) {
+  const [open, setOpen] = React.useState(false);
+  const [v, setV] = React.useState(cert);
+  React.useEffect(() => setV(cert), [cert, open]);
+  const commit = () => {
+    setCert(customerId, taxId, v, taxName);
+    setOpen(false);
+  };
+  return (
+    <Popover open={open} onOpenChange={(o) => (o ? setOpen(true) : commit())}>
+      <PopoverTrigger asChild>
+        <button
+          type="button"
+          aria-label={cert ? `${name}: certificate ${cert}` : `${name}: add certificate no.`}
+          className={cn(PILL_SHAPE, pillColorClass(), "hover:bg-foreground/10 focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:outline-none")}
+        >
+          {`Exempt · ${cert || "Add certificate no."}`}
+        </button>
+      </PopoverTrigger>
+      <PopoverContent align="start" className="w-64">
+        <SheetField label="Certificate no.">
+          <Input
+            autoFocus
+            value={v}
+            placeholder="Enter certificate no."
+            onChange={(ev) => setV(ev.target.value)}
+            onKeyDown={(ev) => ev.key === "Enter" && commit()}
+          />
+        </SheetField>
+      </PopoverContent>
+    </Popover>
   );
 }

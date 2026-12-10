@@ -597,20 +597,21 @@ function JurisdictionSection({ d, patch }: { d: Tax; patch: Patch }) {
             return (
               <tr key={i} className={TR}>
                 <td className="relative p-0">
-                  {/* SEVERAL STATES MAKE ROWS — the first fills this row, each other its own. */}
-                  <TableCellSelect
-                    value={stateLabel(j.state)}
+                  {/* SEVERAL STATES MAKE ROWS — the first fills this row, each other its
+                      own. The checkbox list with its tabs (Yash, 2026-12-10); a state
+                      another row holds is not offered. */}
+                  <SelectionTabsMultiSelect
+                    values={j.state ? [stateLabel(j.state)] : []}
+                    options={STATE_CODES.filter((c) => !taken.includes(c)).map((c) => STATE_NAME[c])}
+                    allOption={ALL_ST}
                     placeholder="Select state"
-                    options={[ALL_ST, ...STATE_CODES.map((c) => STATE_NAME[c])]}
+                    unitLabel="state"
                     autoFocus={i === added}
                     aria-label={`State, row ${i + 1}`}
-                    onChange={(n) => pick(i, [stateCode(n)])}
-                    multiple={{
-                      taken: taken.map(stateLabel),
-                      onApply: (picked) => {
-                        const codes = picked.map(stateCode).filter((c) => c && !taken.includes(c));
-                        if (codes.length) pick(i, codes);
-                      },
+                    onChange={(v) => {
+                      const codes = v.map(stateCode).filter((c) => c && !taken.includes(c));
+                      if (codes.length) pick(i, codes);
+                      else setRow(i, { state: "", counties: [] });
                     }}
                   />
                 </td>

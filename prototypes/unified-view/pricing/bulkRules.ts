@@ -14,7 +14,7 @@ import {
   type ConfigRow,
   type EntityMap,
 } from "./changeLog";
-import { useChangeLog } from "./changeLogStore";
+import { marketViaOf, nearestMarketFor, useChangeLog } from "./changeLogStore";
 import { LINES_OF_SERVICE } from "../customers";
 import { PRODUCTS, categoryOf, registerVolume, type Customer, type ShipTo } from "./seed";
 
@@ -89,11 +89,24 @@ export function factsOfRow(r: ConfigRow, ents: EntityMap) {
 
 // --------------------------------------------------------------- changes --
 
-export type ChangeSetting = "rateType" | "base" | "margin" | "fee" | "tax" | "adder";
+export type ChangeSetting = "rateType" | "market" | "base" | "margin" | "fee" | "tax" | "adder";
+
+/* NEAREST MARKET IN BULK RULES (Yash, 2026-12-10) — a Market condition can
+   ask for the prices whose market Nearest market picked, and a change can set
+   the market to one market or to Nearest market (each ship-to's own). */
+export const NEAREST_MARKET = "Nearest market";
+export const NEAREST_ID = "nearest";
+type MarketFrom = "nearest" | "rule";
+/** A price whose market Nearest market picked — by a run, or by the lookup. */
+export const isNearestRow = (r: ConfigRow) => {
+  const run = state.via[r.id];
+  return run ? run === "nearest" : marketViaOf(r.id)?.by === "system";
+};
 export type ChangeAction = "set" | "adjustAmount" | "adjustPercent" | "add" | "replace" | "remove";
 
 export const SETTINGS: { key: ChangeSetting; label: string; actions: ChangeAction[] }[] = [
   { key: "rateType", label: "Rate type", actions: ["set"] },
+  { key: "market", label: "Market", actions: ["set"] },
   { key: "base", label: "Base price", actions: ["set", "adjustAmount", "adjustPercent"] },
   { key: "margin", label: "Margin", actions: ["set", "add", "replace", "remove"] },
   { key: "fee", label: "Fees", actions: ["add", "replace", "remove"] },
@@ -105,7 +118,7 @@ export const settingLabel = (s: ChangeSetting) => SETTINGS.find((x) => x.key ===
 export function actionLabel(s: ChangeSetting, a: ChangeAction) {
   switch (a) {
     case "set":
-      return s === "rateType" ? "Set to" : "Set to ($/gal)";
+      return s === "rateType" || s === "market" ? "Set to" : "Set to ($/gal)";
     case "adjustAmount":
       return "Adjust by ($/gal)";
     case "adjustPercent":
@@ -127,7 +140,7 @@ export function actionsFor(s: ChangeSetting, others: ChangeRow[]): ChangeAction[
   const all = SETTINGS.find((x) => x.key === s)!.actions;
   const mine = others.filter((o) => o.setting === s);
   if (!mine.length) return all;
-  if (s === "rateType" || s === "base") return [];
+  if (s === "rateType" || s === "market" || s === "base") return [];
   if (mine.some((o) => o.action === "set" || o.action === "replace")) return [];
   return all.filter((a) => (a === "add" || a === "remove") && !mine.some((o) => o.action === a));
 }
@@ -135,7 +148,7 @@ export function actionsFor(s: ChangeSetting, others: ChangeRow[]): ChangeAction[
 /** What the value cell takes for a setting and action. */
 export function valueKind(s: ChangeSetting | "", a: ChangeAction): "none" | "rateType" | "amount" | "entities" {
   if (!s) return "none";
-  if (s === "rateType") return "rateType";
+  if (s === "rateType" || s === "market") return "rateType";
   if (s === "base") return "amount";
   if (s === "margin" && a === "set") return "amount";
   return "entities";
@@ -277,6 +290,7 @@ export function fieldValue(f: CondField, r: ConfigRow, ents: EntityMap): string 
 export function conditionHits(c: Condition, r: ConfigRow, ents: EntityMap) {
   if (!c.field || !c.values.length || c.values.includes(ALL_VALUES)) return true;
   if (c.field === "configurations") return whichHits(c.values[0] as Which, r);
+  if (c.field === "market" && c.values.includes(NEAREST_MARKET) && isNearestRow(r)) return true;
   return c.values.includes(fieldValue(c.field, r, ents));
 }
 
@@ -501,6 +515,7 @@ function applyChange(r: ConfigRow, c: ChangeRow): ConfigRow {
   const s = c.setting;
   if (!s) return r;
   if (s === "rateType") return { ...r, rateType: c.entityIds[0] };
+  if (s === "market") return { ...r, market: c.entityIds[0] === NEAREST_ID ? (nearestMarketFor(r.shiptoId) ?? r.market) : c.entityIds[0] };
   if (s === "base") {
     const a = num(c.amount);
     if (c.action === "set") return { ...r, base: a };
@@ -521,6 +536,8 @@ export function settingText(s: ChangeSetting, r: ConfigRow, ents: EntityMap): st
   switch (s) {
     case "rateType":
       return ents.get(r.rateType)?.name ?? "—";
+    case "market":
+      return ents.get(r.market)?.name ?? "—";
     case "base":
       return money(r.base);
     case "margin": {
@@ -549,6 +566,8 @@ export interface Preview {
   level: Level;
   /** An inherited (customer) or hub ship-to this write gives its own pricing. */
   override?: "customer" | "hub";
+  /** Where the market it sets comes from. */
+  via?: MarketFrom;
 }
 
 /** What one rule does to one price. */
@@ -561,8 +580,11 @@ export function previewRow(def: RuleDef, r: ConfigRow, ents: EntityMap, adjusted
   const asIs = uniq(changes.map((c) => c.setting as ChangeSetting)).map((s) => ({ label: settingLabel(s), before: settingText(s, r, ents), after: settingText(s, r, ents) }));
   const base = { row: r, priceBefore: price, priceAfter: price, next: r, lines: asIs, level };
   if (!changes.length) return { ...base, outcome: "skipped", reason: "No change set" };
-  /* A CUSTOMER-LEVEL CHANGE reaches only the ship-tos that inherit it. */
-  if (level === "customer" && r.configured && r.applied !== "customer")
+  const market = changes.find((c) => c.setting === "market");
+  const toNearest = market?.entityIds[0] === NEAREST_ID;
+  /* A CUSTOMER-LEVEL CHANGE reaches only the ship-tos that inherit it — for
+     the market, a ship-to whose market Nearest market picked inherits too. */
+  if (level === "customer" && r.configured && r.applied !== "customer" && !(market && isNearestRow(r)))
     return { ...base, outcome: "skipped", reason: r.applied === "hub" ? "Priced from a hub" : "Has its own ship-to pricing" };
   /* AN ADJUSTMENT LANDS ONCE — running the rule again does not add +2% on
      top of +2% where an earlier run already did it. */
@@ -582,8 +604,23 @@ export function previewRow(def: RuleDef, r: ConfigRow, ents: EntityMap, adjusted
     after: settingText(s, next, ents),
   }));
   const priceAfter = priceOf(next, ents);
-  const same = lines.every((l) => l.before === l.after) && priceAfter === price;
+  const via: MarketFrom | undefined = market ? (toNearest ? "nearest" : "rule") : undefined;
+  if (market && toNearest) {
+    const l = lines.find((x) => x.label === settingLabel("market"));
+    if (l) l.after = `${l.after} (nearest market)`;
+  }
+  const same = lines.every((l) => l.before === l.after.replace(" (nearest market)", "")) && priceAfter === price && (!market || toNearest === isNearestRow(r));
   if (same) return { ...base, outcome: "unchanged", reason: "Already at this price", lines };
+  /* A CUSTOMER-LEVEL MARKET: Nearest market gives each ship-to its own
+     market (Ship-to pricing, as the pricing sheet does); one market is the
+     customer's, inherited. */
+  if (market && level === "customer" && r.configured) {
+    const applied = toNearest ? "shipto" : "customer";
+    if (applied !== r.applied) {
+      next = { ...next, applied };
+      lines.push({ label: "Applied pricing", before: APPLIED[r.applied], after: APPLIED[applied] });
+    }
+  }
   /* A SHIP-TO WRITE IS AN ASSIGNMENT (PRD §6, 2026-11-16) — an inherited or
      hub ship-to gets its own pricing, and says so (Yash, 2026-11-20). */
   const override = level === "shipto" && r.configured && r.applied !== "shipto" ? r.applied : undefined;
@@ -591,7 +628,7 @@ export function previewRow(def: RuleDef, r: ConfigRow, ents: EntityMap, adjusted
     next = { ...next, applied: "shipto" };
     lines.push({ label: "Applied pricing", before: APPLIED[r.applied], after: APPLIED.shipto });
   }
-  return { ...base, next, outcome: "updated", lines, priceAfter, override };
+  return { ...base, next, outcome: "updated", lines, priceAfter, override, via };
 }
 
 /** The prices a rule's runs have already updated. */
@@ -764,10 +801,12 @@ interface State {
   templates: Template[];
   /** What runs have set, by configuration row. */
   overlay: Record<string, ConfigRow>;
+  /** Where a market a run set came from: Nearest market, or the rule's own. */
+  via: Record<string, MarketFrom>;
   seeded: boolean;
 }
 
-let state: State = { version: 2, rules: [], templates: [], overlay: {}, seeded: false };
+let state: State = { version: 2, rules: [], templates: [], overlay: {}, via: {}, seeded: false };
 export const setVersion = (version: 1 | 2) => set({ version });
 const listeners = new Set<() => void>();
 const set = (patch: Partial<State>) => {
@@ -785,18 +824,20 @@ let seq = 100;
 const newId = (p: string) => `${p}-${++seq}`;
 
 /** Run a rule now: the results are worked out at once, the progress plays out. */
-function startRun(rule: Rule, rows: ConfigRow[], ents: EntityMap, at: number): { run: Run; overlay: Record<string, ConfigRow> } {
+function startRun(rule: Rule, rows: ConfigRow[], ents: EntityMap, at: number): { run: Run; overlay: Record<string, ConfigRow>; via: Record<string, MarketFrom> } {
   const n = rule.runs.length + 1;
   const p = previewRule(rule, withOverlay(rows, state.overlay), ents, adjustedBy(rule));
   const overlay: Record<string, ConfigRow> = {};
+  const via: Record<string, MarketFrom> = {};
   const results: RunResult[] = p.list.map((x) => {
     if (x.outcome !== "updated") return { rowId: x.row.id, outcome: x.outcome, reason: x.reason, lines: x.lines };
     const why = failureOf(rule.id, n, x.row.id);
     if (why) return { rowId: x.row.id, outcome: "failed", reason: why, lines: x.lines.map((l) => ({ ...l, after: l.before })) };
     overlay[x.row.id] = x.next;
+    if (x.via) via[x.row.id] = x.via;
     return { rowId: x.row.id, outcome: "updated", before: x.row, lines: x.lines, priceBefore: x.priceBefore, priceAfter: x.priceAfter };
   });
-  return { run: { id: newId("run"), n, at, by: CURRENT_USER, status: "running", total: results.length, progress: 0, results }, overlay };
+  return { run: { id: newId("run"), n, at, by: CURRENT_USER, status: "running", total: results.length, progress: 0, results }, overlay, via };
 }
 
 /* THE PROGRESS PLAYS OUT over a few seconds — an eighth of the prices a beat. */
@@ -842,9 +883,9 @@ export function createRule(def: RuleDef, at: number, timeSet: boolean, rows: Con
     set({ rules: [rule, ...state.rules] });
     return rule;
   }
-  const { run, overlay } = startRun(rule, rows, ents, NOW);
+  const { run, overlay, via } = startRun(rule, rows, ents, NOW);
   rule.runs = [run];
-  set({ rules: [rule, ...state.rules], overlay: { ...state.overlay, ...overlay } });
+  set({ rules: [rule, ...state.rules], overlay: { ...state.overlay, ...overlay }, via: { ...state.via, ...via } });
   play(rule.id, run.id);
   return rule;
 }
@@ -856,10 +897,11 @@ export function runAgain(ruleId: string, rows: ConfigRow[], ents: EntityMap) {
   const rule = state.rules.find((r) => r.id === ruleId);
   if (!rule) return;
   const kept = rule.runs.filter((x) => x.status !== "scheduled");
-  const { run, overlay } = startRun({ ...rule, runs: kept }, rows, ents, NOW);
+  const { run, overlay, via } = startRun({ ...rule, runs: kept }, rows, ents, NOW);
   set({
     rules: state.rules.map((r) => (r.id === ruleId ? { ...r, runs: [...kept, run] } : r)),
     overlay: { ...state.overlay, ...overlay },
+    via: { ...state.via, ...via },
   });
   play(ruleId, run.id);
 }
@@ -1136,12 +1178,12 @@ export function changeText(c: ChangeRow, ents: EntityMap) {
 
 /** A change's value, without its setting's name. */
 export function changeValue(c: ChangeRow, ents: EntityMap) {
-  const names = c.entityIds.map((id) => ents.get(id)?.name ?? id);
+  const names = c.entityIds.map((id) => (id === NEAREST_ID ? NEAREST_MARKET : (ents.get(id)?.name ?? id)));
   const list = names.length === 1 ? names[0] : `${names[0]} +${names.length - 1}`;
   const a = num(c.amount);
   switch (c.action) {
     case "set":
-      return c.setting === "rateType" ? list : money(a);
+      return c.setting === "rateType" || c.setting === "market" ? list : money(a);
     case "adjustAmount":
       return `${a >= 0 ? "+" : "−"}${money(Math.abs(a))}`;
     case "adjustPercent":

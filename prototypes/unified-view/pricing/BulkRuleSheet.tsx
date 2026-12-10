@@ -37,6 +37,8 @@ import {
   BUSINESS_LINES,
   LOS,
   MARKET_NAMES,
+  NEAREST_ID,
+  NEAREST_MARKET,
   REGION_NAMES,
   SETTINGS,
   WHICH,
@@ -170,7 +172,7 @@ function WhatChanged({
   };
   const text = (c: ChangeRow) => {
     if (c.action === "add" || c.action === "remove" || c.action === "replace") return c.entityIds.map(withValue).join(", ");
-    if (c.setting === "rateType") return c.entityIds.map((id) => ents.get(id)?.name ?? id).join(", ");
+    if (c.setting === "rateType" || c.setting === "market") return changeValue(c, ents);
     if (c.action === "set") return money(Number(c.amount));
     return changeValue(c, ents);
   };
@@ -1099,7 +1101,8 @@ function condOptions(f: CondField, ents: EntityMap): { names: string[]; toName: 
     case "region":
       return plain(REGION_NAMES);
     case "market":
-      return plain(MARKET_NAMES);
+      /* NEAREST MARKET FIRST (Yash, 2026-12-10) — the prices it picked. */
+      return plain([NEAREST_MARKET, ...MARKET_NAMES]);
     case "businessLine":
       return plain(BUSINESS_LINES);
     case "los":
@@ -1129,7 +1132,7 @@ function emptyWhy(g: Condition[], rows: ConfigRow[], ents: EntityMap): string {
   if (cu && st && !st.values.some((id) => cu.values.includes(shiptoOf(id).customerId))) return "The ship-tos picked are not the customer's";
   const rg = get("region");
   const mk = get("market");
-  if (rg && mk && !mk.values.some((m) => rg.values.includes(regionOf(m)))) return "The markets picked are not in the region";
+  if (rg && mk && !mk.values.includes(NEAREST_MARKET) && !mk.values.some((m) => rg.values.includes(regionOf(m)))) return "The markets picked are not in the region";
   const which = get("configurations");
   if (which?.values[0] === "unconfigured" && (get("rateType") || get("applied"))) return "Records not set up have no rate type or applied pricing yet";
   void rows;
@@ -1605,7 +1608,7 @@ function TargetSection({
 /* --------------------------------------------------------------- change -- */
 
 type EntityLite = { id: string; setting: string; name: string; value?: number; desc?: string };
-const ENTITY_SETTING: Record<Exclude<ChangeSetting, "base">, string> = { rateType: "rateType", margin: "margin", fee: "fee", tax: "tax", adder: "adder" };
+const ENTITY_SETTING: Record<Exclude<ChangeSetting, "base">, string> = { rateType: "rateType", market: "market", margin: "margin", fee: "fee", tax: "tax", adder: "adder" };
 
 /** THEN CHANGE — one row per change: the setting, what to do to it, the
  *  value; all land together, in one update per price. A list setting takes
@@ -1657,7 +1660,9 @@ function ChangeSection({ changes, onChange, entities }: { changes: ChangeRow[]; 
           {changes.map((c, i) => {
             const others = changes.filter((_, k) => k !== i);
             const kind = valueKind(c.setting, c.action);
-            const choices = c.setting && c.setting !== "base" ? entities.filter((e) => e.setting === ENTITY_SETTING[c.setting as Exclude<ChangeSetting, "base">]) : [];
+            const own = c.setting && c.setting !== "base" ? entities.filter((e) => e.setting === ENTITY_SETTING[c.setting as Exclude<ChangeSetting, "base">]) : [];
+            /* A MARKET IS SET TO ONE MARKET, OR TO NEAREST MARKET — first. */
+            const choices = c.setting === "market" ? [{ id: NEAREST_ID, setting: "market", name: NEAREST_MARKET }, ...own] : own;
             /* AN ITEM IS ADDED OR REMOVED, NOT BOTH. */
             const elsewhere = new Set(others.filter((o) => o.setting === c.setting).flatMap((o) => o.entityIds));
             const offered = choices.filter((e) => !elsewhere.has(e.id));
@@ -1714,7 +1719,7 @@ function ChangeSection({ changes, onChange, entities }: { changes: ChangeRow[]; 
                     <TableCellSelect
                       value={nameOf(c.entityIds[0] ?? "")}
                       options={choices.map((e) => e.name)}
-                      placeholder="Select rate type"
+                      placeholder={c.setting === "market" ? "Select market" : "Select rate type"}
                       aria-label={`Value, change ${i + 1}`}
                       onChange={(name) => setRow(i, { entityIds: [idOf(name)] })}
                     />
@@ -1812,8 +1817,8 @@ function Settings({ changes, ents }: { changes: ChangeRow[]; ents: EntityMap }) 
                 ) : (
                   <div className="flex items-baseline justify-between gap-3 text-sm">
                     <span className="min-w-0 truncate text-foreground">
-                      {c.setting === "rateType"
-                        ? ents.get(c.entityIds[0])?.name ?? "—"
+                      {c.setting === "rateType" || c.setting === "market"
+                        ? changeValue(c, ents) || "—"
                         : c.action === "adjustPercent"
                           ? `${Number(c.amount) >= 0 ? "+" : ""}${Number(c.amount)}%`
                           : c.action === "adjustAmount"
@@ -2266,13 +2271,16 @@ const allOfPreview = (preview: ReturnType<typeof previewRule>): PriceRow[] =>
  *  customer: the change, the ship-tos that inherit it, the ship-tos with
  *  their own pricing it does not reach. No ship-to × product breakdown. */
 type CustRow = { customerId: string; inheriting: string[]; own: string[]; outcome: string; lines: { label: string; before: string; after: string }[] };
+/** The reasons a customer-level change leaves a ship-to out: it does not inherit. */
+const HIERARCHY_SKIP = new Set(["Has its own ship-to pricing", "Priced from a hub"]);
 function customersOf(prs: PriceRow[]): CustRow[] {
   const by = new Map<string, PriceRow[]>();
   prs.forEach((p) => by.set(p.row.customerId, [...(by.get(p.row.customerId) ?? []), p]));
   return [...by].map(([customerId, ps]) => {
     /* OUT OF EVERY SHIP-TO MATCHED (Yash, 2026-11-20) — inheriting plus
        skipped is the whole: own or hub pricing, or not set up. */
-    const inheriting = uniq(ps.filter((p) => p.row.configured && p.row.applied === "customer").map((p) => p.row.shiptoId));
+    /* A ship-to whose market Nearest market picked inherits a market change (2026-12-10). */
+    const inheriting = uniq(ps.filter((p) => p.row.configured && !HIERARCHY_SKIP.has(p.reason ?? "")).map((p) => p.row.shiptoId));
     const own = uniq(ps.map((p) => p.row.shiptoId)).filter((id) => !inheriting.includes(id));
     const outcome = [WILL, "Updated", "Failed"].find((o) => ps.some((p) => p.outcome === o)) ?? ps[0].outcome ?? NOT;
     const lead = ps.find((p) => p.outcome === outcome && (p.lines ?? []).length) ?? ps.find((p) => (p.lines ?? []).length);

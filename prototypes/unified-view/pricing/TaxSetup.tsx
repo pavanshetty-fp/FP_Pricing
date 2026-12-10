@@ -771,28 +771,33 @@ function ProductSection({ d, patch, includeOnly }: { d: Tax; patch: Patch; inclu
                   {/* ONE VALUE — a row is one category (or all); its products are picked beside it. */}
                   {/* EXCLUDE PICKS ITS CATEGORIES (Yash, 2026-12-09) — no "All
                       categories"; several picked become a row each. */}
-                  <TableCellSelect
-                    autoFocus={i === added}
-                    value={ex ? (p.category ? catName(p.category) : "") : catName(p.category)}
-                    placeholder="Select category"
-                    options={ex ? CATEGORIES.map((c) => c.name) : [ALL_G, ...CATEGORIES.map((c) => c.name)]}
-                    aria-label={`Product category, row ${i + 1}`}
-                    multiple={
-                      ex
-                        ? {
-                            taken: d.products.filter((_, k) => k !== i).map((x) => x.category).filter(Boolean).map(catName),
-                            onApply: (picked) => {
-                              const ids = picked.map((n) => CATEGORIES.find((c) => c.name === n)!.id);
-                              if (!ids.length) return;
-                              const rows = [...d.products];
-                              rows.splice(i, 1, ...ids.map((category, k) => (k === 0 && category === p.category ? p : { category, products: [] })));
-                              patch({ products: rows });
-                            },
-                          }
-                        : undefined
-                    }
-                    onChange={(n) => setRow(i, { category: n === ALL_G ? "" : CATEGORIES.find((c) => c.name === n)!.id, products: [] })}
-                  />
+                  {ex ? (
+                    /* MULTI-PICK IS A CHECKBOX LIST (Yash, 2026-12-10) — the list with
+                       its tabs; a category another row holds is not offered. */
+                    <SelectionTabsMultiSelect
+                      autoFocus={i === added}
+                      values={p.category ? [catName(p.category)] : []}
+                      options={CATEGORIES.filter((c) => !d.products.some((x, k) => k !== i && x.category === c.id)).map((c) => c.name)}
+                      placeholder="Select category"
+                      unitLabel="category"
+                      aria-label={`Product category, row ${i + 1}`}
+                      onChange={(picked) => {
+                        const ids = picked.map((n) => CATEGORIES.find((c) => c.name === n)!.id);
+                        const rows = [...d.products];
+                        rows.splice(i, 1, ...(ids.length ? ids.map((category) => (category === p.category ? p : { category, products: [] })) : [{ category: "", products: [] }]));
+                        patch({ products: rows });
+                      }}
+                    />
+                  ) : (
+                    <TableCellSelect
+                      autoFocus={i === added}
+                      value={catName(p.category)}
+                      placeholder="Select category"
+                      options={[ALL_G, ...CATEGORIES.map((c) => c.name)]}
+                      aria-label={`Product category, row ${i + 1}`}
+                      onChange={(n) => setRow(i, { category: n === ALL_G ? "" : CATEGORIES.find((c) => c.name === n)!.id, products: [] })}
+                    />
+                  )}
                 </td>
                 <td className="relative p-0">
                   <SelectionTabsMultiSelect

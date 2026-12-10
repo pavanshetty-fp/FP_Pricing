@@ -1,17 +1,17 @@
 import * as React from "react";
 import { toast } from "sonner";
-import { ChevronDown, ChevronRight, FileText, MapPin, Pencil, Receipt, RotateCcw, ShieldOff, Trash2, Truck } from "lucide-react";
+import { ChevronDown, ChevronRight, FileText, Info, MapPin, Pencil, Receipt, RotateCcw, Trash2, Truck, X } from "lucide-react";
 import { Textarea } from "@/components/ui/textarea";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { TableCellInput } from "@/components/form-layout/table-cells";
-import { Pill } from "@/components/ui/pill";
+import { PILL_SHAPE, Pill, pillColorClass } from "@/components/ui/pill";
 import { cn } from "@/lib/utils";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { StatusChip } from "@/components/ui/status-chip";
-import { SheetSection } from "@/components/side-sheet/parts";
+import { SheetField, SheetSection } from "@/components/side-sheet/parts";
 import { RecordSheet } from "../RecordSheet";
 import { ActivityCard, RailCard, RailRow, SheetRail, type TimelineEntry } from "../SheetCards";
 import { kindTone } from "../statusKind";
@@ -220,7 +220,6 @@ export function OrderDetailsSheet({ order: o, onClose, level }: { order: PricedO
   const ex = useExemptions();
   const [unexempt, setUnexempt] = React.useState<{ taxId: string; name: string } | null>(null);
   const [why, setWhy] = React.useState("");
-  const [whyTried, setWhyTried] = React.useState(false);
   if (!o) return null;
   const row = log.rows.find((r) => r.id === o.rowId);
   const n = orderLabel(o);
@@ -641,62 +640,63 @@ export function OrderDetailsSheet({ order: o, onClose, level }: { order: PricedO
                   return (
                   <tr key={c.key} className="group/row h-12 border-b border-border">
                     <td className="px-3 py-2">
-                      <span className="flex min-w-0 flex-col">
-                        <span className="truncate">Tax · {c.name}</span>
+                      <span className="flex min-w-0 flex-col gap-1">
+                        <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+                          <span>Tax · {c.name}</span>
+                          {zero && e && (
+                            /* THE EXEMPTION ON THE LINE (Yash's mock) — the pill carries
+                               the certificate; its ✕ removes it on this order. */
+                            <span className={cn(PILL_SHAPE, pillColorClass(), "gap-1.5 pl-2", open ? "pr-1" : "pr-3")}>
+                              <Info className="size-3.5 shrink-0" aria-hidden />
+                              <span className="truncate">{e.cert ? `Exempt · ${e.cert}` : "Exempt"}</span>
+                              {open && (
+                                <Tooltip>
+                                  <TooltipTrigger asChild>
+                                    <button
+                                      type="button"
+                                      className="grid size-5 shrink-0 place-items-center rounded-full hover:bg-foreground/10 focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:outline-none"
+                                      aria-label={`${c.name}: remove exemption`}
+                                      onClick={() => {
+                                        setWhy("");
+                                        setUnexempt({ taxId: taxIdOf(c), name: c.name });
+                                      }}
+                                    >
+                                      <X className="size-3.5" />
+                                    </button>
+                                  </TooltipTrigger>
+                                  <TooltipContent>Remove exemption</TooltipContent>
+                                </Tooltip>
+                              )}
+                            </span>
+                          )}
+                        </span>
                         {zero && e && (
-                          <span className="mt-0.5 flex min-w-0 items-center gap-1.5">
-                            <Tooltip>
-                              <TooltipTrigger asChild>
-                                <span tabIndex={0} className="shrink-0">
-                                  <Pill>{e.cert ? `Exempt · ${e.cert}` : "Exempt"}</Pill>
-                                </span>
-                              </TooltipTrigger>
-                              <TooltipContent>{`Customer is exempt from this tax. Added by ${e.by} on ${fmtDateTime(e.at)}.`}</TooltipContent>
-                            </Tooltip>
-                            <span className="truncate text-xs text-muted-foreground">{reasonText(e)}</span>
+                          <span className="text-xs text-pretty text-muted-foreground">{`${reasonText(e)} · exempted by ${e.by} · ${fmtDateTime(e.at)}`}</span>
+                        )}
+                        {e && off && (
+                          <span className="flex min-w-0 items-center gap-2 text-xs text-muted-foreground">
+                            <span className="text-pretty">{`Exemption removed: ${off.reason} · by ${off.by} · ${fmtDateTime(off.at)}`}</span>
+                            {open && (
+                              <Button
+                                variant="link"
+                                size="xs"
+                                className="h-auto shrink-0 p-0 text-xs"
+                                onClick={() => {
+                                  setOrderExemption(o.id, taxIdOf(c), null, () => c.name);
+                                  toast.success(`Exemption re-applied: ${c.name}`);
+                                }}
+                              >
+                                Re-apply
+                              </Button>
+                            )}
                           </span>
                         )}
-                        {e && off && <span className="truncate text-xs text-muted-foreground">{`Exemption removed · ${off.reason}`}</span>}
                       </span>
                     </td>
                     <td className="px-3 tabular-nums">{o.gallons.toLocaleString()} gal</td>
                     <td className={cn("px-3 tabular-nums", zero && "text-muted-foreground line-through")}>${c.perGal.toFixed(4)}/gal</td>
                     <td className="px-3 text-right tabular-nums">{money2(taxAmount(c))}</td>
-                    <td className="px-2">
-                      <span className="flex items-center justify-end gap-0.5">
-                        {e && open && zero && (
-                          <Button
-                            variant="ghost"
-                            size="icon-sm"
-                            className="opacity-0 group-hover/row:opacity-100 focus-visible:opacity-100"
-                            aria-label={`${c.name}: remove exemption`}
-                            title="Remove exemption"
-                            onClick={() => {
-                              setWhy("");
-                              setWhyTried(false);
-                              setUnexempt({ taxId: taxIdOf(c), name: c.name });
-                            }}
-                          >
-                            <ShieldOff />
-                          </Button>
-                        )}
-                        {e && open && off && (
-                          <Button
-                            variant="ghost"
-                            size="icon-sm"
-                            className="opacity-0 group-hover/row:opacity-100 focus-visible:opacity-100"
-                            aria-label={`Re-apply exemption, ${c.name}`}
-                            title="Re-apply exemption"
-                            onClick={() => {
-                              setOrderExemption(o.id, taxIdOf(c), null, () => c.name);
-                              toast.success(`Exemption re-applied: ${c.name}`);
-                            }}
-                          >
-                            <RotateCcw />
-                          </Button>
-                        )}
-                      </span>
-                    </td>
+                    <td />
                   </tr>
                   );
                 })}
@@ -816,43 +816,44 @@ export function OrderDetailsSheet({ order: o, onClose, level }: { order: PricedO
           }}
         />
       )}
-      <AlertDialog open={!!unexempt} onOpenChange={(v) => !v && setUnexempt(null)}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Remove exemption from {unexempt?.name}?</AlertDialogTitle>
-            <AlertDialogDescription>This order is charged the tax at its rate. The customer stays exempt on other orders.</AlertDialogDescription>
-          </AlertDialogHeader>
-          <Textarea
-            id="unexempt-reason"
-            value={why}
-            onChange={(e) => setWhy(e.target.value)}
-            placeholder="Enter reason"
-            rows={3}
-            aria-label="Reason"
-            aria-invalid={whyTried && !why.trim() ? true : undefined}
-          />
-          <AlertDialogFooter>
-            <AlertDialogCancel>Keep exemption</AlertDialogCancel>
-            {/* A DEAD BUTTON EXPLAINS ON PRESS — an empty reason is marked, the dialog stays. */}
-            <AlertDialogAction
-              onClick={(ev) => {
-                if (!unexempt) return;
-                if (!why.trim()) {
-                  ev.preventDefault();
-                  setWhyTried(true);
-                  document.getElementById("unexempt-reason")?.focus();
-                  return;
-                }
-                setOrderExemption(o.id, unexempt.taxId, { reason: why.trim() }, () => unexempt.name);
-                toast.success(`Exemption removed: ${unexempt.name}`);
-                setUnexempt(null);
-              }}
-            >
-              Remove exemption
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+      {/* REMOVE AN EXEMPTION ON ONE ORDER — a form (a reason), so a Dialog
+          with its ✕. The primary stays inactive until a reason is typed, and
+          says why on hover (interactions §7b). */}
+      <Dialog open={!!unexempt} onOpenChange={(v) => !v && setUnexempt(null)}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Remove exemption from {unexempt?.name}?</DialogTitle>
+            <DialogDescription>This order is charged the tax at its rate. The customer stays exempt on other orders.</DialogDescription>
+          </DialogHeader>
+          <SheetField label="Reason" required>
+            <Textarea value={why} onChange={(e) => setWhy(e.target.value)} placeholder="Enter reason" rows={3} autoFocus />
+          </SheetField>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setUnexempt(null)}>
+              Keep exemption
+            </Button>
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <span tabIndex={why.trim() ? -1 : 0} className="inline-flex">
+                  <Button
+                    disabled={!why.trim()}
+                    className={cn(!why.trim() && "pointer-events-none")}
+                    onClick={() => {
+                      if (!unexempt || !why.trim()) return;
+                      setOrderExemption(o.id, unexempt.taxId, { reason: why.trim() }, () => unexempt.name);
+                      toast.success(`Exemption removed: ${unexempt.name}`);
+                      setUnexempt(null);
+                    }}
+                  >
+                    Remove exemption
+                  </Button>
+                </span>
+              </TooltipTrigger>
+              {!why.trim() && <TooltipContent>Enter a reason before removing.</TooltipContent>}
+            </Tooltip>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
       <ApplyFeesDialog open={reviewing} fees={toReview} order={o} onClose={() => setReviewing(false)} onApply={apply} />
     </RecordSheet>
   );

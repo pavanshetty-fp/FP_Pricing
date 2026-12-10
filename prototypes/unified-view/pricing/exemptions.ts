@@ -2,7 +2,7 @@ import * as React from "react";
 import { CURRENT_USER, DAY, NOW } from "./changeLog";
 import { CUSTOMERS, SHIPTOS } from "./seed";
 import { customerTenant, inTenant } from "./tenant";
-import { ALL_STATES, type Tax } from "./taxes";
+import { ALL_STATES, TAX_SEED_LIST, type Tax } from "./taxes";
 
 /*
   TAX EXEMPTIONS (Yash, 2026-12-11; ClickUp 86ey1de6y) — a tax matter about
@@ -94,7 +94,36 @@ const SEED: Exemption[] = [
   seed("bayou", "t-la-inspection-fee", "resale", "LA-R-20931", 9, "Cody McLelland"),
   seed("delta-ag", "t-ms-state-excise", "agriculture", "AG-55120", 6, "Priya Nair"),
   seed("permian", "t-tx-state-excise", "dyed", "DD-7781002", 30, "Cody McLelland", false),
+  ...generated(),
 ];
+/* AT SCALE (Yash, 2026-12-11) — most Agriland and Rolfson customers carry one
+   to five exemptions, the state excise first, so lists, taxes and orders read
+   as they will with a real book. Deterministic: same rows on every load. */
+function generated(): Exemption[] {
+  const REASONS_AT: ExemptReason[] = ["government", "dyed", "agriculture", "resale", "dyed", "government", "other"];
+  const PREFIX: Record<ExemptReason, string> = { government: "GOV", dyed: "DD", agriculture: "AG", resale: "R", other: "EX" };
+  const BY = ["Priya Nair", "Marcus Hale", "Cody McLelland", "Dana Ortiz"];
+  const OTHER = ["Tribal land delivery", "Federal contractor", "Non-highway use", "Export shipment"];
+  const hand = new Set(["adamas", "lonestar", "bayou", "delta-ag", "permian"]);
+  const out: Exemption[] = [];
+  CUSTOMERS.forEach((c, i) => {
+    if (hand.has(c.id) || customerTenant(c.id) === "all" || i % 5 === 4) return;
+    const offered = exemptableTaxes(c.id, TAX_SEED_LIST);
+    if (!offered.length) return;
+    const states = statesOf(c.id);
+    const first = offered.find((t) => /state-excise$/.test(t.id) && t.jurisdiction.some((j) => states.includes(j.state))) ?? offered[0];
+    const rest = offered.filter((t) => t.id !== first.id);
+    const n = i % 5;
+    const picks = [first, ...rest.filter((_, k) => (k * 7 + i) % Math.max(1, Math.ceil(rest.length / Math.max(1, n))) === 0).slice(0, n)];
+    const reason = REASONS_AT[i % REASONS_AT.length];
+    picks.forEach((t, k) => {
+      const cert = (i + k) % 6 === 5 ? "" : `${PREFIX[reason]}-${String(10000 + ((i * 7919 + k * 104729) % 89999)).padStart(5, "0")}`;
+      const e = seed(c.id, t.id, reason, cert, 2 + ((i * 11 + k * 3) % 80), BY[(i + k) % BY.length]);
+      out.push(reason === "other" ? { ...e, other: OTHER[i % OTHER.length] } : e);
+    });
+  });
+  return out;
+}
 const describe = (e: Exemption, taxName: (id: string) => string) =>
   `${taxName(e.taxId)} · ${reasonText(e)}${e.cert ? ` · ${e.cert}` : ""}`;
 
@@ -111,11 +140,7 @@ let state: State = {
   tick: 0,
 };
 function seedTaxName(id: string) {
-  return id
-    .replace(/^t-/, "")
-    .split("-")
-    .map((w) => (w.length === 2 ? w.toUpperCase() : w[0].toUpperCase() + w.slice(1)))
-    .join(" ");
+  return TAX_SEED_LIST.find((t) => t.id === id)?.name ?? id;
 }
 
 const listeners = new Set<() => void>();
@@ -145,9 +170,13 @@ export const exemptionFor = (s: State, customerId: string, taxId: string) =>
 /** The customers exempt from a tax. */
 export const exemptCustomersOf = (s: State, taxId: string) => s.list.filter((e) => e.active && e.taxId === taxId);
 
-const stateOf = (address: string) => address.split(", ").slice(-1)[0] ?? "";
+function stateOf(address: string) {
+  return address.split(", ").slice(-1)[0] ?? "";
+}
 /** The states a customer delivers to — its ship-tos' states. */
-export const statesOf = (customerId: string) => [...new Set(SHIPTOS.filter((s) => s.customerId === customerId).map((s) => stateOf(s.address)))];
+export function statesOf(customerId: string) {
+  return [...new Set(SHIPTOS.filter((s) => s.customerId === customerId).map((s) => stateOf(s.address)))];
+}
 
 /** EXEMPTABLE — active excise taxes of the customer's tenant whose
  *  jurisdiction reaches one of its ship-tos (the location-based excise). */
@@ -232,6 +261,13 @@ export function setExempt(customerId: string, taxId: string, row: ExemptionDraft
     .filter((e) => e.taxId !== taxId)
     .map((e) => ({ taxId: e.taxId, reason: e.reason, other: e.other, cert: e.cert }));
   saveExemptions(customerId, row ? [...rows, row] : rows, taxName);
+}
+
+/** The certificate alone — added or changed wherever an exemption shows. */
+export function setCert(customerId: string, taxId: string, cert: string, taxName: (id: string) => string) {
+  const cur = exemptionsOf(state, customerId).find((e) => e.taxId === taxId);
+  if (!cur || cur.cert === cert.trim()) return;
+  setExempt(customerId, taxId, { taxId, reason: cur.reason, other: cur.other, cert }, taxName);
 }
 
 // ------------------------------------------------------------- on an order --

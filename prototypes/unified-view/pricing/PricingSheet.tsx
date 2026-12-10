@@ -34,7 +34,7 @@ import {
   type Setting,
 } from "./changeLog";
 import { useTaxes } from "./taxes";
-import { CustomerExemptSection, ShiptoExemptSection } from "./TaxExemptions";
+import { ApplicableTaxesSection } from "./TaxExemptions";
 import { inTenant } from "./tenant";
 import { addEntity, configureShiptos, metaOf, existingOff, jobFor, jobMessage, modeOf, nearestFrom, saveDraftMarket, shiptoPoint, savePricing, setShiptoMode, useChangeLog } from "./changeLogStore";
 import { PendingStrip, attend } from "../PendingStrip";
@@ -149,6 +149,7 @@ function PricingSheetBody({
   onHistory: (t: PricingTarget) => void;
 }) {
   const log = useChangeLog();
+  const { locationTaxOn } = log;
   const taxStore = useTaxes();
   const ents = log.entityMap;
   const isRow = target.kind === "row";
@@ -668,7 +669,17 @@ function PricingSheetBody({
               </div>
             </SheetSection>
           )}
-          {LISTS.filter((l) => l.setting === "tax").map(listSection)}
+          {/* LOCATION-BASED TAXES (Yash, 2026-12-11) — the taxes come from where
+              it delivers: the list of them, with exemptions, replaces the pick. */}
+          {locationTaxOn ? (
+            isRow ? (
+              ownerId && target.kind === "row" && <ApplicableTaxesSection customerId={ownerId} shiptoId={target.shiptoId} />
+            ) : (
+              <ApplicableTaxesSection customerId={(target as { customerId: string }).customerId} />
+            )
+          ) : (
+            LISTS.filter((l) => l.setting === "tax").map(listSection)
+          )}
           {configured && <FeeGroups target={feeTarget} lines={feeLines} title="Fee" />}
           {/* FREIGHT ON THE FORM (z97h2mpt6j) — what reaches this ship-to, or
               the customer's ship-tos, and how; added and removed here. */}
@@ -704,15 +715,6 @@ function PricingSheetBody({
         </div>
 
         </fieldset>
-        {/* TAX EXEMPTIONS SIT APART FROM PRICING (Yash, 2026-12-11) — saved on
-            their own, whether the pricing is configured or not. */}
-        <div className="mt-10">
-          {isRow ? (
-            ownerId && target.kind === "row" && <ShiptoExemptSection customerId={ownerId} shiptoId={target.shiptoId} />
-          ) : (
-            <CustomerExemptSection customerId={(target as { customerId: string }).customerId} />
-          )}
-        </div>
         </LockedArea>
         <SheetRail>
           <SummaryCard title="Price summary">

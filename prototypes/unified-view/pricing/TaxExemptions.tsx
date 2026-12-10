@@ -14,19 +14,21 @@ import { RecordSheet, useDraftSaveState, DraftStatusChip } from "../RecordSheet"
 import { ActivityCard, RailRow, SheetRail, SummaryCard, type TimelineEntry } from "../SheetCards";
 import { StandardList } from "../StandardList";
 import { uniq } from "./changeLog";
-import { customerIn, useTenant } from "./tenant";
+import { customerIn, customerTenant, inTenant, useTenant } from "./tenant";
 import { HistorySheet, type HistoryItem } from "./HistorySheet";
 import { fitColumns } from "./fitColumns";
 import { SelectionTabsMultiSelect } from "./SelectionTabsMultiSelect";
-import { CUSTOMERS, SHIPTOS, jurisdictionText, taxName, useTaxes, type Tax } from "./taxes";
+import { ALL_STATES, CUSTOMERS, SHIPTOS, TYPE_LABEL, jurisdictionText, rateText, taxName, useTaxes, type Tax } from "./taxes";
 import {
   REASONS,
   REASON_LABEL,
   customerName,
   exemptableTaxes,
+  exemptionFor,
   exemptionsOf,
   reasonText,
   saveExemptions,
+  setCert,
   statesOf,
   useExemptions,
   type ExemptionDraft,
@@ -418,126 +420,165 @@ export function ExemptionTable({
 
 // ------------------------------------------------- on the pricing sheets --
 
-/** CUSTOMER PRICING › TAX EXEMPTIONS (Yash, 2026-12-11) — for tenants that set
- *  up customer pricing: every exemptable tax with its toggle. The same records
- *  as Tax exemptions; saved on their own, pricing configured or not. */
-export function CustomerExemptSection({ customerId }: { customerId: string }) {
+/** A CERTIFICATE WHEREVER AN EXEMPTION SHOWS (Yash, 2026-12-11) — typed in
+ *  place, saved once typing stops. */
+export function CertCell({ customerId, taxId, label }: { customerId: string; taxId: string; label: string }) {
+  const ex = useExemptions();
+  const saved = exemptionFor(ex, customerId, taxId)?.cert ?? "";
+  const [v, setV] = React.useState(saved);
+  const typing = React.useRef(false);
+  React.useEffect(() => {
+    if (!typing.current) setV(saved);
+  }, [saved]);
+  React.useEffect(() => {
+    if (!typing.current) return;
+    const t = window.setTimeout(() => {
+      typing.current = false;
+      setCert(customerId, taxId, v, taxName);
+    }, 600);
+    return () => window.clearTimeout(t);
+  }, [v, customerId, taxId]);
+  return (
+    <TableCellInput
+      value={v}
+      placeholder="Enter certificate no."
+      aria-label={`Certificate no., ${label}`}
+      onChange={(next) => {
+        typing.current = true;
+        setV(next);
+      }}
+    />
+  );
+}
+
+/** APPLICABLE TAXES (Yash, 2026-12-11) — with location-based taxes on, a
+ *  customer's or ship-to's taxes come from where it delivers, not from a
+ *  pick: the list of them replaces "Add taxes". An excise tax can be exempted
+ *  on the customer (reason, certificate); a ship-to shows the customer's
+ *  exemptions and takes its certificate. Saved apart from pricing. */
+export function ApplicableTaxesSection({ customerId, shiptoId }: { customerId: string; shiptoId?: string }) {
   const ex = useExemptions();
   const store = useTaxes();
-  const offered = React.useMemo(() => exemptableTaxes(customerId, store.taxes), [customerId, store.taxes]);
+  const tenant = useTenant();
+  const [open, setOpen] = React.useState(false);
+  const states = React.useMemo(
+    () => (shiptoId ? [SHIPTOS.find((x) => x.id === shiptoId)?.address.split(", ").slice(-1)[0] ?? ""] : statesOf(customerId)),
+    [customerId, shiptoId],
+  );
+  const own = customerTenant(customerId);
+  const applicable = React.useMemo(
+    () =>
+      store.taxes
+        .filter(
+          (t) =>
+            t.active &&
+            inTenant(t.tenant, tenant === "all" ? own : tenant) &&
+            t.jurisdiction.some((j) => j.state === ALL_STATES || states.includes(j.state)),
+        )
+        .sort((a, b) => (a.type === b.type ? a.name.localeCompare(b.name) : a.type === "excise" ? -1 : 1)),
+    [store.taxes, states, tenant, own],
+  );
   const [rows, setRows] = React.useState<ExemptionDraft[]>(() => draftsOf(ex, customerId));
-  const tname = (id: string) => store.taxes.find((t) => t.id === id)?.name ?? id;
+  const dirty = React.useRef(false);
   React.useEffect(() => {
-    const t = window.setTimeout(() => saveExemptions(customerId, rows, tname), 600);
+    if (!dirty.current) return;
+    const t = window.setTimeout(() => saveExemptions(customerId, rows, taxName), 600);
     return () => window.clearTimeout(t);
-  }, [rows]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [rows, customerId]);
+  const edit = (next: ExemptionDraft[]) => {
+    dirty.current = true;
+    setRows(next);
+  };
   const rowOf = (id: string) => rows.find((r) => r.taxId === id);
-  const setRow = (id: string, p: Partial<ExemptionDraft>) => setRows(rows.map((r) => (r.taxId === id ? { ...r, ...p } : r)));
+  const setRow = (id: string, p: Partial<ExemptionDraft>) => edit(rows.map((r) => (r.taxId === id ? { ...r, ...p } : r)));
+  const none = <span className="block px-3 text-sm text-muted-foreground">—</span>;
   return (
-    <SheetSection title="Tax exemptions" id="pricing-exemptions" flush>
+    <SheetSection
+      title="Applicable taxes"
+      id="pricing-applicable-taxes"
+      flush
+      action={
+        shiptoId ? (
+          <Button variant="ghost" size="xs" onClick={() => setOpen(true)}>
+            Edit exemptions on customer
+          </Button>
+        ) : undefined
+      }
+    >
       <table className="w-full table-fixed border-collapse">
         <colgroup>
-          <col className="w-[34%]" />
-          <col className="w-[84px]" />
           <col className="w-[30%]" />
+          <col className="w-[15%]" />
+          <col className="w-[84px]" />
+          <col className="w-[24%]" />
           <col />
         </colgroup>
         <thead>
           <tr className="border-b border-border bg-fp-table-header">
-            <th className={TH}>Applicable tax</th>
+            <th className={TH}>Tax</th>
+            <th className={TH}>Rate</th>
             <th className={TH}>Exempt</th>
             <th className={TH}>Reason</th>
             <th className={TH}>Certificate no.</th>
           </tr>
         </thead>
         <tbody>
-          {offered.map((t) => {
-            const r = rowOf(t.id);
+          {applicable.map((t) => {
+            const excise = t.type === "excise";
+            const live = exemptionFor(ex, customerId, t.id);
+            const r = shiptoId ? (live ? { taxId: t.id, reason: live.reason, other: live.other, cert: live.cert } : undefined) : rowOf(t.id);
             return (
               <tr key={t.id} className={TR}>
-                <td className="px-3">
+                <td className="px-3 py-2">
                   <span className="flex min-w-0 flex-col">
                     <span className="truncate text-sm">{t.name}</span>
-                    <span className="truncate text-xs text-muted-foreground">{jurisdictionText(t)}</span>
+                    <span className="truncate text-xs text-muted-foreground">{`${TYPE_LABEL[t.type]} · ${jurisdictionText(t)}`}</span>
                   </span>
                 </td>
+                <td className="truncate px-3 text-sm tabular-nums">{rateText(t)}</td>
                 <td className="px-3">
-                  {/* BOOLEANS IN A TABLE ARE CHECKBOXES (G39). */}
-                  <Checkbox
-                    checked={!!r}
-                    aria-label={`Exempt from ${t.name}`}
-                    onCheckedChange={(on) => setRows(on ? [...rows, { taxId: t.id, reason: "", other: "", cert: "" }] : rows.filter((x) => x.taxId !== t.id))}
-                  />
+                  {!excise ? (
+                    <span className="text-sm text-muted-foreground">—</span>
+                  ) : (
+                    /* BOOLEANS IN A TABLE ARE CHECKBOXES (G39). A ship-to shows the customer's. */
+                    <Checkbox
+                      checked={!!r}
+                      disabled={!!shiptoId}
+                      aria-label={`Exempt from ${t.name}`}
+                      onCheckedChange={(on) => edit(on ? [...rows, { taxId: t.id, reason: "", other: "", cert: "" }] : rows.filter((x) => x.taxId !== t.id))}
+                    />
+                  )}
                 </td>
                 <td className="relative p-0">
-                  {/* ONE VALUE — the reason, asked once the tax is exempt. */}
-                  <TableCellCombobox
-                    value={r ? reasonCell(r) : ""}
-                    options={PRESET}
-                    placeholder={r ? "Select reason" : ""}
-                    creatable
-                    createLabel="Use"
-                    disabled={!r}
-                    aria-label={`Reason, ${t.name}`}
-                    onChange={(v) => setRow(t.id, fromCell(v))}
-                  />
+                  {!r ? (
+                    excise ? null : none
+                  ) : shiptoId ? (
+                    <span className="block truncate px-3 text-sm">{reasonText(r)}</span>
+                  ) : (
+                    /* ONE VALUE — the reason, asked once the tax is exempt. */
+                    <TableCellCombobox
+                      value={reasonCell(r)}
+                      options={PRESET}
+                      placeholder="Select reason"
+                      creatable
+                      createLabel="Use"
+                      aria-label={`Reason, ${t.name}`}
+                      onChange={(v) => setRow(t.id, fromCell(v))}
+                    />
+                  )}
                 </td>
                 <td className="relative p-0">
-                  <TableCellInput value={r?.cert ?? ""} placeholder={r ? "Enter certificate no." : ""} disabled={!r} aria-label={`Certificate no., ${t.name}`} onChange={(v) => setRow(t.id, { cert: v })} />
+                  {!r ? (
+                    excise ? null : none
+                  ) : shiptoId ? (
+                    <CertCell customerId={customerId} taxId={t.id} label={t.name} />
+                  ) : (
+                    <TableCellInput value={r.cert} placeholder="Enter certificate no." aria-label={`Certificate no., ${t.name}`} onChange={(v) => setRow(t.id, { cert: v })} />
+                  )}
                 </td>
               </tr>
             );
           })}
-        </tbody>
-      </table>
-    </SheetSection>
-  );
-}
-
-/** SHIP-TO PRICING — the customer's exemptions that reach this ship-to, read
- *  only; changed on the customer. */
-export function ShiptoExemptSection({ customerId, shiptoId }: { customerId: string; shiptoId: string }) {
-  const ex = useExemptions();
-  const store = useTaxes();
-  const [open, setOpen] = React.useState(false);
-  const st = SHIPTOS.find((s) => s.id === shiptoId)?.address.split(", ").slice(-1)[0] ?? "";
-  const list = exemptionsOf(ex, customerId).filter((e) => {
-    const t = store.taxes.find((x) => x.id === e.taxId);
-    return !!t && t.jurisdiction.some((j) => j.state === "*" || j.state === st);
-  });
-  if (!list.length) return null;
-  return (
-    <SheetSection
-      title="Tax exemptions"
-      id="pricing-exemptions"
-      flush
-      action={
-        <Button variant="ghost" size="xs" onClick={() => setOpen(true)}>
-          Edit on customer
-        </Button>
-      }
-    >
-      <table className="w-full table-fixed border-collapse">
-        <colgroup>
-          <col className="w-[40%]" />
-          <col className="w-[30%]" />
-          <col />
-        </colgroup>
-        <thead>
-          <tr className="border-b border-border bg-fp-table-header">
-            <th className={TH}>Tax</th>
-            <th className={TH}>Reason</th>
-            <th className={TH}>Certificate no.</th>
-          </tr>
-        </thead>
-        <tbody>
-          {list.map((e) => (
-            <tr key={e.id} className={TR}>
-              <td className="truncate px-3 text-sm">{taxName(e.taxId)}</td>
-              <td className="truncate px-3 text-sm">{reasonText(e)}</td>
-              <td className="truncate px-3 text-sm">{e.cert || <span className="text-muted-foreground">—</span>}</td>
-            </tr>
-          ))}
         </tbody>
       </table>
       {open && <ExemptionSheet customerId={customerId} level={2} onClose={() => setOpen(false)} />}

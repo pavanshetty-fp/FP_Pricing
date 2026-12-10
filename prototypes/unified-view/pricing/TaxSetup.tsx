@@ -46,7 +46,7 @@ import { customerIn, inTenant, useTenant } from "./tenant";
 import { useChangeLog } from "./changeLogStore";
 import { HistorySheet, type HistoryItem } from "./HistorySheet";
 import { exemptCustomersOf, reasonText, useExemptions } from "./exemptions";
-import { ExemptionSheet } from "./TaxExemptions";
+import { CertCell, ExemptionSheet } from "./TaxExemptions";
 import { fitColumns } from "./fitColumns";
 import {
   ALL_STATES,
@@ -1045,7 +1045,9 @@ function ExemptSection({ taxId }: { taxId: string }) {
                   </button>
                 </td>
                 <td className="truncate px-3 text-sm">{reasonText(e)}</td>
-                <td className="truncate px-3 text-sm">{e.cert || <span className="text-muted-foreground">—</span>}</td>
+                <td className="relative p-0">
+                  <CertCell customerId={e.customerId} taxId={taxId} label={cname(e.customerId)} />
+                </td>
               </tr>
             ))
           )}

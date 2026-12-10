@@ -94,10 +94,18 @@ export function SelectionTabsMultiSelect({
   const withAllRow = !!allOption && !q && (cur === "all" || (cur === "sel" && allPicked(draft)));
   /* SELECT / UNSELECT ALL SHOWN is the list's first row wherever "All …" is not. */
   const bulkRow = !withAllRow && shown.length > 0;
+  /* THE BULK ROW READS LIKE "ALL …" (Yash, 2026-12-10). Selected: "Unselect all
+     shown", an action, never ticked. All and Unselected: "Select all shown" —
+     with every shown row picked it is the only tick; the rows stay clear. */
+  const bulkOff = cur === "sel";
+  const bulkOn = bulkRow && !bulkOff && allShownOn;
+  const looksOn = (o: string) => !bulkOn && isOn(draft, o);
 
   const toggle = (opt: string) =>
     setDraft((d) => {
       if (opt === allOption) return d.includes(opt) ? [] : [opt];
+      /* A single tick replaces "Select all shown" — it becomes the one picked of those shown. */
+      if (bulkOn) return [...d.filter((v) => !shown.includes(v)), opt];
       /* A single tick replaces "All …". */
       const from = allPicked(d) ? [] : d;
       return from.includes(opt) ? from.filter((v) => v !== opt) : [...from, opt];
@@ -189,11 +197,12 @@ export function SelectionTabsMultiSelect({
                 {bulkRow && (
                   <CommandItem
                     value="__bulk"
-                    onSelect={() => setShown(!allShownOn)}
-                    aria-checked={allShownOn}
-                    icon={<Checkbox checked={allShownOn} className="pointer-events-none" tabIndex={-1} />}
+                    onSelect={() => setShown(bulkOff ? false : !bulkOn)}
+                    aria-checked={bulkOn}
+                    className={cn(bulkOn && "bg-muted/50")}
+                    icon={<Checkbox checked={bulkOn} className="pointer-events-none" tabIndex={-1} />}
                   >
-                    <span className="flex-1 truncate">{allShownOn ? "Unselect all shown" : "Select all shown"}</span>
+                    <span className="flex-1 truncate">{bulkOff ? "Unselect all shown" : "Select all shown"}</span>
                   </CommandItem>
                 )}
                 {shown.map((opt) => (
@@ -201,9 +210,9 @@ export function SelectionTabsMultiSelect({
                     key={opt}
                     value={opt}
                     onSelect={() => toggle(opt)}
-                    aria-checked={isOn(draft, opt)}
-                    className={cn(isOn(draft, opt) && "bg-muted/50")}
-                    icon={<Checkbox checked={isOn(draft, opt)} className="pointer-events-none" tabIndex={-1} />}
+                    aria-checked={looksOn(opt)}
+                    className={cn(looksOn(opt) && "bg-muted/50")}
+                    icon={<Checkbox checked={looksOn(opt)} className="pointer-events-none" tabIndex={-1} />}
                   >
                     <span className="flex-1 truncate">{opt}</span>
                   </CommandItem>

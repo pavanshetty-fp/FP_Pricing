@@ -98,7 +98,10 @@ import {
   type RunResult,
   type TargetRow,
   type Which,
+  freightCondValues,
+  NO_FREIGHT,
 } from "./bulkRules";
+import { applyText, freightById, useFreight } from "./freight";
 
 /*
   THE BULK RULE SHEET (Yash, 2026-11-18). Read as a recipe, top to bottom:
@@ -297,6 +300,15 @@ type PriceList =
 
 export function BulkRuleSheet({ target, onClose, onOpen }: { target: BulkSheetTarget; onClose: () => void; onOpen: (t: BulkSheetTarget) => void }) {
   const bulk = useBulkRules();
+  const freightStore = useFreight();
+  /* STANDARD FREIGHT TO ASSIGN — active, no carrier; No freight first. */
+  const freightChoices = React.useMemo(
+    () => [
+      { id: NO_FREIGHT, setting: "freight", name: "No freight" },
+      ...freightStore.freights.filter((f) => f.kind === "standard" && f.active && !f.carrierOn).map((f) => ({ id: f.id, setting: "freight", name: f.name, desc: applyText(f) })),
+    ],
+    [freightStore.freights],
+  );
   const isTemplate = target.kind === "template";
   const rule = target.kind === "rule" && target.id ? bulk.rules.find((r) => r.id === target.id) ?? null : null;
   const template = isTemplate && target.id ? bulk.templates.find((t) => t.id === target.id) ?? null : null;
@@ -660,7 +672,7 @@ export function BulkRuleSheet({ target, onClose, onOpen }: { target: BulkSheetTa
         configRows={bulk.rows}
         ents={bulk.entityMap}
       />
-      <ChangeSection changes={d.changes} onChange={(changes) => set("changes", changes)} entities={bulk.entities} />
+      <ChangeSection changes={d.changes} onChange={(changes) => set("changes", changes)} entities={[...bulk.entities, ...freightChoices]} />
       <TargetSection
         id={stepId("exclude")}
         tag="Exclude"
@@ -1114,6 +1126,8 @@ function condOptions(f: CondField, ents: EntityMap): { names: string[]; toName: 
       return { names: WHICH.map((w) => w.label), toName: (v) => whichLabel(v as Which), toValue: (n) => WHICH.find((w) => w.label === n)?.key ?? n };
     case "source":
       return plain(["First party", "3PL"]);
+    case "freight":
+      return plain(freightCondValues());
   }
 }
 
@@ -1605,7 +1619,7 @@ function TargetSection({
 /* --------------------------------------------------------------- change -- */
 
 type EntityLite = { id: string; setting: string; name: string; value?: number; desc?: string };
-const ENTITY_SETTING: Record<Exclude<ChangeSetting, "base">, string> = { rateType: "rateType", margin: "margin", fee: "fee", tax: "tax", adder: "adder" };
+const ENTITY_SETTING: Record<Exclude<ChangeSetting, "base">, string> = { rateType: "rateType", margin: "margin", fee: "fee", tax: "tax", adder: "adder", freight: "freight" };
 
 /** THEN CHANGE — one row per change: the setting, what to do to it, the
  *  value; all land together, in one update per price. A list setting takes
@@ -1812,7 +1826,9 @@ function Settings({ changes, ents }: { changes: ChangeRow[]; ents: EntityMap }) 
                 ) : (
                   <div className="flex items-baseline justify-between gap-3 text-sm">
                     <span className="min-w-0 truncate text-foreground">
-                      {c.setting === "rateType"
+                      {c.setting === "freight"
+                        ? c.entityIds[0] === NO_FREIGHT ? "No freight" : (freightById(c.entityIds[0])?.name ?? "—")
+                        : c.setting === "rateType"
                         ? ents.get(c.entityIds[0])?.name ?? "—"
                         : c.action === "adjustPercent"
                           ? `${Number(c.amount) >= 0 ? "+" : ""}${Number(c.amount)}%`

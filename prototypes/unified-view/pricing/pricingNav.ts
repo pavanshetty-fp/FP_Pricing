@@ -115,3 +115,16 @@ export function retargetCustomer(customerId: string, name: string) {
     },
   });
 }
+
+/* OPEN A CONTRACT FREIGHT (Yash, 2026-12-07) — from a ship-to's freight, the
+   contract's page with its sheet open, to take the ship-to off its lane. */
+let freightToOpen: string | null = null;
+export function openFreight(id: string, kind: "contract" | "standard") {
+  freightToOpen = id;
+  set({ trail: null, go: { key: `pricing-setup-freight-${kind}`, n: Date.now() } });
+}
+export const takeFreightToOpen = () => {
+  const id = freightToOpen;
+  freightToOpen = null;
+  return id;
+};

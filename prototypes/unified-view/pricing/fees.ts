@@ -360,8 +360,16 @@ export function hubMap(
       out.set(r.shiptoId, `${ents.get(r.market)?.name ?? "Houston"} hub`);
   return out;
 }
+/* ONE HUB MAP PER SET OF ROWS — shared by every screen, not rebuilt on each page switch. */
+const HUBS = new WeakMap<object, { ents: EntityMap; m: Map<string, string> }>();
 export function useHubMap(rows: ConfigRow[], ents: EntityMap) {
-  const m = React.useMemo(() => hubMap(rows, ents), [rows, ents]);
+  const m = React.useMemo(() => {
+    const hit = HUBS.get(rows);
+    if (hit && hit.ents === ents) return hit.m;
+    const fresh = hubMap(rows, ents);
+    HUBS.set(rows, { ents, m: fresh });
+    return fresh;
+  }, [rows, ents]);
   return React.useCallback(
     (shiptoId: string) => m.get(shiptoId) ?? "Houston hub",
     [m],
@@ -410,7 +418,9 @@ export function inScope(
   hub: string,
 ): { ok: boolean; why?: string } {
   const inc = f.scope.filter((s) => s.mode === "include");
-  const exc = f.scope.filter((s) => s.mode === "exclude");
+  /* EXCLUDE NAMES WHAT IT LEAVES OUT (Yash, 2026-12-09) — a row with no hubs
+     or ship-tos picked leaves nothing out; "All" is never an exclude's default. */
+  const exc = f.scope.filter((s) => s.mode === "exclude" && (s.hubs.length || s.shiptos.length));
   if (
     inc.length &&
     !inc.some((s) => rowHit(s, row.customerId, hub, row.shiptoId))
@@ -419,7 +429,7 @@ export function inScope(
   if (exc.some((s) => rowHit(s, row.customerId, hub, row.shiptoId)))
     return { ok: false, why: "Ship-to excluded in the fee's scope" };
   const pinc = f.products.filter((p) => p.mode === "include");
-  const pexc = f.products.filter((p) => p.mode === "exclude");
+  const pexc = f.products.filter((p) => p.mode === "exclude" && p.products.length);
   if (pinc.length && !pinc.some((p) => prodHit(p, row.productId)))
     return { ok: false, why: "Product not in the fee's scope" };
   if (pexc.some((p) => prodHit(p, row.productId)))
@@ -747,7 +757,7 @@ const SEED: Fee[] = [
     amount: flat(0.0195, "gallon"),
     /* INCLUDE OR EXCLUDE PER SECTION (Yash, 2026-12-05) — every customer
        but Coastal. */
-    scope: [{ mode: "exclude", customer: "coastal", hubs: [], shiptos: [] }],
+    scope: [{ mode: "exclude", customer: "coastal", hubs: [], shiptos: SHIPTOS.filter((s) => s.customerId === "coastal").map((s) => s.id) }],
     products: [{ mode: "include", category: "heating", products: ["lpg"] }],
   }),
   fee({
@@ -896,7 +906,7 @@ const SEED: Fee[] = [
     desc: "Tank ran empty, leak check needed",
     review: true,
     amount: flat(125, "delivery"),
-    scope: [{ mode: "exclude", customer: "delta-ag", hubs: [], shiptos: [] }],
+    scope: [{ mode: "exclude", customer: "delta-ag", hubs: [], shiptos: SHIPTOS.filter((s) => s.customerId === "delta-ag").map((s) => s.id) }],
   }),
   fee({
     id: "fe-customer-delivery",
@@ -1363,6 +1373,22 @@ export interface CustomerFee {
   shiptoIds: string[];
   ofShiptos: number;
 }
+/* ROWS BY CUSTOMER — grouped once per set of rows, so a list of customers
+   does not scan every row for each one. */
+const BY_CUSTOMER = new WeakMap<ConfigRow[], Map<string, ConfigRow[]>>();
+function rowsByCustomer(rows: ConfigRow[]) {
+  let m = BY_CUSTOMER.get(rows);
+  if (!m) {
+    m = new Map();
+    for (const r of rows) {
+      const l = m.get(r.customerId);
+      if (l) l.push(r);
+      else m.set(r.customerId, [r]);
+    }
+    BY_CUSTOMER.set(rows, m);
+  }
+  return m;
+}
 /** The fees that reach a customer's prices (those following the customer). */
 export function feesOnCustomer(
   customerId: string,
@@ -1370,9 +1396,8 @@ export function feesOnCustomer(
   hubOfRow: (r: ConfigRow) => string,
   s: State = state,
 ): CustomerFee[] {
-  const mine = rows.filter(
-    (r) =>
-      r.customerId === customerId && r.configured && r.applied !== "shipto",
+  const mine = (rowsByCustomer(rows).get(customerId) ?? []).filter(
+    (r) => r.configured && r.applied !== "shipto",
   );
   const off = s.customerOff[customerId] ?? [];
   return s.fees
@@ -1615,7 +1640,7 @@ export function scopeText(f: Fee): string {
           ? name(s.customer)
           : "All customers";
   const inc = f.scope.filter((s) => s.mode === "include").map(one);
-  const exc = f.scope.filter((s) => s.mode === "exclude").map(one);
+  const exc = f.scope.filter((s) => s.mode === "exclude" && (s.hubs.length || s.shiptos.length)).map(one);
   const cats = f.products
     .filter((p) => p.mode === "include" && (p.category || p.products.length))
     .map((p) =>

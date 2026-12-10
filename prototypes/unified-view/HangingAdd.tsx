@@ -66,7 +66,7 @@ export function HangingAdd({
       <span
         className={cn(
           "overflow-hidden whitespace-nowrap transition-[max-width,opacity,padding] duration-200",
-          open ? "max-w-[140px] pl-1.5 opacity-100" : "max-w-0 opacity-0"
+          open ? "max-w-[280px] pl-1.5 opacity-100" : "max-w-0 opacity-0"
         )}
       >
         {label}

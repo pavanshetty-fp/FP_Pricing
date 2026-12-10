@@ -1,4 +1,5 @@
 import * as React from "react";
+import { Badge } from "@/components/ui/badge";
 import { ChevronLeft, ChevronRight, Search } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
@@ -255,10 +256,13 @@ export function ShiptoCount({
   title,
   subtitle,
   hubOf,
+  sourceOf,
 }: {
   /** With it, the list is a table: Ship-to · Customer · Hub (fee sheets,
    *  Yash 2026-11-24). */
   hubOf?: (shiptoId: string) => string;
+  /** How a freight reached each ship-to — a Source column in place of Hub. */
+  sourceOf?: (shiptoId: string) => string;
   /** A change's lines: the ship-tos it reached. */
   lines?: ImpactLine[];
   /** Or ship-tos by id. */
@@ -300,6 +304,7 @@ export function ShiptoCount({
           title={title ?? (kind === "customers" ? "Customers affected" : "Ship-tos affected")}
           subtitle={subtitle}
           hubOf={hubOf}
+          sourceOf={sourceOf}
           onClose={() => setOpen(false)}
         />
       )}
@@ -330,9 +335,13 @@ export function AffectedSheet({
   subtitle,
   level = 1,
   hubOf,
+  sourceOf,
   onClose,
 }: {
   hubOf?: (shiptoId: string) => string;
+  /** FREIGHT REACH (Yash, 2026-12-07) — a Source column (Market · Hub · State
+   *  · County · Pinned) in place of Hub, and a Source filter. */
+  sourceOf?: (shiptoId: string) => string;
   items: AffectedShipto[];
   kind?: AffectedKind;
   title: string;
@@ -360,14 +369,16 @@ export function AffectedSheet({
   const facets: ListFacet[] = filtering
     ? [
         { key: "customer", label: "Customer", options: uniq(shown.map((x) => customerOf(x.customerId).name)).sort() },
-        { key: "hub", label: "Hub", options: uniq(shown.map((x) => hubOf!(x.shiptoId))).sort() },
+        sourceOf
+          ? { key: "hub", label: "Source", options: uniq(shown.map((x) => sourceOf(x.shiptoId))).sort() }
+          : { key: "hub", label: "Hub", options: uniq(shown.map((x) => hubOf!(x.shiptoId))).sort() },
       ]
     : [];
   const passes = (shiptoId: string, f: ReadonlySet<string> = sel) => {
     const of = (key: string) => [...f].filter((id) => id.startsWith(`${key}:`)).map((id) => id.slice(key.length + 1));
     const cs = of("customer");
     const hs = of("hub");
-    return (!cs.length || cs.includes(customerOf(shiptoOf(shiptoId).customerId).name)) && (!hs.length || hs.includes(hubOf?.(shiptoId) ?? ""));
+    return (!cs.length || cs.includes(customerOf(shiptoOf(shiptoId).customerId).name)) && (!hs.length || hs.includes((sourceOf ?? hubOf)?.(shiptoId) ?? ""));
   };
   const has = (...t: string[]) => !q.trim() || t.some((x) => x.toLowerCase().includes(q.trim().toLowerCase()));
   const rows =
@@ -464,7 +475,7 @@ export function AffectedSheet({
                 <tr className="border-b border-border bg-fp-table-header">
                   <th className="px-3 py-2.5 text-left font-medium">Ship-to</th>
                   <th className="px-3 py-2.5 text-left font-medium">Customer</th>
-                  <th className="px-3 py-2.5 text-left font-medium">Hub</th>
+                  <th className="px-3 py-2.5 text-left font-medium">{sourceOf ? "Source" : "Hub"}</th>
                 </tr>
               </thead>
               <tbody>
@@ -474,7 +485,7 @@ export function AffectedSheet({
                       <TwoLines top={r.top} below={r.below} />
                     </td>
                     <td className="truncate px-3">{customerOf(shiptoOf(r.id).customerId).name}</td>
-                    <td className="truncate px-3">{hubOf(r.id)}</td>
+                    <td className="truncate px-3">{sourceOf ? <Badge variant="secondary" className="max-w-full truncate">{sourceOf(r.id)}</Badge> : hubOf(r.id)}</td>
                   </tr>
                 ))}
               </tbody>

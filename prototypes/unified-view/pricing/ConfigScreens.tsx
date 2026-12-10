@@ -37,6 +37,9 @@ import { ConfigList } from "./ConfigList";
 import { PricingSheet } from "./PricingSheet";
 import { openFeedFor, takeReopen } from "./pricingNav";
 import { FeeApplicationSheet, FeeCellButton, useRowFees, type FeeTarget } from "./FeeApplication";
+import { CustomerFreightCell, ShiptoFreightCell, customerFreights, freightCellText, type CustomerFreight } from "./ShiptoFreight";
+import { placeOfRow, usePlaces } from "./FreightSetup";
+import { useFreight } from "./freight";
 import { feeCell, feeGroupText, feesOnCustomer, isCharged, perGallon, useFees, useHubMap } from "./fees";
 import {
   APPLIED_LABEL,
@@ -85,6 +88,7 @@ type SKey =
   | "shipto"
   | "customer"
   | "fee"
+  | "freight"
   | "product"
   | "category"
   | "market"
@@ -105,6 +109,8 @@ const SHIPTO_COLUMNS: ListColumn<SKey>[] = [
   { key: "shipto", label: "Ship-to", width: 220, sortable: true },
   { key: "customer", label: "Customer", width: 200, sortable: true },
   { key: "fee", label: "Fee", width: 180, sortable: true },
+  /* FREIGHT (Yash, 2026-12-07) — the freight an order here gets, as on dev. */
+  { key: "freight", label: "Freight", width: 200, sortable: true },
   { key: "product", label: "Product", width: 200, sortable: true },
   { key: "market", label: "Market", width: 140, sortable: true },
   { key: "rateType", label: "Rate type", width: 150, sortable: true },
@@ -188,6 +194,8 @@ export function ShiptoPricingScreen() {
   const hubOfShipto = useHubMap(log.rows, ents);
   const [feeTarget, setFeeTarget] = React.useState<FeeTarget | null>(null);
   const feeOf = React.useCallback((r: ConfigRow) => feeCell(rowFees(r)), [rowFees]);
+  const freightStore = useFreight();
+  const places = usePlaces();
   const effective = React.useCallback(
     (r: ConfigRow) => effectivePrice(r, ents) - readSetting(r, "fee", ents).value + feeOf(r).perGal,
     [ents, feeOf]
@@ -249,11 +257,13 @@ export function ShiptoPricingScreen() {
           return [f.lastDelivery ? fmtWhen(f.lastDelivery) : "—"];
         case "hub":
           return [hubOfShipto(r.shiptoId)];
+        case "freight":
+          return freightCellText(placeOfRow(places, r, ents));
         default:
           return [""];
       }
     },
-    [facts, ents, feeOf, effective, hubOfShipto, log.marketVia]
+    [facts, ents, feeOf, effective, hubOfShipto, log.marketVia, places, freightStore] // eslint-disable-line react-hooks/exhaustive-deps
   );
   const sortValue = (r: ConfigRow, key: SKey) =>
     key === "base" ? r.base : key === "fee" ? (r.configured ? feeOf(r).perGal : -1) : key === "effective" ? (r.configured ? effective(r) : -1) : key === "lastDelivery" ? facts.get(r.id)!.lastDelivery ?? 0 : undefined;
@@ -269,6 +279,7 @@ export function ShiptoPricingScreen() {
     fee: (r) => rowFees(r).filter((x) => x.state === "applied").map((x) => x.fee.name),
     tax: (r) => readSetting(r, "tax", ents).ids.map((id) => ents.get(id)?.name ?? ""),
     hub: (r) => [hubOfShipto(r.shiptoId)],
+    freight: (r) => [freightCellText(placeOfRow(places, r, ents))[0]],
     state: (r) => [facts.get(r.id)!.state],
     county: (r) => [facts.get(r.id)!.county],
     applied: (r) => [appliedOf(r)],
@@ -291,6 +302,23 @@ export function ShiptoPricingScreen() {
       const c = feeOf(r);
       return <FeeCellButton perGal={c.perGal} count={c.count} groups={c.groups} label={`${productOf(r.productId).name} at ${shiptoOf(r.shiptoId).name}`} onOpen={() => setFeeTarget({ kind: "row", rowId: r.id })} />;
     }
+    if (key === "freight")
+      return (
+        <ShiptoFreightCell
+          place={placeOfRow(places, r, ents)}
+          onOpen={() => {
+            setPricing({ kind: "row", rowId: r.id, shiptoId: r.shiptoId });
+            /* LANDS ON THE FORM'S FREIGHT SECTION. */
+            let n = 0;
+            const go = () => {
+              const el = document.getElementById("pricing-freight");
+              if (el && n > 3) return el.scrollIntoView({ block: "start", behavior: "smooth" });
+              if (n++ < 20) window.setTimeout(go, 120);
+            };
+            go();
+          }}
+        />
+      );
     const set = LIST_SETTING[key];
     if (set && r.configured) return <ListValueCell row={r} setting={set} title={l[0]} count={l[1]} />;
     switch (key) {
@@ -341,6 +369,7 @@ export function ShiptoPricingScreen() {
           { key: "marketVia", label: "Market source", order: [VIA_FACET.system, VIA_FACET.manual] },
           { key: "margin", label: "Margin", searchable: true },
           { key: "fee", label: "Fee", searchable: true },
+          { key: "freight", label: "Freight", searchable: true },
           { key: "tax", label: "Tax" },
           { key: "hub", label: "Hub" },
           { key: "state", label: "State" },
@@ -455,12 +484,14 @@ export function ShiptoPricingScreen() {
 
 // ----------------------------------------------------------------- customer --
 
-type CKey = "customer" | "shiptos" | "rateType" | "market" | "margin" | "tax" | "fee" | "discount" | "adders" | "status" | "actions";
+type CKey = "customer" | "shiptos" | "freight" | "rateType" | "market" | "margin" | "tax" | "fee" | "discount" | "adders" | "status" | "actions";
 
 const CUSTOMER_COLUMNS: ListColumn<CKey>[] = [
   { key: "customer", label: "Customer", width: 220, sortable: true },
   { key: "shiptos", label: "Ship-tos", width: 120, sortable: true },
   { key: "fee", label: "Fee", width: 180, sortable: true },
+  /* FREIGHT (z97h2mpt6j) — the count; it opens each freight's ship-tos. */
+  { key: "freight", label: "Freight", width: 130, sortable: true },
   { key: "rateType", label: "Rate type", width: 150, sortable: true },
   { key: "market", label: "Market", width: 140, sortable: true },
   { key: "margin", label: "Margin", width: 200, sortable: true },
@@ -481,6 +512,12 @@ export function CustomerPricingScreen() {
   const bulkLock = useBulkLock();
   const hub = useHubMap(log.rows, ents);
   const [feeTarget, setFeeTarget] = React.useState<FeeTarget | null>(null);
+  const places = usePlaces();
+  const freightStore = useFreight();
+  const custFreight = React.useMemo(() => {
+    const m = new Map<string, CustomerFreight[]>();
+    return (id: string) => m.get(id) ?? (m.set(id, customerFreights(id, places)), m.get(id)!);
+  }, [places, freightStore]); // eslint-disable-line react-hooks/exhaustive-deps
   /* A customer's fees: those reaching prices that follow it, less its removals. */
   const custFees = React.useCallback(
     (customerId: string) => {
@@ -502,6 +539,10 @@ export function CustomerPricingScreen() {
           return [c.shiptos ? plural(c.shiptos, "ship-to") : "None inherit"];
         case "status":
           return [statusOf(c)];
+        case "freight": {
+          const n = custFreight(c.customerId).length;
+          return [n ? plural(n, "freight") : "None"];
+        }
         case "market":
           /* NEAREST MARKET IS THE CUSTOMER'S MARKET CHOICE (Yash, 2026-12-02). */
           if (modeOf(c.customerId, log) !== "customer") return [MODE_LABEL[modeOf(c.customerId, log)]];
@@ -534,7 +575,7 @@ export function CustomerPricingScreen() {
           return [""];
       }
     },
-    [ents, custFees, log.shiptoMode] // eslint-disable-line react-hooks/exhaustive-deps
+    [ents, custFees, custFreight, log.shiptoMode] // eslint-disable-line react-hooks/exhaustive-deps
   );
   const values: Record<string, (c: CustomerPricing) => string[]> = {
     customer: (c) => [customerOf(c.customerId).name],
@@ -554,6 +595,8 @@ export function CustomerPricingScreen() {
     switch (key) {
       case "customer":
         return <span className="block min-w-0 truncate">{l[0]}</span>;
+      case "freight":
+        return <CustomerFreightCell list={custFreight(c.customerId)} label={customerOf(c.customerId).name} />;
       case "fee":
       case "margin":
       case "tax":

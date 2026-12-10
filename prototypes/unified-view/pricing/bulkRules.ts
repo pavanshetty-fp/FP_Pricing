@@ -15,8 +15,10 @@ import {
   type EntityMap,
 } from "./changeLog";
 import { useChangeLog } from "./changeLogStore";
+import { LEVEL_LABEL, shownLevel, assignFreight, freightById, standardFreightNames, isNoFreight, matchesFor, type Place } from "./freight";
+import { factsOf } from "./pricingConfig";
 import { LINES_OF_SERVICE } from "../customers";
-import { PRODUCTS, categoryOf, registerVolume, type Customer, type ShipTo } from "./seed";
+import { PRODUCTS, SHIPTOS, categoryOf, registerVolume, stateOf, type Customer, type ShipTo } from "./seed";
 
 /*
   BULK RULES (Yash, 2026-11-18) — read as IF / AND / THEN: IF a price matches
@@ -89,7 +91,7 @@ export function factsOfRow(r: ConfigRow, ents: EntityMap) {
 
 // --------------------------------------------------------------- changes --
 
-export type ChangeSetting = "rateType" | "base" | "margin" | "fee" | "tax" | "adder";
+export type ChangeSetting = "rateType" | "base" | "margin" | "fee" | "tax" | "adder" | "freight";
 export type ChangeAction = "set" | "adjustAmount" | "adjustPercent" | "add" | "replace" | "remove";
 
 export const SETTINGS: { key: ChangeSetting; label: string; actions: ChangeAction[] }[] = [
@@ -99,13 +101,16 @@ export const SETTINGS: { key: ChangeSetting; label: string; actions: ChangeActio
   { key: "fee", label: "Fees", actions: ["add", "replace", "remove"] },
   { key: "tax", label: "Taxes", actions: ["add", "replace", "remove"] },
   { key: "adder", label: "Adders", actions: ["add", "replace", "remove"] },
+  /* ASSIGN STANDARD FREIGHT (z97h2mq5fu) — the ship-to pin, in bulk; a
+     standard freight or No freight. Contract freight is not offered. */
+  { key: "freight", label: "Standard freight", actions: ["set"] },
 ];
 export const settingLabel = (s: ChangeSetting) => SETTINGS.find((x) => x.key === s)!.label;
 
 export function actionLabel(s: ChangeSetting, a: ChangeAction) {
   switch (a) {
     case "set":
-      return s === "rateType" ? "Set to" : "Set to ($/gal)";
+      return s === "rateType" ? "Set to" : s === "freight" ? "Assign" : "Set to ($/gal)";
     case "adjustAmount":
       return "Adjust by ($/gal)";
     case "adjustPercent":
@@ -125,9 +130,12 @@ export function actionLabel(s: ChangeSetting, a: ChangeAction) {
  *  Replace says it all and stands alone. */
 export function actionsFor(s: ChangeSetting, others: ChangeRow[]): ChangeAction[] {
   const all = SETTINGS.find((x) => x.key === s)!.actions;
+  /* FREIGHT STANDS ALONE — it is the ship-to's, written at the ship-to;
+     a price change is written where the price lives. */
+  if (others.some((o) => o.setting && (o.setting === "freight") !== (s === "freight"))) return [];
   const mine = others.filter((o) => o.setting === s);
   if (!mine.length) return all;
-  if (s === "rateType" || s === "base") return [];
+  if (s === "rateType" || s === "base" || s === "freight") return [];
   if (mine.some((o) => o.action === "set" || o.action === "replace")) return [];
   return all.filter((a) => (a === "add" || a === "remove") && !mine.some((o) => o.action === a));
 }
@@ -135,7 +143,7 @@ export function actionsFor(s: ChangeSetting, others: ChangeRow[]): ChangeAction[
 /** What the value cell takes for a setting and action. */
 export function valueKind(s: ChangeSetting | "", a: ChangeAction): "none" | "rateType" | "amount" | "entities" {
   if (!s) return "none";
-  if (s === "rateType") return "rateType";
+  if (s === "rateType" || s === "freight") return "rateType";
   if (s === "base") return "amount";
   if (s === "margin" && a === "set") return "amount";
   return "entities";
@@ -207,7 +215,8 @@ export type CondField =
   | "rateType"
   | "applied"
   | "configurations"
-  | "source";
+  | "source"
+  | "freight";
 export const COND_FIELDS: { key: CondField; label: string; one?: boolean }[] = [
   /* REGION TAKES SEVERAL IN VERSION 2 (Yash, 2026-11-18). */
   /* THE ORDER PEOPLE ASK IN (Yash, 2026-11-19): region, customer, ship-to,
@@ -229,6 +238,9 @@ export const COND_FIELDS: { key: CondField; label: string; one?: boolean }[] = [
   /* NO BUSINESS LINE OR LOS (Yash, 2026-11-23) — out of the flow. */
   /* MORE OF WHAT A PRICE CARRIES (Yash, 2026-11-18: "more conditions"). */
   { key: "category", label: "Product category" },
+  /* FREIGHT, BY HOW IT GOT THERE (z97h2mq5fu) — "Not configured" picks the
+     ship-tos with none, to give them a standard freight. */
+  { key: "freight", label: "Freight" },
 ];
 export const condLabel = (f: CondField) => COND_FIELDS.find((x) => x.key === f)!.label;
 /** One condition — a field and its values (ids for customer, ship-to and
@@ -255,6 +267,7 @@ export const ALL_LABEL: Record<CondField, string> = {
   configurations: "Both",
   /* ONE OF THREE — Both, First party or 3PL (Yash, 2026-11-19). */
   source: "Both",
+  freight: "Any freight",
 };
 
 export const APPLIED: Record<ConfigRow["applied"], string> = { shipto: "Ship-to", customer: "Customer", hub: "Hub" };
@@ -269,6 +282,10 @@ export function fieldValue(f: CondField, r: ConfigRow, ents: EntityMap): string 
   if (f === "rateType") return ents.get(r.rateType)?.name ?? "";
   if (f === "applied") return APPLIED[r.applied];
   if (f === "source") return factsOfRow(r, ents).source === "3pl" ? "3PL" : "First party";
+  if (f === "freight") {
+    const x = rowFreight(r, ents);
+    return x.contract ? "Contract" : x.text;
+  }
   const facts = factsOfRow(r, ents);
   return f === "businessLine" ? facts.businessLine : f === "los" ? facts.los : f === "market" ? facts.market : facts.region;
 }
@@ -497,9 +514,37 @@ export const priceOf = (r: ConfigRow, ents: EntityMap) => effectivePrice(r, ents
 
 const LIST_KEY = { margin: "margins", fee: "fees", tax: "taxes", adder: "adders" } as const;
 
+/* ------------------------------------------------------------- freight -- */
+
+/** The freight sources a condition picks from. */
+/** THE FREIGHT CONDITION — the freight itself, by name (Yash, 2026-12-07):
+ *  Not configured, No freight, Contract, then each standard freight. */
+export const freightCondValues = () => ["Not configured", "No freight", "Contract", ...standardFreightNames()];
+export const NO_FREIGHT = "none";
+/** A PRICE'S PLACE — its own market (and that market's hub), the ship-to's state and county. */
+const placeOfConfig = (r: ConfigRow, ents: EntityMap): Place => {
+  const market = ents.get(r.market)?.name ?? "";
+  const st = SHIPTOS.find((x) => x.id === r.shiptoId);
+  return { shiptoId: r.shiptoId, customerId: r.customerId, hub: `${market || "Houston"} hub`, market, state: st ? stateOf(st) : "", county: factsOf(r, ents).county };
+};
+/** The freight a price's orders get first, and how it got there. */
+export function rowFreight(r: ConfigRow, ents: EntityMap): { text: string; source: string; contract: boolean } {
+  const m = matchesFor(placeOfConfig(r, ents), null)[0];
+  if (!m) return isNoFreight(r.shiptoId) ? { text: "No freight", source: "No freight", contract: false } : { text: "Not configured", source: "Not configured", contract: false };
+  return { text: m.freight.name, source: LEVEL_LABEL[shownLevel(m.level, m.freight)], contract: m.level === "contract" };
+}
+const freightName = (id: string) => (id === NO_FREIGHT ? "No freight" : (freightById(id)?.name ?? id));
+/** Run a rule's freight change — the same pin the ship-to's own page writes. */
+function writeFreight(def: RuleDef, rows: ConfigRow[]) {
+  const c = def.changes.find((x) => changeReady(x) && x.setting === "freight");
+  if (!c || !rows.length) return;
+  const id = c.entityIds[0];
+  assignFreight(uniq(rows.map((r) => r.shiptoId)), id === NO_FREIGHT ? null : id);
+}
+
 function applyChange(r: ConfigRow, c: ChangeRow): ConfigRow {
   const s = c.setting;
-  if (!s) return r;
+  if (!s || s === "freight") return r;
   if (s === "rateType") return { ...r, rateType: c.entityIds[0] };
   if (s === "base") {
     const a = num(c.amount);
@@ -517,6 +562,7 @@ function applyChange(r: ConfigRow, c: ChangeRow): ConfigRow {
 
 /** How one setting reads on a row. */
 export function settingText(s: ChangeSetting, r: ConfigRow, ents: EntityMap): string {
+  if (s === "freight") return rowFreight(r, ents).text;
   if (!r.configured) return "Not set";
   switch (s) {
     case "rateType":
@@ -561,6 +607,16 @@ export function previewRow(def: RuleDef, r: ConfigRow, ents: EntityMap, adjusted
   const asIs = uniq(changes.map((c) => c.setting as ChangeSetting)).map((s) => ({ label: settingLabel(s), before: settingText(s, r, ents), after: settingText(s, r, ents) }));
   const base = { row: r, priceBefore: price, priceAfter: price, next: r, lines: asIs, level };
   if (!changes.length) return { ...base, outcome: "skipped", reason: "No change set" };
+  /* FREIGHT IS THE SHIP-TO'S, not the price's: a contract keeps its lane,
+     and a freight-only rule creates no price. */
+  const fc = changes.find((c) => c.setting === "freight");
+  if (fc && rowFreight(r, ents).contract) return { ...base, outcome: "skipped", reason: "Contract freight" };
+  if (fc && changes.length === 1) {
+    const after = freightName(fc.entityIds[0]);
+    const lines = [{ label: settingLabel("freight"), before: settingText("freight", r, ents), after }];
+    const already = fc.entityIds[0] === NO_FREIGHT ? isNoFreight(r.shiptoId) : rowFreight(r, ents).text === after;
+    return already ? { ...base, outcome: "unchanged", reason: "Already on this freight", lines } : { ...base, outcome: "updated", lines };
+  }
   /* A CUSTOMER-LEVEL CHANGE reaches only the ship-tos that inherit it. */
   if (level === "customer" && r.configured && r.applied !== "customer")
     return { ...base, outcome: "skipped", reason: r.applied === "hub" ? "Priced from a hub" : "Has its own ship-to pricing" };
@@ -579,7 +635,7 @@ export function previewRow(def: RuleDef, r: ConfigRow, ents: EntityMap, adjusted
   const lines = uniq(changes.map((c) => c.setting as ChangeSetting)).map((s) => ({
     label: settingLabel(s),
     before: settingText(s, r, ents),
-    after: settingText(s, next, ents),
+    after: s === "freight" && fc ? freightName(fc.entityIds[0]) : settingText(s, next, ents),
   }));
   const priceAfter = priceOf(next, ents);
   const same = lines.every((l) => l.before === l.after) && priceAfter === price;
@@ -669,7 +725,8 @@ export function previewRule(def: RuleDef, rows: ConfigRow[], ents: EntityMap, ad
       .filter((x) => !groupEmpty(x.g) && levelOf(x.g) === "shipto")
       .flatMap((x) => rows.filter((r) => groupHits(x.g, r, ents, matchOf(def, x.i))).map((r) => r.id))
   );
-  const list = matched.map((r) => previewRow(def, r, ents, adjusted, atShipto.has(r.id) ? "shipto" : "customer"));
+  const freight = def.changes.some((c) => changeReady(c) && c.setting === "freight");
+  const list = matched.map((r) => previewRow(def, r, ents, adjusted, freight || atShipto.has(r.id) ? "shipto" : "customer"));
   const updated = list.filter((p) => p.outcome === "updated");
   const willUpdate = new Set(updated.map((p) => p.row.id));
   const kept = new Set(matched.map((r) => r.id));
@@ -725,7 +782,7 @@ export function previewRule(def: RuleDef, rows: ConfigRow[], ents: EntityMap, ad
     /* WRITTEN TO CUSTOMER CONFIGURATION ONLY (Yash, 2026-11-20) — every
        record at customer level and no base price (base is per product). The
        screens then read customers, not ship-to × product records. */
-    customerMode: list.length > 0 && list.every((p) => p.level === "customer") && !def.changes.some((c) => changeReady(c) && c.setting === "base"),
+    customerMode: list.length > 0 && list.every((p) => p.level === "customer") && !def.changes.some((c) => changeReady(c) && (c.setting === "base" || c.setting === "freight")),
     /* SHIP-TOS THIS RUN GIVES THEIR OWN PRICING — out of the ship-tos it updates. */
     overrides: {
       customer: uniq(updated.filter((p) => p.override === "customer").map((p) => p.row.shiptoId)).length,
@@ -796,6 +853,7 @@ function startRun(rule: Rule, rows: ConfigRow[], ents: EntityMap, at: number): {
     overlay[x.row.id] = x.next;
     return { rowId: x.row.id, outcome: "updated", before: x.row, lines: x.lines, priceBefore: x.priceBefore, priceAfter: x.priceAfter };
   });
+  writeFreight(rule, p.list.filter((x) => results.some((y) => y.rowId === x.row.id && y.outcome === "updated")).map((x) => x.row));
   return { run: { id: newId("run"), n, at, by: CURRENT_USER, status: "running", total: results.length, progress: 0, results }, overlay };
 }
 

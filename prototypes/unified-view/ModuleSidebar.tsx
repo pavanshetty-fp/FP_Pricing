@@ -88,7 +88,14 @@ function sectionsFor(
         label: item.label,
         icon: item.icon,
         children: groups.flatMap((g) =>
-          g.items.map((s) => ({ area: item.key, sub: s.key, label: s.label, icon: s.icon })),
+          g.items.map((s) => ({
+            area: item.key,
+            /* A PAGE WITH PAGES opens its first one; they hang under it, one tree deeper. */
+            sub: s.children?.[0]?.key ?? s.key,
+            label: s.label,
+            icon: s.icon,
+            children: s.children?.map((c) => ({ area: item.key, sub: c.key, label: c.label, icon: null })),
+          })),
         ),
       });
       continue;
@@ -479,7 +486,7 @@ export function ModuleSidebar({
                           )}
                           {sec.pages.map((p) => {
                             const row = (p: Page, child = false) => {
-                            const on = isActive(p);
+                            const on = isActive(p) && !p.children;
                             return (
                               <button
                                 key={`${p.area}:${p.sub ?? ""}`}
@@ -487,43 +494,47 @@ export function ModuleSidebar({
                                 aria-current={on ? "page" : undefined}
                                 onClick={() => onNavigate(p.area, p.sub)}
                                 className={cn(
-                                  "relative flex h-9 w-full items-center gap-2.5 rounded-lg px-2.5 text-[13px] outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring/50 [&_svg]:size-4",
+                                  "relative flex h-9 w-full items-center gap-2.5 rounded-lg text-[13px] outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring/50 [&_svg]:size-4",
                                   on
                                     ? /* THE MARKER sits ON the guide line, beside the page. */
                                       "bg-fp-shell-selected font-medium text-sidebar-foreground before:absolute before:inset-y-1 before:-left-[11px] before:w-0.5 before:rounded-full before:bg-fp-shell-marker"
                                     : "text-sidebar-foreground/70 hover:bg-fp-shell-selected hover:text-sidebar-foreground",
                                   /* A tree page's mark is its bar, not the guide's. */
                                   child && "before:hidden",
+                                  /* A PAGE WITHOUT AN ICON IS A THIRD-LEVEL PAGE — tighter, so its name fits. */
+                                  p.icon ? "px-2.5" : "px-1.5",
                                 )}
                               >
-                                <span className="flex shrink-0">{p.icon}</span>
+                                {p.icon && <span className="flex shrink-0">{p.icon}</span>}
                                 <span className="truncate">{p.label}</span>
                               </button>
                             );
                             };
                             if (!p.children) return row(p);
                             /* THE TREE — a vertical bar down from the page, a
-                               short horizontal one into each of its pages. */
-                            return (
-                              <React.Fragment key={`${p.area}:tree`}>
-                                {row(p)}
-                                <div className="flex flex-col gap-0.5 pl-6">
-                                  {p.children.map((c, k) => (
-                                    <div key={c.sub} className="relative pl-3">
+                               short horizontal one into each of its pages; a
+                               page with pages carries its own tree (Freight). */
+                            const tree = (p: Page, child: boolean): React.ReactNode => (
+                              <React.Fragment key={`${p.area}:${p.sub ?? ""}:tree`}>
+                                {row(p, child)}
+                                <div className={cn("flex flex-col gap-0.5", child ? "pl-1" : "pl-6")}>
+                                  {p.children!.map((c, k) => (
+                                    <div key={c.sub} className={cn("relative", child ? "pl-2" : "pl-3")}>
                                       <span
                                         aria-hidden
                                         className={cn(
                                           "absolute -top-0.5 -left-1.5 w-px bg-fp-shell-guide",
-                                          k === p.children!.length - 1 ? "h-[calc(50%+2px)]" : "-bottom-0.5",
+                                          k === p.children!.length - 1 ? "h-5" : "-bottom-0.5",
                                         )}
                                       />
-                                      <span aria-hidden className="absolute top-1/2 -left-1.5 h-px w-[18px] bg-fp-shell-guide" />
-                                      {row(c, true)}
+                                      <span aria-hidden className={cn("absolute top-[18px] -left-1.5 h-px bg-fp-shell-guide", child ? "w-3.5" : "w-[18px]")} />
+                                      {c.children ? tree(c, true) : row(c, true)}
                                     </div>
                                   ))}
                                 </div>
                               </React.Fragment>
                             );
+                            return tree(p, false);
                           })}
                         </div>
                       ))}

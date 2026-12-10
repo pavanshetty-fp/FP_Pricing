@@ -71,6 +71,7 @@ import { BulkRulesScreen, BulkTemplatesScreen } from "./pricing/BulkRulesScreen"
 import { MarginSetupScreen, MarketSetupScreen, RateTypeSetupScreen } from "./pricing/SetupScreens";
 import { FeeSetupScreen } from "./pricing/FeeSetup";
 import { TaxSetupScreen } from "./pricing/TaxSetup";
+import { FreightSetupScreen } from "./pricing/FreightSetup";
 import { TenantMenu } from "./pricing/TenantMenu";
 import { OrderWellScreen } from "./pricing/OrderWell";
 import { HubPricingScreen } from "./pricing/HubPricing";
@@ -302,7 +303,17 @@ const SUB_NAV: Record<string, NavGroup[]> = {
         { key: "pricing-setup-adders", label: "Adders", icon: <Plus /> },
         { key: "pricing-setup-driver-rate", label: "Driver rate", icon: <Fuel /> },
         { key: "pricing-setup-driver-demurrage", label: "Driver demurrage", icon: <Timer /> },
-        { key: "pricing-setup-freight", label: "Freight", icon: <Truck /> },
+        {
+          key: "pricing-setup-freight",
+          label: "Freight",
+          icon: <Truck />,
+          children: [
+            { key: "pricing-setup-freight-customer", label: "Customer freight" },
+            { key: "pricing-setup-freight-contract", label: "Contract freight rate" },
+            { key: "pricing-setup-freight-standard", label: "Standard freight rate" },
+            { key: "pricing-setup-freight-origin", label: "Origin group" },
+          ],
+        },
       ],
     },
   ],
@@ -684,7 +695,7 @@ const [archiveVersion, setArchiveVersion] = React.useState<"v1" | "v2">("v1");
   /* Tier-2 exists only where the active area declares one. Where it does not,
      no drawer is rendered and the content layer takes the full width. */
   const subGroups = accountTitle ? undefined : SUB_NAV[navKey];
-  const subItems = subGroups?.flatMap((g) => g.items) ?? [];
+  const subItems = subGroups?.flatMap((g) => g.items.flatMap((i) => [i, ...(i.children ?? [])])) ?? [];
   const activeSub = subItems.find((i) => i.key === subKey) ?? null;
   /** The screen is the drawer's selection when there is one, else the rail's. */
   const screenKey = subKey ?? navKey;
@@ -1018,6 +1029,15 @@ const [archiveVersion, setArchiveVersion] = React.useState<"v1" | "v2">("v1");
         return <FeeSetupScreen />;
       case "pricing-setup-tax":
         return <TaxSetupScreen />;
+      case "pricing-setup-freight":
+      case "pricing-setup-freight-customer":
+        return <FreightSetupScreen page="customer" />;
+      case "pricing-setup-freight-contract":
+        return <FreightSetupScreen page="contract" />;
+      case "pricing-setup-freight-standard":
+        return <FreightSetupScreen page="standard" />;
+      case "pricing-setup-freight-origin":
+        return <FreightSetupScreen page="origin" />;
       case "pricing-order-well":
         return <OrderWellScreen />;
       case "pricing-hub":

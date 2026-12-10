@@ -69,13 +69,13 @@ export function OrderWellScreen() {
       case "shipto":
         return n.shipto;
       case "product":
-        return n.product;
+        return o.extras.length ? `${n.product} +${o.extras.length}` : n.product;
       case "status":
         return o.status;
       case "when":
         return fmtWhen(o.deliveredAt);
       case "gallons":
-        return o.gallons.toLocaleString();
+        return (o.gallons + o.extras.reduce((t, x) => t + x.gallons, 0)).toLocaleString();
       case "fees": {
         const c = feeCount(o);
         return `${c.all} fees${c.review ? ` · ${c.review} to review` : ""}`;
@@ -102,7 +102,7 @@ export function OrderWellScreen() {
         columns={columns}
         rowId={(o) => o.id}
         text={text}
-        sortValue={(o, key) => (key === "when" ? o.deliveredAt : key === "gallons" ? o.gallons : key === "total" ? o.total : undefined)}
+        sortValue={(o, key) => (key === "when" ? o.deliveredAt : key === "gallons" ? o.gallons + o.extras.reduce((t, x) => t + x.gallons, 0) : key === "total" ? o.total : undefined)}
         renderCell={(o, key) => {
           if (key === "status")
             return (

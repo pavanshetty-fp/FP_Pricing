@@ -91,6 +91,19 @@ export interface PricedOrder {
   perGal: number;
   /** Changes that landed between placing and delivery — they priced it. */
   appliedAfterOrder: number;
+  /** MORE PRODUCTS ON THE ORDER (Yash, 2026-12-07) — the ship-to's other
+   *  priced products, each at its own price per gallon. The order's own
+   *  product (rowId) is priced in `components`. */
+  extras: OrderLine[];
+}
+export interface OrderLine {
+  rowId: string;
+  productId: string;
+  gallons: number;
+  perGal: number;
+  amount: number;
+  /** Its price, line by line — base, margins, adders, discount. */
+  parts: { key: string; group: string; name: string; perGal: number; amount: number }[];
 }
 
 function hash(s: string) {
@@ -155,9 +168,24 @@ export function buildOrders(
 
   const orders: PricedOrder[] = [];
   let n = 0;
+  const byShipto = new Map<string, ConfigRow[]>();
+  for (const r of rows) if (r.configured) byShipto.set(r.shiptoId, [...(byShipto.get(r.shiptoId) ?? []), r]);
+  /* A PRODUCT'S PRICE PER GALLON — base, margins, adders and taxes as set. */
+  const partsOfRow = (r: ConfigRow, g: number) => {
+    const rt = ents.get(r.rateType)?.name ?? "Base";
+    const mk = ents.get(r.market)?.name ?? "";
+    const list = [
+      { key: "base", group: "Base price", name: `${rt}${mk ? ` · ${mk}` : ""}`, perGal: r.base },
+      ...r.margins.map((id) => ({ key: `margin-${id}`, group: "Margin", name: ents.get(id)?.name ?? id, perGal: ents.get(id)?.value ?? 0 })),
+      ...r.adders.map((id) => ({ key: `adder-${id}`, group: "Adder", name: ents.get(id)?.name ?? id, perGal: ents.get(id)?.value ?? 0 })),
+      ...(r.discount ? [{ key: "discount", group: "Discount", name: "Customer discount", perGal: -r.discount }] : []),
+    ];
+    return list.map((x) => ({ ...x, amount: x.perGal * g }));
+  };
   /* A HOBBS, NM DIESEL TICKET, DELIVERED (Rolfson, 2026-12-07) — so an NM
      county's tax on a service fee has an order to show on. */
   const hobbs = rows.find((r) => r.configured && shiptoOf(r.shiptoId).address.endsWith("Hobbs, NM") && productOf(r.productId).categoryId === "diesel");
+  const usedIds = new Set<number>();
   for (const row of rows) {
     if (!row.configured) continue;
     const delivered = hash(`o${row.id}`) <= 0.09 || row === hobbs;
@@ -170,7 +198,11 @@ export function buildOrders(
       const seed = `${row.id}-${k}`;
       /* THE ID FIRST — a status set by hand (Order well) is kept by id. */
       n++;
-      const id = `ORD-${70000 + Math.floor(hash(`id${seed}`) * 9000) + n}`;
+      /* UNIQUE — two rows can hash to the same number; the later one steps on. */
+      let num = 70000 + Math.floor(hash(`id${seed}`) * 9000) + n;
+      while (usedIds.has(num)) num++;
+      usedIds.add(num);
+      const id = `ORD-${num}`;
       const forced = statusFor?.(id);
       const wasScheduled = !delivered;
       const isScheduled = forced ? forced === "Scheduled" : wasScheduled;
@@ -281,7 +313,17 @@ export function buildOrders(
           })
         );
       }
-      const total = components.reduce((t, c) => t + c.amount, 0);
+      /* EVERY ORDER CARRIES ONE TO THREE MORE PRODUCTS — the ship-to's other
+         priced products (Yash, 2026-12-07). */
+      const others = (byShipto.get(row.shiptoId) ?? []).filter((r) => r.productId !== row.productId);
+      const take = Math.min(others.length, 1 + Math.floor(hash(`mn${seed}`) * 3));
+      const extras: OrderLine[] = others.slice(0, take).map((r, i) => {
+        const g = Math.round((300 + hash(`xg${seed}${i}`) * 3200) / 50) * 50;
+        const parts = partsOfRow(r, g);
+        const amount = parts.reduce((t, x) => t + x.amount, 0);
+        return { rowId: r.id, productId: r.productId, gallons: g, perGal: amount / g, amount, parts };
+      });
+      const total = components.reduce((t, c) => t + c.amount, 0) + extras.reduce((t, x) => t + x.amount, 0);
       orders.push({
         id,
         invoice: invoicedAt ? `INV-${24000 + n}` : null,
@@ -304,7 +346,8 @@ export function buildOrders(
         market,
         components,
         total,
-        perGal: total / gallons,
+        perGal: total / (gallons + extras.reduce((t, x) => t + x.gallons, 0)),
+        extras,
         appliedAfterOrder: new Set(components.flatMap((c) => c.history.filter((h) => h.phase === "applied").map((h) => h.changeId))).size,
       });
     }

@@ -3,6 +3,9 @@ import { createPortal } from "react-dom";
 import { toast } from "sonner";
 import { Plus, Search } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { FreightSection } from "./ShiptoFreight";
+import { placeOfRow, usePlaces } from "./FreightSetup";
+import { useFreight } from "./freight";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Combobox } from "@/components/ui/combobox";
@@ -302,6 +305,7 @@ function PricingSheetBody({
 
   /* THE RECORD AS IT STANDS NOW — for the summary. */
   const live = isRow ? log.rows.find((r) => r.id === target.rowId) : undefined;
+  const places = usePlaces();
   const sample = live ?? found.record ?? log.rows.find((r) => r.customerId === (target as { customerId: string }).customerId)!;
   const now = withDraft(sample, draft);
   /* Fees from the fee rule engine — the charged per-gallon ones that apply here. */
@@ -321,6 +325,14 @@ function PricingSheetBody({
   const nameOf = (id: string) => ents.get(id)?.name ?? "";
   const idOf = (s: Setting, name: string) => names(s).find((e) => e.name === name)?.id ?? "";
   const history = historyOf(log.changes, target);
+  /* FREIGHT CHANGES ON ITS SHIP-TOS ARE LOGGED HERE TOO (Yash, 2026-12-10). */
+  const freightAudit = useFreight().audit;
+  const freightShiptos = isRow ? (live ? [live.shiptoId] : []) : [...places.values()].filter((p) => p.customerId === (target as { customerId: string }).customerId).map((p) => p.shiptoId);
+  const freightEntries: TimelineEntry[] = [...new Map(freightShiptos.flatMap((id) => freightAudit[`shipto:${id}`] ?? []).map((a) => [`${a.at}|${a.change}`, a])).values()].map((a) => ({
+    at: new Date(a.at).toISOString(),
+    by: a.by,
+    changes: [a.change],
+  }));
   /* THE NEAREST MARKET ON TOP (Yash, 2026-12-02) — on a ship-to's pricing the
      market list opens nearest first, each with its road miles, whatever the
      customer's ship-to pricing. */
@@ -657,6 +669,17 @@ function PricingSheetBody({
           )}
           {LISTS.filter((l) => l.setting === "tax").map(listSection)}
           {configured && <FeeGroups target={feeTarget} lines={feeLines} title="Fee" />}
+          {/* FREIGHT ON THE FORM (z97h2mpt6j) — what reaches this ship-to, or
+              the customer's ship-tos, and how; added and removed here. */}
+          {isRow && live ? (
+            <FreightSection places={new Map(placeOfRow(places, live, ents) ? [[live.shiptoId, placeOfRow(places, live, ents)!]] : [])} shiptoIds={[live.shiptoId]} who={shiptoOf(live.shiptoId).name} />
+          ) : (
+            <FreightSection
+              places={places}
+              shiptoIds={[...places.values()].filter((p) => p.customerId === (target as { customerId: string }).customerId).map((p) => p.shiptoId)}
+              who={customerOf((target as { customerId: string }).customerId).name}
+            />
+          )}
           {/* ADDERS AFTER THE MARGINS AND FEES — wherever those come from. */}
           {LISTS.filter((l) => l.setting === "adder").map(listSection)}
           {!isRow && (
@@ -700,7 +723,7 @@ function PricingSheetBody({
           <PocCard shipTo={pocShipto} value={poc} onChange={setPoc} />
           <ActivityCard
             title="History"
-            entries={[...history].reverse().map((c) => entryOf(c, ents))}
+            entries={[...[...history].reverse().map((c) => entryOf(c, ents)), ...freightEntries].sort((a, b) => b.at.localeCompare(a.at))}
             action={
               history.length > 0 && (
                 <Button variant="ghost" size="xs" onClick={() => onHistory(target)}>

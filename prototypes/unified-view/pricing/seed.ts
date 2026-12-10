@@ -239,7 +239,33 @@ export const PRODUCTS: Product[] = [
   { id: "hfo", code: "HFO", name: "Heating Oil #2", categoryId: "heating" },
   { id: "lpg", code: "LPG", name: "Propane HD-5", categoryId: "heating" },
   { id: "r110", code: "R110", name: "Racing Fuel 110", categoryId: "gasoline" },
+  ...CATALOG(),
 ];
+
+/* DEMO CATALOG (Yash, 2026-12-09) — 300+ products so a picker is tried at
+   the size customers run. Catalog only: no ship-to prices them (FAMILY). */
+function CATALOG(): Product[] {
+  const bases: [string, string, string][] = [
+    ["Diesel Clear", "DC", "diesel"], ["Diesel Dyed", "DD", "diesel"], ["ULSD #2", "UL", "diesel"],
+    ["Off-Road Diesel", "OR", "diesel"], ["Biodiesel B5", "B5", "bio"], ["Biodiesel B20", "B2", "bio"],
+    ["Renewable Diesel", "RN", "bio"], ["Unleaded 87", "U7", "gasoline"], ["Midgrade 89", "M9", "gasoline"],
+    ["Premium 91", "P1", "gasoline"], ["Heating Oil", "HO", "heating"], ["Propane", "PR", "heating"],
+    ["Kerosene", "KE", "heating"],
+  ];
+  const terminals = [
+    "Houston", "Pasadena", "Beaumont", "Port Arthur", "Corpus Christi", "San Antonio", "Austin", "Dallas",
+    "Fort Worth", "Tyler", "Lufkin", "Lake Charles", "Baton Rouge", "Shreveport", "Lafayette", "Monroe",
+    "Jackson", "Hattiesburg", "Mobile", "Albuquerque", "Odessa", "Midland", "Abilene", "Waco",
+  ];
+  return bases.flatMap(([n, c, cat]) =>
+    terminals.map((t, i) => ({
+      id: `cat-${c}-${i}`.toLowerCase(),
+      code: `${c}${String(i + 1).padStart(2, "0")}`,
+      name: `${n} · ${t}`,
+      categoryId: cat,
+    })),
+  );
+}
 
 /** Each customer buys from a family of products; each ShipTo prices some of it. */
 export const FAMILY: Record<string, string[]> = {

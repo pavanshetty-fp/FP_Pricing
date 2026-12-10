@@ -70,12 +70,9 @@ export function useFeeOrders(): PricedOrder[] {
       const billed = feesOnOrder(id, row, hub(row.shiptoId), facts, store).filter(
         (x) => (x.state === "charged" || x.state === "applied") && x.amount !== null
       );
-      /* The total carries the taxes on fees and the per-delivery taxes too. */
+      /* The total carries the per-delivery taxes too. */
       return [
-        ...billed.flatMap((x) => [
-          line(`fee-${x.fee.id}`, x.fee.name, x.why, x.amount ?? 0),
-          ...taxesOnFee(taxes, x.fee.id, row).map((t) => line(`fee-tax-${x.fee.id}-${t.id}`, `Tax · ${t.name}`, x.fee.name, ((x.amount ?? 0) * t.rate) / 100)),
-        ]),
+        ...billed.map((x) => line(`fee-${x.fee.id}`, x.fee.name, x.why, x.amount ?? 0)),
         ...perDeliveryTaxes(taxes, row).map((t) => line(`tax-delivery-${t.id}`, `Tax · ${t.name}`, "Per delivery", t.rate)),
         ...freightLines(id, row, facts.deliveredGallons, facts.miles, facts.vendor ?? null, placeOfRow(places, row, log.entityMap)).map((x) => line(x.key, x.name, x.how, x.amount)),
       ];
@@ -106,7 +103,7 @@ function qtyOf(f: Fee, o: PricedOrder): { qty: string; per: string } {
   return { qty: `${units.toLocaleString()} ${unit}`, per };
 }
 
-/* ---------------------------------------------------------- taxes on fees -- */
+/* ---------------------------------------------------- per-delivery taxes -- */
 
 const stateOfShipto = (shiptoId: string) => shiptoOf(shiptoId).address.split(", ").slice(-1)[0] ?? "";
 /** A tax for this ticket: active, the customer's tenant's, and the ship-to's state. */
@@ -116,10 +113,6 @@ function taxReaches(t: Tax, row: ConfigRow) {
   const st = stateOfShipto(row.shiptoId);
   /* Counties are not on the sample ship-tos — a state match stands in. */
   return t.jurisdiction.some((j) => j.state === ALL_STATES || j.state === st);
-}
-/** The excise taxes charged on a fee: per unit, amount based, %, the fee picked. */
-export function taxesOnFee(taxes: Tax[], feeId: string, row: ConfigRow): Tax[] {
-  return taxes.filter((t) => t.per === "unit" && t.basis === "amount" && t.unit === "%" && t.fees.includes(feeId) && taxReaches(t, row));
 }
 /** The per-delivery excise taxes on a ticket: once, when its product is one picked. */
 export function perDeliveryTaxes(taxes: Tax[], row: ConfigRow): Tax[] {
@@ -231,9 +224,6 @@ export function OrderDetailsSheet({ order: o, onClose, level }: { order: PricedO
   const sum = (keep: (g: string) => boolean) => o.components.filter((c) => keep(c.group)).reduce((t, c) => t + c.amount, 0);
   const productTotal = sum((g) => g !== "Fee" && g !== "Tax");
   const taxes = o.components.filter((c) => c.group === "Tax");
-  /* TAX ON A FEE — a % of the fee's amount, under the fee. */
-  const feeTax = (x: OrderFee) =>
-    row && x.amount !== null ? taxesOnFee(allTaxes, x.fee.id, row).map((t) => ({ tax: t, amount: (x.amount! * t.rate) / 100 })) : [];
   /* PER DELIVERY — once on the ticket; in the estimate before delivery too. */
   const perDelivery = row ? perDeliveryTaxes(allTaxes, row) : [];
   /* FREIGHT — the precedence's pick, or the one picked on the order. */
@@ -280,7 +270,7 @@ export function OrderDetailsSheet({ order: o, onClose, level }: { order: PricedO
   const fShort = fm && row && !scheduled ? shortfallFor(fm.freight, totalGal, row.productId) : null;
   const freightTotal = (fAmount ?? 0) + (fShort?.amount ?? 0);
   const orderLevel =
-    billed.reduce((t, x) => t + (x.amount ?? 0) + feeTax(x).reduce((u, y) => u + y.amount, 0), 0) +
+    billed.reduce((t, x) => t + (x.amount ?? 0), 0) +
     taxes.reduce((t, c) => t + c.amount, 0) +
     perDelivery.reduce((t, x) => t + x.rate, 0) +
     (fShort?.amount ?? 0);
@@ -585,7 +575,6 @@ export function OrderDetailsSheet({ order: o, onClose, level }: { order: PricedO
                 </tr>
                 {!shut.has("orders") && billed.map((x) => {
                   const q = qtyOf(x.fee, o);
-                  const onIt = feeTax(x);
                   return (
                     <React.Fragment key={x.fee.id}>
                     <tr className="group/row h-12 border-b border-border">
@@ -624,15 +613,6 @@ export function OrderDetailsSheet({ order: o, onClose, level }: { order: PricedO
                         </span>
                       </td>
                     </tr>
-                    {onIt.map((y) => (
-                        <tr key={`${x.fee.id}-${y.tax.id}`} className="h-11 border-b border-border">
-                          <td className="py-2 pr-3 pl-12 text-muted-foreground">Tax · {y.tax.name}</td>
-                          <td className="px-3 tabular-nums text-muted-foreground">{money2(x.amount ?? 0)}</td>
-                          <td className="px-3 tabular-nums text-muted-foreground">{y.tax.rate}%</td>
-                          <td className="px-3 text-right tabular-nums">{money2(y.amount)}</td>
-                          <td />
-                        </tr>
-                      ))}
                     </React.Fragment>
                   );
                 })}

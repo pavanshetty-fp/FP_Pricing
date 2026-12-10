@@ -30,12 +30,12 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { cn } from "@/lib/utils";
 import { SheetField, SheetSection, SheetSectionNote } from "@/components/side-sheet/parts";
 import {
-  TableCellMultiSelect,
   TableCellSelect,
   TableRequiredLabel,
   TableRowRemove,
 } from "@/components/form-layout/table-cells";
 import { HangingAdd } from "../HangingAdd";
+import { SelectionTabsMultiSelect } from "./SelectionTabsMultiSelect";
 import type { ListColumn } from "../ListTable";
 import type { ListFacet } from "../ListFilters";
 import { RecordSheet, useDraftSaveState, DraftStatusChip } from "../RecordSheet";
@@ -44,13 +44,13 @@ import { StandardList } from "../StandardList";
 import { uniq } from "./changeLog";
 import { customerIn, inTenant, useTenant } from "./tenant";
 import { useChangeLog } from "./changeLogStore";
-import { useFees } from "./fees";
 import { HistorySheet, type HistoryItem } from "./HistorySheet";
 import { fitColumns } from "./fitColumns";
 import {
   ALL_STATES,
   BASIS_LABEL,
   CATEGORIES,
+  AFTER_BASE,
   COMPONENTS_OF,
   COMPONENT_LABEL,
   COUNTIES,
@@ -303,25 +303,24 @@ function TaxSheet({ id, from, onClose }: { id: string | null; from?: string; onC
 
   /* PER DELIVERY (Rolfson, 2026-12-07) — a flat $ once per ticket: no rate
      calculation, no components, products include only. */
-  const perDelivery = d.type === "excise" && d.per === "delivery";
+  const perDelivery = located && d.type === "excise" && d.per === "delivery";
   const amount = !perDelivery && (d.type === "sales" || d.basis === "amount");
-  /* PRODUCTS (Rolfson, 2026-12-07) — every tax picks its products. */
-  const products = true;
-  /* FEES (Rolfson, 2026-12-07) — a % of an order-level fee's amount. */
-  const onFees = d.type === "excise" && !perDelivery && d.basis === "amount" && d.unit === "%";
-  /* FEES PICKED (Rolfson, 2026-12-07) — Quantity based, the unit and the
-     components are held; the reason shows on hover (IX-8). */
-  const feeLock = onFees && d.fees.length > 0;
+  /* WHAT THE LOCATION SWITCH SHOWS (Yash, 2026-12-10) — off: excise is rate
+     and components only (assigned on pricing), sales scopes ship-tos and
+     products. On: excise picks per unit or per delivery, and both pick
+     products; the jurisdiction stands in for ship-tos. */
+  const products = located || d.type === "sales";
+  const shiptos = !located && d.type === "sales";
   const missing = [
     !d.name.trim() && { key: "name", label: "Enter a name", target: "tax-details" },
     !d.erpId.trim() && { key: "erp", label: "Enter an ERP ID", target: "tax-details" },
     located && d.jurisdiction.some((j) => !j.state) && { key: "jur", label: "Choose a state", target: "tax-jurisdiction" },
     /* EXCLUDE NAMES WHAT IT LEAVES OUT (Yash, 2026-12-09) — nothing is excluded
        until it is picked; "All" is never the default of an exclude. */
-    d.type === "sales" && d.shiptoMode === "exclude" && d.shiptos.some((s) => !s.shiptos.length) && { key: "ship", label: "Choose ship-tos to exclude", target: "tax-shiptos" },
+    shiptos && d.shiptoMode === "exclude" && d.shiptos.some((s) => !s.shiptos.length) && { key: "ship", label: "Choose ship-tos to exclude", target: "tax-shiptos" },
     products && d.productMode === "exclude" && d.products.some((p) => !p.products.length) && { key: "prod", label: "Choose products to exclude", target: "tax-products" },
     !(d.rate > 0) && { key: "rate", label: "Enter a rate", target: "tax-rate" },
-    amount && !feeLock && !d.components.some((c) => c.component) && { key: "comp", label: "Choose a component", target: "tax-components" },
+    amount && !d.components.some((c) => c.component) && { key: "comp", label: "Choose a component", target: "tax-components" },
   ].filter(Boolean) as { key: string; label: string; target: string }[];
 
   const create = () => {
@@ -399,7 +398,6 @@ function TaxSheet({ id, from, onClose }: { id: string | null; from?: string; onC
                   /* Sales is per unit, in %. */
                   per: type === "sales" ? "unit" : d.per,
                   unit: type === "sales" ? "%" : d.unit,
-                  fees: type === "sales" ? [] : d.fees,
                   /* Components are the type's own — a switch starts them over. */
                   components: [{ component: "", taxes: [] }],
                 })
@@ -407,7 +405,7 @@ function TaxSheet({ id, from, onClose }: { id: string | null; from?: string; onC
             />
           </SheetSection>
 
-          {d.type === "excise" && (
+          {located && d.type === "excise" && (
             <SheetSection title="Charge per" id="tax-per">
               <CardChoice<TaxPer>
                 id="tax-per"
@@ -419,7 +417,7 @@ function TaxSheet({ id, from, onClose }: { id: string | null; from?: string; onC
                 onChange={(per) =>
                   patch(
                     per === "delivery"
-                      ? { per, unit: "$", productMode: "include", components: [{ component: "", taxes: [] }], fees: [] }
+                      ? { per, unit: "$", productMode: "include", components: [{ component: "", taxes: [] }] }
                       : { per, unit: d.basis === "quantity" ? "$" : "%" },
                   )
                 }
@@ -427,11 +425,10 @@ function TaxSheet({ id, from, onClose }: { id: string | null; from?: string; onC
             </SheetSection>
           )}
           {located && <JurisdictionSection d={d} patch={patch} />}
-          {d.type === "sales" && <ShiptoSection d={d} patch={patch} />}
+          {shiptos && <ShiptoSection d={d} patch={patch} />}
           {products && <ProductSection d={d} patch={patch} includeOnly={perDelivery} />}
-          {onFees && <FeeSection d={d} patch={patch} />}
-          <RateSection d={d} patch={patch} feeLock={feeLock} />
-          {amount && <ComponentSection d={d} patch={patch} taxes={store.taxes} locked={feeLock} />}
+          <RateSection d={d} patch={patch} perDelivery={perDelivery} />
+          {amount && <ComponentSection d={d} patch={patch} taxes={store.taxes} />}
         </div>
         <SheetRail>
           <SummaryCard title="Reach">
@@ -458,16 +455,14 @@ function TaxSheet({ id, from, onClose }: { id: string | null; from?: string; onC
 /** The configured ship-tos a tax's scope takes in. Excise without location-
  *  based taxes has no scope — it is assigned on a ship-to's pricing. */
 function reachOf(d: Tax, located: boolean, rows: { configured: boolean; customerId: string; shiptoId: string; productId: string }[]) {
-  const perDelivery = d.type === "excise" && d.per === "delivery";
-  if (d.type === "excise" && !located && !perDelivery) return null;
+  if (d.type === "excise" && !located) return null;
   const stateOfShipto = (sid: string) => SHIPTOS.find((s) => s.id === sid)?.address.split(", ").slice(-1)[0] ?? "";
   const shipOk = (cid: string, sid: string) => {
-    if (d.type !== "sales") return true;
+    if (located || d.type !== "sales") return true;
     const hit = d.shiptos.some((s) => (!s.customer || s.customer === cid) && (s.shiptos.length ? s.shiptos.includes(sid) : d.shiptoMode === "include"));
     return d.shiptoMode === "include" ? hit : !hit;
   };
   const prodOk = (pid: string) => {
-    if (d.type === "excise" && !located && !perDelivery) return true;
     const cat = PRODUCTS.find((p) => p.id === pid)?.categoryId ?? "";
     const hit = d.products.some((p) => (!p.category || p.category === cat) && (p.products.length ? p.products.includes(pid) : d.productMode === "include"));
     return d.productMode === "include" ? hit : !hit;
@@ -477,8 +472,6 @@ function reachOf(d: Tax, located: boolean, rows: { configured: boolean; customer
   const hit = rows.filter((r) => r.configured && jurOk(r.shiptoId) && shipOk(r.customerId, r.shiptoId) && prodOk(r.productId));
   return { customers: uniq(hit.map((r) => r.customerId)).length, shiptos: uniq(hit.map((r) => r.shiptoId)).length };
 }
-
-const FEE_LOCK = "Held while fees are selected. Remove the fees to change it.";
 
 /** A HELD CONTROL — dead, its reason on hover or focus (IX-8). */
 function Held({ reason, children, className }: { reason: string | false; children: React.ReactNode; className?: string }) {
@@ -622,14 +615,13 @@ function JurisdictionSection({ d, patch }: { d: Tax; patch: Patch }) {
                   />
                 </td>
                 <td className="relative p-0">
-                  <TableCellMultiSelect
+                  <SelectionTabsMultiSelect
                     values={j.state ? toAll(j.counties, ALL_K) : []}
                     options={one ? COUNTIES[j.state] : []}
                     allOption={ALL_K}
                     disabled={!one}
                     placeholder="Select counties"
                     unitLabel="county"
-                    summary={j.counties.length > 1 ? `${j.counties.length} counties` : undefined}
                     aria-label={`Counties, row ${i + 1}`}
                     onChange={(v) => setRow(i, { counties: fromAll(v, ALL_K) })}
                   />
@@ -702,7 +694,7 @@ function ShiptoSection({ d, patch }: { d: Tax; patch: Patch }) {
                   />
                 </td>
                 <td className="relative p-0">
-                  <TableCellMultiSelect
+                  <SelectionTabsMultiSelect
                     values={ex ? s.shiptos.map(sname) : toAll(s.shiptos.map(sname), ALL_S)}
                     options={[...s.shiptos.map(sname), ...ships.filter((x) => !s.shiptos.includes(x.id)).map((x) => x.name)]}
                     allOption={ex ? undefined : ALL_S}
@@ -739,6 +731,13 @@ function ProductSection({ d, patch, includeOnly }: { d: Tax; patch: Patch; inclu
       id="tax-products"
       flush
       action={includeOnly ? undefined : <ModeChoice id="tax-product-mode" value={d.productMode} onChange={(productMode) => patch({ productMode })} />}
+      note={
+        includeOnly ? (
+          <SheetSectionNote label="About per delivery products">
+            This tax applies once per delivery when one or more of these products is on the ticket.
+          </SheetSectionNote>
+        ) : undefined
+      }
       hanging={
         <HangingAdd
           label="Add category"
@@ -764,25 +763,43 @@ function ProductSection({ d, patch, includeOnly }: { d: Tax; patch: Patch; inclu
         </thead>
         <tbody>
           {d.products.map((p, i) => {
-            const opts = PRODUCTS.filter((x) => !p.category || x.categoryId === p.category);
+            const opts = PRODUCTS.filter((x) => (ex ? x.categoryId === p.category : !p.category || x.categoryId === p.category));
             return (
               <tr key={i} className={TR}>
                 <td className="relative p-0">
                   {/* ONE VALUE — a row is one category (or all); its products are picked beside it. */}
+                  {/* EXCLUDE PICKS ITS CATEGORIES (Yash, 2026-12-09) — no "All
+                      categories"; several picked become a row each. */}
                   <TableCellSelect
                     autoFocus={i === added}
-                    value={catName(p.category)}
-                    options={[ALL_G, ...CATEGORIES.map((c) => c.name)]}
+                    value={ex ? (p.category ? catName(p.category) : "") : catName(p.category)}
+                    placeholder="Select category"
+                    options={ex ? CATEGORIES.map((c) => c.name) : [ALL_G, ...CATEGORIES.map((c) => c.name)]}
                     aria-label={`Product category, row ${i + 1}`}
+                    multiple={
+                      ex
+                        ? {
+                            taken: d.products.filter((_, k) => k !== i).map((x) => x.category).filter(Boolean).map(catName),
+                            onApply: (picked) => {
+                              const ids = picked.map((n) => CATEGORIES.find((c) => c.name === n)!.id);
+                              if (!ids.length) return;
+                              const rows = [...d.products];
+                              rows.splice(i, 1, ...ids.map((category, k) => (k === 0 && category === p.category ? p : { category, products: [] })));
+                              patch({ products: rows });
+                            },
+                          }
+                        : undefined
+                    }
                     onChange={(n) => setRow(i, { category: n === ALL_G ? "" : CATEGORIES.find((c) => c.name === n)!.id, products: [] })}
                   />
                 </td>
                 <td className="relative p-0">
-                  <TableCellMultiSelect
+                  <SelectionTabsMultiSelect
                     values={ex ? p.products.map(pname) : toAll(p.products.map(pname), ALL_P)}
                     options={[...p.products.map(pname), ...opts.filter((x) => !p.products.includes(x.id)).map((x) => x.name)]}
                     allOption={ex ? undefined : ALL_P}
                     placeholder={ex ? "Select products to exclude" : "Select products"}
+                    disabled={ex && !p.category}
                     unitLabel="product"
 
                     aria-label={`Products, row ${i + 1}`}
@@ -832,8 +849,8 @@ function RateField({ value, unit, onChange }: { value: number; unit: string; onC
 
 /** EXCISE PER UNIT: AMOUNT OR QUANTITY, in dev's order, the rate in $ or %
  *  (dev's unit picker). PER DELIVERY: a flat $. SALES: AMOUNT, %. */
-function RateSection({ d, patch, feeLock }: { d: Tax; patch: Patch; feeLock: boolean }) {
-  if (d.type === "excise" && d.per === "delivery")
+function RateSection({ d, patch, perDelivery }: { d: Tax; patch: Patch; perDelivery: boolean }) {
+  if (perDelivery)
     return (
       <SheetSection title="Rate" id="tax-rate">
         <SheetField label="Rate" required>
@@ -852,8 +869,7 @@ function RateSection({ d, patch, feeLock }: { d: Tax; patch: Patch; feeLock: boo
             ["amount", BASIS_LABEL.amount],
             ["quantity", BASIS_LABEL.quantity],
           ]}
-          held={{ value: "quantity", reason: feeLock && FEE_LOCK }}
-          onChange={(basis) => patch({ basis, rate: 0, unit: basis === "quantity" ? "$" : "%", components: [{ component: "", taxes: [] }], fees: [] })}
+          onChange={(basis) => patch({ basis, rate: 0, unit: basis === "quantity" ? "$" : "%", components: [{ component: "", taxes: [] }] })}
         />
       )}
       {d.type === "excise" ? (
@@ -862,16 +878,7 @@ function RateSection({ d, patch, feeLock }: { d: Tax; patch: Patch; feeLock: boo
             <RateField value={d.rate} unit={suffix} onChange={(rate) => patch({ rate })} />
           </SheetField>
           <SheetField label="Unit">
-            <Held reason={feeLock && FEE_LOCK}>
-              <Combobox
-                className="w-full"
-                value={d.unit}
-                options={["$", "%"]}
-                disabled={feeLock}
-                onValueChange={(u) => patch({ unit: u as TaxUnit, fees: u === "%" ? d.fees : [] })}
-                aria-label="Unit"
-              />
-            </Held>
+            <Combobox className="w-full" value={d.unit} options={["$", "%"]} onValueChange={(u) => patch({ unit: u as TaxUnit })} aria-label="Unit" />
           </SheetField>
         </div>
       ) : (
@@ -883,59 +890,23 @@ function RateSection({ d, patch, feeLock }: { d: Tax; patch: Patch; feeLock: boo
   );
 }
 
-/* ------------------------------------------------------------------- fees -- */
-
-/** FEES (Rolfson, 2026-12-07) — the order-level fees the tax is charged on,
- *  a % of each one's amount. Include only. */
-function FeeSection({ d, patch }: { d: Tax; patch: Patch }) {
-  const { fees } = useFees();
-  const tenant = useTenant();
-  const offered = fees.filter((f) => f.active && inTenant(f.tenant, tenant));
-  const fname = (id: string) => fees.find((f) => f.id === id)?.name ?? id;
-  return (
-    <SheetSection
-      title="Fees"
-      id="tax-fees"
-      flush
-      note={
-        <SheetSectionNote label="About fees">
-          This tax is also charged on the fees picked here, at its rate on each fee's amount. Each one shows under its fee on the order.
-        </SheetSectionNote>
-      }
-    >
-      <table className="w-full table-fixed border-collapse">
-        <thead>
-          <tr className="border-b border-border bg-fp-table-header">
-            <th className={TH}>Order-level fees</th>
-          </tr>
-        </thead>
-        <tbody>
-          <tr className={TR}>
-            <td className="relative p-0">
-              <TableCellMultiSelect
-                values={d.fees.map(fname)}
-                options={offered.map((f) => f.name)}
-                placeholder="Select fees"
-                unitLabel="fee"
-                summary={d.fees.length > 1 ? `${d.fees.length} fees` : undefined}
-                aria-label="Fees"
-                onChange={(v) => patch({ fees: v.map((n) => offered.find((f) => f.name === n)?.id ?? n) })}
-              />
-            </td>
-          </tr>
-        </tbody>
-      </table>
-    </SheetSection>
-  );
-}
-
 /* ------------------------------------------------------------- components -- */
 
 /** WHAT IT IS CHARGED ON — the type's own components (dev). Fee is every
- *  applicable fee on the order; Other taxes are the taxes picked. */
-function ComponentSection({ d, patch, taxes, locked }: { d: Tax; patch: Patch; taxes: Tax[]; locked: boolean }) {
-  const setRow = (i: number, p: Partial<ComponentRow>) => patch({ components: d.components.map((c, k) => (k === i ? { ...c, ...p } : c)) });
-  const own = COMPONENTS_OF[d.type];
+ *  applicable fee on the order; Other taxes are the taxes picked.
+ *  EXCISE (Yash, 2026-12-10) — the first row is Base price or Total amount at
+ *  product level; after Base price, Margin, Fee and Other taxes can be added. */
+function ComponentSection({ d, patch, taxes }: { d: Tax; patch: Patch; taxes: Tax[] }) {
+  const excise = d.type === "excise";
+  const setRow = (i: number, p: Partial<ComponentRow>) =>
+    patch({
+      components: d.components
+        .map((c, k) => (k === i ? { ...c, ...p } : c))
+        /* Total amount at product level holds the rest — the added rows go. */
+        .filter((_, k) => !(excise && i === 0 && k > 0 && p.component !== undefined && p.component !== "basePrice")),
+    });
+  const ownOf = (i: number): TaxComponent[] => (!excise ? COMPONENTS_OF.sales : i === 0 ? COMPONENTS_OF.excise : AFTER_BASE);
+  const own = excise ? (d.components[0]?.component === "basePrice" ? [...COMPONENTS_OF.excise.slice(0, 1), ...AFTER_BASE] : COMPONENTS_OF.excise.slice(0, 1)) : COMPONENTS_OF.sales;
   const others = taxes.filter((t) => t.id !== d.id && t.active);
   const tname = (id: string) => taxes.find((t) => t.id === id)?.name ?? id;
   const used = d.components.map((c) => c.component);
@@ -948,7 +919,7 @@ function ComponentSection({ d, patch, taxes, locked }: { d: Tax; patch: Patch; t
       hanging={
         <HangingAdd
           label="Add component"
-          disabled={locked || d.components.length >= own.length}
+          disabled={d.components.length >= own.length}
           onClick={() => {
             setAdded(d.components.length);
             patch({ components: [...d.components, { component: "", taxes: [] }] });
@@ -956,7 +927,6 @@ function ComponentSection({ d, patch, taxes, locked }: { d: Tax; patch: Patch; t
         />
       }
     >
-      <Held reason={locked && FEE_LOCK} className="rounded-none opacity-50">
       <table className="w-full table-fixed border-collapse">
         <colgroup>
           <col className="w-[40%]" />
@@ -981,25 +951,24 @@ function ComponentSection({ d, patch, taxes, locked }: { d: Tax; patch: Patch; t
                   autoFocus={i === added}
                   value={c.component ? COMPONENT_LABEL[c.component] : ""}
                   placeholder="Select component"
-                  options={own.filter((o) => o === c.component || !used.includes(o)).map((o) => COMPONENT_LABEL[o])}
+                  options={ownOf(i).filter((o) => o === c.component || !used.includes(o)).map((o) => COMPONENT_LABEL[o])}
                   aria-label={`Component, row ${i + 1}`}
-                  onChange={(l) => setRow(i, { component: (own.find((o) => COMPONENT_LABEL[o] === l) ?? "") as TaxComponent | "", taxes: [] })}
+                  onChange={(l) => setRow(i, { component: (ownOf(i).find((o) => COMPONENT_LABEL[o] === l) ?? "") as TaxComponent | "", taxes: [] })}
                 />
               </td>
               <td className="relative p-0">
                 {c.component === "otherTaxes" ? (
-                  <TableCellMultiSelect
+                  <SelectionTabsMultiSelect
                     values={c.taxes.map(tname)}
                     options={others.map((t) => t.name)}
                     placeholder="Select taxes"
                     unitLabel="tax"
-                    summary={c.taxes.length > 1 ? `${c.taxes.length} taxes` : undefined}
                     aria-label={`Taxes, row ${i + 1}`}
                     onChange={(v) => setRow(i, { taxes: v.map((n) => others.find((t) => t.name === n)?.id ?? n) })}
                   />
                 ) : c.component ? (
                   <span className="flex h-11 items-center px-3 text-sm text-muted-foreground">
-                    {c.component === "fees" ? "All applicable fees" : "Not applicable"}
+                    {c.component === "fees" ? "All applicable fees" : c.component === "margin" ? "All applicable margins" : "Not applicable"}
                   </span>
                 ) : (
                   /* ONE VALUE — waits for its component; Other taxes opens it. */
@@ -1007,7 +976,8 @@ function ComponentSection({ d, patch, taxes, locked }: { d: Tax; patch: Patch; t
                 )}
               </td>
               <td className={BIN_TD}>
-                {d.components.length > 1 && (
+                {/* Excise's first row holds the rest — it changes, never goes. */}
+                {d.components.length > 1 && !(excise && i === 0) && (
                   <TableRowRemove aria-label={`Remove component row ${i + 1}`} onRemove={() => patch({ components: d.components.filter((_, k) => k !== i) })} />
                 )}
               </td>
@@ -1015,7 +985,6 @@ function ComponentSection({ d, patch, taxes, locked }: { d: Tax; patch: Patch; t
           ))}
         </tbody>
       </table>
-      </Held>
     </SheetSection>
   );
 }

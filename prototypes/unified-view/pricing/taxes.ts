@@ -30,7 +30,7 @@ import { currentTenant, type TenantId } from "./tenant";
 
 export type TaxType = "excise" | "sales";
 export type TaxBasis = "amount" | "quantity";
-export type TaxComponent = "basePrice" | "productTotal" | "fees" | "otherTaxes";
+export type TaxComponent = "basePrice" | "productTotal" | "margin" | "fees" | "otherTaxes";
 
 export const TYPE_LABEL: Record<TaxType, string> = { excise: "Excise/Motor-Fuel", sales: "Sales" };
 export const BASIS_LABEL: Record<TaxBasis, string> = { amount: "Amount based", quantity: "Quantity based" };
@@ -40,6 +40,7 @@ export type TaxUnit = "$" | "%";
 export const COMPONENT_LABEL: Record<TaxComponent, string> = {
   basePrice: "Base price",
   productTotal: "Total amount at product level",
+  margin: "Margin",
   fees: "Fee",
   otherTaxes: "Other taxes",
 };
@@ -48,6 +49,9 @@ export const COMPONENTS_OF: Record<TaxType, TaxComponent[]> = {
   excise: ["basePrice", "productTotal"],
   sales: ["fees", "otherTaxes"],
 };
+/** BASE PRICE TAKES MORE (Yash, 2026-12-10) — excise on Base price can add
+ *  Margin, Fee and Other taxes; Total amount at product level already holds them. */
+export const AFTER_BASE: TaxComponent[] = ["margin", "fees", "otherTaxes"];
 
 /** A jurisdiction row on every state. */
 export const ALL_STATES = "*";
@@ -97,8 +101,6 @@ export interface Tax {
   productMode: ScopeMode;
   products: ProductScopeRow[];
   components: ComponentRow[];
-  /** Excise per unit, amount based, %: the order-level fees it is charged on (include only). */
-  fees: string[];
   active: boolean;
   /** A tenant's own tax; none = every tenant's. */
   tenant?: TenantId;
@@ -113,11 +115,11 @@ export const STATE_NAME: Record<string, string> = {
   TX: "Texas",
 };
 export const COUNTIES: Record<string, string[]> = {
-  AL: ["Baldwin", "Clarke", "Mobile"],
-  LA: ["Acadia", "Calcasieu", "Cameron", "East Baton Rouge", "Jefferson", "Lafayette", "Orleans", "St. Bernard", "Terrebonne", "Vermilion"],
-  MS: ["Bolivar", "Harrison", "Leflore", "Sunflower", "Washington"],
-  NM: ["Eddy", "Lea"],
-  TX: ["Bexar", "Brazos", "Dallas", "Ector", "Galveston", "Harris", "Jefferson", "Kerr", "Lubbock", "Midland", "Nueces", "Tarrant", "Travis"],
+  AL: ["Autauga", "Baldwin", "Choctaw", "Clarke", "Conecuh", "Escambia", "Jefferson", "Madison", "Mobile", "Monroe", "Montgomery", "Shelby", "Tuscaloosa", "Washington"],
+  LA: ["Acadia", "Allen", "Ascension", "Beauregard", "Bossier", "Caddo", "Calcasieu", "Cameron", "Concordia", "East Baton Rouge", "Iberia", "Jefferson", "Jefferson Davis", "Lafayette", "Lafourche", "Livingston", "Orleans", "Ouachita", "Plaquemines", "Rapides", "St. Bernard", "St. Charles", "St. Landry", "St. Mary", "St. Tammany", "Terrebonne", "Vermilion", "Webster"],
+  MS: ["Adams", "Bolivar", "Coahoma", "DeSoto", "Forrest", "Hancock", "Harrison", "Hinds", "Jackson", "Lamar", "Leflore", "Lowndes", "Madison", "Rankin", "Sunflower", "Washington"],
+  NM: ["Bernalillo", "Chaves", "Curry", "Doña Ana", "Eddy", "Lea", "Lincoln", "Otero", "Roosevelt", "San Juan", "Sandoval", "Santa Fe"],
+  TX: ["Andrews", "Angelina", "Bexar", "Brazos", "Cameron", "Collin", "Crane", "Dallas", "Denton", "Ector", "El Paso", "Fort Bend", "Galveston", "Gregg", "Harris", "Hidalgo", "Howard", "Jefferson", "Kerr", "Loving", "Lubbock", "Martin", "Midland", "Montgomery", "Nacogdoches", "Nueces", "Orange", "Pecos", "Reeves", "Robertson", "Smith", "Tarrant", "Travis", "Upton", "Ward", "Williamson", "Winkler"],
 };
 export const STATE_CODES = Object.keys(STATE_NAME);
 
@@ -128,7 +130,6 @@ const tax = (t: Partial<Tax> & Pick<Tax, "id" | "name" | "type" | "basis" | "rat
   desc: "",
   per: "unit",
   unit: t.basis === "quantity" ? "$" : "%",
-  fees: [],
   jurisdiction: [{ state: ALL_STATES, counties: [] }],
   shiptoMode: "include",
   shiptos: [{ customer: "", shiptos: [] }],
@@ -202,7 +203,6 @@ const SEED: Tax[] = [
     jurisdiction: [{ state: "NM", counties: ["Lea"] }],
     products: fuel(["diesel"]),
     components: [{ component: "basePrice", taxes: [] }],
-    fees: ["fe-frack-fuel"],
     tenant: "rolfson",
   }),
 ];
@@ -330,7 +330,6 @@ export function taxEdits(a: Tax, b: Tax): string[] {
   if (a.shiptoMode !== b.shiptoMode || JSON.stringify(a.shiptos) !== JSON.stringify(b.shiptos)) pair("Ship-tos", shiptoScopeText(a), shiptoScopeText(b));
   if (a.productMode !== b.productMode || JSON.stringify(a.products) !== JSON.stringify(b.products)) out.push("Products changed");
   pair("Taxable components", componentsText(a), componentsText(b));
-  if (a.fees.join() !== b.fees.join()) out.push("Fees changed");
   if (a.active !== b.active) out.push(b.active ? "Activated" : "Deactivated");
   return out;
 }

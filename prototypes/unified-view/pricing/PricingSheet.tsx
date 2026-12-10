@@ -34,6 +34,7 @@ import {
   type Setting,
 } from "./changeLog";
 import { useTaxes } from "./taxes";
+import { CustomerExemptSection, ShiptoExemptSection } from "./TaxExemptions";
 import { inTenant } from "./tenant";
 import { addEntity, configureShiptos, metaOf, existingOff, jobFor, jobMessage, modeOf, nearestFrom, saveDraftMarket, shiptoPoint, savePricing, setShiptoMode, useChangeLog } from "./changeLogStore";
 import { PendingStrip, attend } from "../PendingStrip";
@@ -703,6 +704,15 @@ function PricingSheetBody({
         </div>
 
         </fieldset>
+        {/* TAX EXEMPTIONS SIT APART FROM PRICING (Yash, 2026-12-11) — saved on
+            their own, whether the pricing is configured or not. */}
+        <div className="mt-10">
+          {isRow ? (
+            ownerId && target.kind === "row" && <ShiptoExemptSection customerId={ownerId} shiptoId={target.shiptoId} />
+          ) : (
+            <CustomerExemptSection customerId={(target as { customerId: string }).customerId} />
+          )}
+        </div>
         </LockedArea>
         <SheetRail>
           <SummaryCard title="Price summary">

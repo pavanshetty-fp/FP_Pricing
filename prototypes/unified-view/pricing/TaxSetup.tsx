@@ -45,6 +45,8 @@ import { uniq } from "./changeLog";
 import { customerIn, inTenant, useTenant } from "./tenant";
 import { useChangeLog } from "./changeLogStore";
 import { HistorySheet, type HistoryItem } from "./HistorySheet";
+import { exemptCustomersOf, reasonText, useExemptions } from "./exemptions";
+import { ExemptionSheet } from "./TaxExemptions";
 import { fitColumns } from "./fitColumns";
 import {
   ALL_STATES,
@@ -92,13 +94,14 @@ import {
   A new tax is created from the footer; an open tax autosaves.
 */
 
-type K = "name" | "type" | "rate" | "jurisdiction" | "components" | "status" | "actions";
+type K = "name" | "type" | "rate" | "jurisdiction" | "components" | "exempt" | "status" | "actions";
 const COLUMNS: ListColumn<K>[] = [
   { key: "name", label: "Name", width: 240, sortable: true },
   { key: "type", label: "Tax type", width: 160, sortable: true },
   { key: "rate", label: "Rate", width: 140, sortable: true },
   { key: "jurisdiction", label: "Applicable jurisdiction", width: 240, sortable: true },
   { key: "components", label: "Taxable components", width: 240, sortable: true },
+  { key: "exempt", label: "Exempt customers", width: 160, sortable: true },
   { key: "status", label: "Status", width: 120, sortable: true },
   { key: "actions", label: "", width: 44 },
 ];
@@ -109,6 +112,9 @@ export function TaxSetupScreen() {
   /* THE TENANT'S TAXES — shared ones and its own; All shows every one. */
   const taxes = React.useMemo(() => store.taxes.filter((t) => inTenant(t.tenant, tenant)), [store.taxes, tenant]);
   const { locationTaxOn } = useChangeLog();
+  const ex = useExemptions();
+  /* EXEMPT CUSTOMERS (ClickUp 86ey1de6y) — who a rate change affects; excise only. */
+  const exemptN = (t: Tax) => exemptCustomersOf(ex, t.id).filter((e) => customerIn(e.customerId, tenant)).length;
   const [open, setOpen] = React.useState<{ id: string | null; from?: string } | null>(null);
   const [off, setOff] = React.useState<Tax | null>(null);
   const [history, setHistory] = React.useState<string | null>(null);
@@ -124,6 +130,8 @@ export function TaxSetupScreen() {
         return jurisdictionText(t);
       case "components":
         return componentsText(t);
+      case "exempt":
+        return t.type === "excise" ? String(exemptN(t)) : "—";
       case "status":
         return t.active ? "Active" : "Deactivated";
       default:
@@ -134,7 +142,7 @@ export function TaxSetupScreen() {
   const shown = React.useMemo(() => COLUMNS.filter((c) => locationTaxOn || c.key !== "jurisdiction"), [locationTaxOn]);
   const columns = React.useMemo(
     () => fitColumns(shown, taxes, (t, key) => [text(t, key)], ["type", "status"]),
-    [taxes, shown],
+    [taxes, shown, ex],
   ); // eslint-disable-line react-hooks/exhaustive-deps
   const facets: ListFacet[] = (["type", "status"] as K[]).map((key) => ({
     key,
@@ -149,7 +157,7 @@ export function TaxSetupScreen() {
         columns={columns}
         rowId={(t) => t.id}
         text={text}
-        sortValue={(t, key) => (key === "rate" ? t.rate : undefined)}
+        sortValue={(t, key) => (key === "rate" ? t.rate : key === "exempt" ? (t.type === "excise" ? exemptN(t) : -1) : undefined)}
         renderCell={(t, key) => {
           if (key === "status") return t.active ? <Pill kind="success">Active</Pill> : <Pill>Deactivated</Pill>;
           if (key === "type") return <Pill>{TYPE_LABEL[t.type]}</Pill>;
@@ -429,6 +437,7 @@ function TaxSheet({ id, from, onClose }: { id: string | null; from?: string; onC
           {products && <ProductSection d={d} patch={patch} includeOnly={perDelivery} />}
           <RateSection d={d} patch={patch} perDelivery={perDelivery} />
           {amount && <ComponentSection d={d} patch={patch} taxes={store.taxes} />}
+          {!creating && d.type === "excise" && <ExemptSection taxId={d.id} />}
         </div>
         <SheetRail>
           <SummaryCard title="Reach">
@@ -992,6 +1001,57 @@ function ComponentSection({ d, patch, taxes }: { d: Tax; patch: Patch; taxes: Ta
           ))}
         </tbody>
       </table>
+    </SheetSection>
+  );
+}
+
+/* --------------------------------------------------------- exempt customers -- */
+
+/** EXEMPT CUSTOMERS (ClickUp 86ey1de6y) — read only here; a customer opens
+ *  its exemptions, where they are changed. */
+function ExemptSection({ taxId }: { taxId: string }) {
+  const ex = useExemptions();
+  const tenant = useTenant();
+  const [open, setOpen] = React.useState<string | null>(null);
+  const list = exemptCustomersOf(ex, taxId).filter((e) => customerIn(e.customerId, tenant));
+  return (
+    <SheetSection title="Exempt customers" id="tax-exempt" flush>
+      <table className="w-full table-fixed border-collapse">
+        <colgroup>
+          <col className="w-[40%]" />
+          <col className="w-[30%]" />
+          <col />
+        </colgroup>
+        <thead>
+          <tr className="border-b border-border bg-fp-table-header">
+            <th className={TH}>Customer</th>
+            <th className={TH}>Reason</th>
+            <th className={TH}>Certificate no.</th>
+          </tr>
+        </thead>
+        <tbody>
+          {list.length === 0 ? (
+            <tr className={TR}>
+              <td colSpan={3} className="px-3 text-sm text-muted-foreground">
+                No customer is exempt from this tax.
+              </td>
+            </tr>
+          ) : (
+            list.map((e) => (
+              <tr key={e.id} className={TR}>
+                <td className="px-3">
+                  <button type="button" className="truncate text-sm text-foreground underline-offset-4 hover:underline" onClick={() => setOpen(e.customerId)}>
+                    {cname(e.customerId)}
+                  </button>
+                </td>
+                <td className="truncate px-3 text-sm">{reasonText(e)}</td>
+                <td className="truncate px-3 text-sm">{e.cert || <span className="text-muted-foreground">—</span>}</td>
+              </tr>
+            ))
+          )}
+        </tbody>
+      </table>
+      {open && <ExemptionSheet customerId={open} level={2} onClose={() => setOpen(null)} />}
     </SheetSection>
   );
 }

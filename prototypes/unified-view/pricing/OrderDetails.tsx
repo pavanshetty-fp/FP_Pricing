@@ -1,10 +1,12 @@
 import * as React from "react";
 import { toast } from "sonner";
-import { ChevronDown, ChevronRight, FileText, MapPin, Pencil, Receipt, RotateCcw, Trash2, Truck } from "lucide-react";
+import { ChevronDown, ChevronRight, FileText, MapPin, Pencil, Receipt, RotateCcw, ShieldOff, Trash2, Truck } from "lucide-react";
+import { Textarea } from "@/components/ui/textarea";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { TableCellInput } from "@/components/form-layout/table-cells";
 import { Pill } from "@/components/ui/pill";
+import { cn } from "@/lib/utils";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
@@ -19,6 +21,7 @@ import { useChangeLog } from "./changeLogStore";
 import { amountAt, feesOnOrder, setOrderFee, setOrderFeeRate, setOrderStatus, syncOwn, useFees, useHubMap, type Fee, type OrderFee } from "./fees";
 import { ALL_STATES, useTaxes, type Tax } from "./taxes";
 import { customerTenant } from "./tenant";
+import { exemptionFor, orderCharged, reasonText, setOrderExemption, useExemptions } from "./exemptions";
 import { bandTotal, bandsFor, orderFreight, orderOrigin, rangeText, rateFor, rateOf, rateParts, setOrderFreight, setOrderOrigin, shortfallFor, sourceText, useFreight, type Match, type OriginOption, type Place } from "./freight";
 import { placeOfRow, usePlaces } from "./FreightSetup";
 import { Select, SelectContent, SelectItem, SelectTrigger } from "@/components/ui/select";
@@ -214,6 +217,10 @@ export function OrderDetailsSheet({ order: o, onClose, level }: { order: PricedO
   const fstate = useFreight();
   const freightAudit = fstate.audit;
   const places = usePlaces();
+  const ex = useExemptions();
+  const [unexempt, setUnexempt] = React.useState<{ taxId: string; name: string } | null>(null);
+  const [why, setWhy] = React.useState("");
+  const [whyTried, setWhyTried] = React.useState(false);
   if (!o) return null;
   const row = log.rows.find((r) => r.id === o.rowId);
   const n = orderLabel(o);
@@ -224,6 +231,15 @@ export function OrderDetailsSheet({ order: o, onClose, level }: { order: PricedO
   const sum = (keep: (g: string) => boolean) => o.components.filter((c) => keep(c.group)).reduce((t, c) => t + c.amount, 0);
   const productTotal = sum((g) => g !== "Fee" && g !== "Tax");
   const taxes = o.components.filter((c) => c.group === "Tax");
+  /* EXEMPT ON THE ORDER (ClickUp 86ey1de6y) — an exempt tax stays on its line
+     at $0. Removed on this order (a reason asked), it is charged at its rate;
+     re-applied, it is $0 again. Both until the order is invoiced. */
+  const taxIdOf = (c: { key: string }) => c.key.replace(/^tax-/, "");
+  const exemptOf = (c: { key: string }) => (row ? exemptionFor(ex, row.customerId, taxIdOf(c)) : undefined);
+  const chargedOf = (c: { key: string }) => orderCharged(ex, o.id, taxIdOf(c));
+  const isExempt = (c: { key: string }) => !!exemptOf(c) && !chargedOf(c);
+  const taxAmount = (c: { key: string; amount: number }) => (isExempt(c) ? 0 : c.amount);
+
   /* PER DELIVERY — once on the ticket; in the estimate before delivery too. */
   const perDelivery = row ? perDeliveryTaxes(allTaxes, row) : [];
   /* FREIGHT — the precedence's pick, or the one picked on the order. */
@@ -271,7 +287,7 @@ export function OrderDetailsSheet({ order: o, onClose, level }: { order: PricedO
   const freightTotal = (fAmount ?? 0) + (fShort?.amount ?? 0);
   const orderLevel =
     billed.reduce((t, x) => t + (x.amount ?? 0), 0) +
-    taxes.reduce((t, c) => t + c.amount, 0) +
+    taxes.reduce((t, c) => t + taxAmount(c), 0) +
     perDelivery.reduce((t, x) => t + x.rate, 0) +
     (fShort?.amount ?? 0);
   const productWithFreight = productsAmount + (fAmount ?? 0);
@@ -292,6 +308,7 @@ export function OrderDetailsSheet({ order: o, onClose, level }: { order: PricedO
   const history: TimelineEntry[] = [
     { at: new Date(o.placedAt).toISOString(), by: "Dispatch", changes: ["Order placed"] },
     ...(!scheduled ? [{ at: new Date(o.deliveredAt).toISOString(), by: "Driver", changes: ["Delivered"] }] : []),
+    ...(ex.orderAudit[o.id] ?? []).map((a) => ({ at: new Date(a.at).toISOString(), by: a.by, changes: [a.change] })),
     ...(freightAudit[`order:${o.id}`] ?? []).map((a) => ({ at: new Date(a.at).toISOString(), by: a.by, changes: [a.change.replace(` on order ${o.id}`, "").replace(` off order ${o.id}`, " off")] })),
     ...Object.values(store.audit)
       .flat()
@@ -616,15 +633,73 @@ export function OrderDetailsSheet({ order: o, onClose, level }: { order: PricedO
                     </React.Fragment>
                   );
                 })}
-                {!shut.has("orders") && taxes.map((c) => (
-                  <tr key={c.key} className="h-12 border-b border-border">
-                    <td className="px-3">Tax · {c.name}</td>
+                {!shut.has("orders") && taxes.map((c) => {
+                  const e = exemptOf(c);
+                  const off = chargedOf(c);
+                  const zero = isExempt(c);
+                  const open = o.status !== "Invoiced";
+                  return (
+                  <tr key={c.key} className="group/row h-12 border-b border-border">
+                    <td className="px-3 py-2">
+                      <span className="flex min-w-0 flex-col">
+                        <span className="truncate">Tax · {c.name}</span>
+                        {zero && e && (
+                          <span className="mt-0.5 flex min-w-0 items-center gap-1.5">
+                            <Tooltip>
+                              <TooltipTrigger asChild>
+                                <span tabIndex={0} className="shrink-0">
+                                  <Pill>{e.cert ? `Exempt · ${e.cert}` : "Exempt"}</Pill>
+                                </span>
+                              </TooltipTrigger>
+                              <TooltipContent>{`Customer is exempt from this tax. Added by ${e.by} on ${fmtDateTime(e.at)}.`}</TooltipContent>
+                            </Tooltip>
+                            <span className="truncate text-xs text-muted-foreground">{reasonText(e)}</span>
+                          </span>
+                        )}
+                        {e && off && <span className="truncate text-xs text-muted-foreground">{`Exemption removed · ${off.reason}`}</span>}
+                      </span>
+                    </td>
                     <td className="px-3 tabular-nums">{o.gallons.toLocaleString()} gal</td>
-                    <td className="px-3 tabular-nums">${c.perGal.toFixed(4)}/gal</td>
-                    <td className="px-3 text-right tabular-nums">{money2(c.amount)}</td>
-                    <td />
+                    <td className={cn("px-3 tabular-nums", zero && "text-muted-foreground line-through")}>${c.perGal.toFixed(4)}/gal</td>
+                    <td className="px-3 text-right tabular-nums">{money2(taxAmount(c))}</td>
+                    <td className="px-2">
+                      <span className="flex items-center justify-end gap-0.5">
+                        {e && open && zero && (
+                          <Button
+                            variant="ghost"
+                            size="icon-sm"
+                            className="opacity-0 group-hover/row:opacity-100 focus-visible:opacity-100"
+                            aria-label={`${c.name}: remove exemption`}
+                            title="Remove exemption"
+                            onClick={() => {
+                              setWhy("");
+                              setWhyTried(false);
+                              setUnexempt({ taxId: taxIdOf(c), name: c.name });
+                            }}
+                          >
+                            <ShieldOff />
+                          </Button>
+                        )}
+                        {e && open && off && (
+                          <Button
+                            variant="ghost"
+                            size="icon-sm"
+                            className="opacity-0 group-hover/row:opacity-100 focus-visible:opacity-100"
+                            aria-label={`Re-apply exemption, ${c.name}`}
+                            title="Re-apply exemption"
+                            onClick={() => {
+                              setOrderExemption(o.id, taxIdOf(c), null, () => c.name);
+                              toast.success(`Exemption re-applied: ${c.name}`);
+                            }}
+                          >
+                            <RotateCcw />
+                          </Button>
+                        )}
+                      </span>
+                    </td>
                   </tr>
-                ))}
+                  );
+                })}
                 {!shut.has("orders") && perDelivery.map((t) => (
                   <tr key={t.id} className="h-12 border-b border-border">
                     <td className="px-3">Tax · {t.name}</td>
@@ -741,6 +816,43 @@ export function OrderDetailsSheet({ order: o, onClose, level }: { order: PricedO
           }}
         />
       )}
+      <AlertDialog open={!!unexempt} onOpenChange={(v) => !v && setUnexempt(null)}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Remove exemption from {unexempt?.name}?</AlertDialogTitle>
+            <AlertDialogDescription>This order is charged the tax at its rate. The customer stays exempt on other orders.</AlertDialogDescription>
+          </AlertDialogHeader>
+          <Textarea
+            id="unexempt-reason"
+            value={why}
+            onChange={(e) => setWhy(e.target.value)}
+            placeholder="Enter reason"
+            rows={3}
+            aria-label="Reason"
+            aria-invalid={whyTried && !why.trim() ? true : undefined}
+          />
+          <AlertDialogFooter>
+            <AlertDialogCancel>Keep exemption</AlertDialogCancel>
+            {/* A DEAD BUTTON EXPLAINS ON PRESS — an empty reason is marked, the dialog stays. */}
+            <AlertDialogAction
+              onClick={(ev) => {
+                if (!unexempt) return;
+                if (!why.trim()) {
+                  ev.preventDefault();
+                  setWhyTried(true);
+                  document.getElementById("unexempt-reason")?.focus();
+                  return;
+                }
+                setOrderExemption(o.id, unexempt.taxId, { reason: why.trim() }, () => unexempt.name);
+                toast.success(`Exemption removed: ${unexempt.name}`);
+                setUnexempt(null);
+              }}
+            >
+              Remove exemption
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
       <ApplyFeesDialog open={reviewing} fees={toReview} order={o} onClose={() => setReviewing(false)} onApply={apply} />
     </RecordSheet>
   );

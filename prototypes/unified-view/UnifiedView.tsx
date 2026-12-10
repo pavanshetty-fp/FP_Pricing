@@ -53,6 +53,7 @@ import {
   Activity,
   Route,
   Landmark,
+  ShieldOff,
   Tag,
   Plus,
   Fuel,
@@ -71,6 +72,7 @@ import { BulkRulesScreen, BulkTemplatesScreen } from "./pricing/BulkRulesScreen"
 import { MarginSetupScreen, MarketSetupScreen, RateTypeSetupScreen } from "./pricing/SetupScreens";
 import { FeeSetupScreen } from "./pricing/FeeSetup";
 import { TaxSetupScreen } from "./pricing/TaxSetup";
+import { TaxExemptionsScreen } from "./pricing/TaxExemptions";
 import { FreightSetupScreen } from "./pricing/FreightSetup";
 import { TenantMenu } from "./pricing/TenantMenu";
 import { OrderWellScreen } from "./pricing/OrderWell";
@@ -298,6 +300,7 @@ const SUB_NAV: Record<string, NavGroup[]> = {
         { key: "pricing-setup-margin", label: "Margin", icon: <Percent /> },
         { key: "pricing-setup-fee", label: "Fee", icon: <Receipt /> },
         { key: "pricing-setup-tax", label: "Tax", icon: <Landmark /> },
+        { key: "pricing-setup-tax-exemptions", label: "Tax exemptions", icon: <ShieldOff /> },
         { key: "pricing-setup-rate-type", label: "Rate type", icon: <Tag /> },
         { key: "pricing-setup-market", label: "Market", icon: <Building2 /> },
         { key: "pricing-setup-adders", label: "Adders", icon: <Plus /> },
@@ -1029,6 +1032,8 @@ const [archiveVersion, setArchiveVersion] = React.useState<"v1" | "v2">("v1");
         return <FeeSetupScreen />;
       case "pricing-setup-tax":
         return <TaxSetupScreen />;
+      case "pricing-setup-tax-exemptions":
+        return <TaxExemptionsScreen />;
       case "pricing-setup-freight":
       case "pricing-setup-freight-customer":
         return <FreightSetupScreen page="customer" />;

@@ -652,6 +652,10 @@ export function nearestFrom(at: Point | null, s: Pick<State, "entities" | "meta"
 }
 /** Where a ship-to is: the place set when it was added, else its town. */
 export const shiptoPoint = (shiptoId: string, s: Pick<State, "points"> = state): Point | null => s.points[shiptoId] ?? townPoint(shiptoOf(shiptoId).address);
+/** BULK RULES READ WHICH MARKETS NEAREST MARKET PICKED (Yash, 2026-12-10). */
+export const marketViaOf = (rowId: string): MarketVia | undefined => state.marketVia[rowId];
+/** The market nearest a ship-to, if it has a place and a market has one. */
+export const nearestMarketFor = (shiptoId: string): string | null => nearestFrom(shiptoPoint(shiptoId, state), state)[0]?.id ?? null;
 /* Off for the tenant, every customer is on its own market. */
 export const modeOf = (customerId: string, s: Pick<State, "shiptoMode"> = state): ShiptoMode => (state.nearestOn ? s.shiptoMode[customerId] ?? "customer" : "customer");
 

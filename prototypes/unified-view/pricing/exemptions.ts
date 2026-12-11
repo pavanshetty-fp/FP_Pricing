@@ -92,6 +92,8 @@ const seed = (customerId: string, taxId: string, reason: ExemptReason, cert: str
 });
 const SEED: Exemption[] = [
   seed("adamas", "t-tx-state-excise", "dyed", "DD-1234567", 21, "Priya Nair"),
+  seed("adamas", "t-tx-state-sales-tax", "resale", "TX-RS-30218", 21, "Priya Nair"),
+  seed("onsite", "t-la-parish-sales-tax", "government", "GOV-LA-4410", 12, "Marcus Hale"),
   seed("lonestar", "t-federal-excise", "government", "", 14, "Marcus Hale"),
   seed("lonestar", "t-tx-state-excise", "government", "GOV-TX-8841", 14, "Marcus Hale"),
   seed("bayou", "t-la-inspection-fee", "resale", "LA-R-20931", 9, "Cody McLelland"),

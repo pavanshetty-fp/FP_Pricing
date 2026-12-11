@@ -164,6 +164,7 @@ const SEED: Tax[] = [
     products: [{ category: "def", products: ["def"] }],
     components: [{ component: "fees", taxes: [] }, { component: "otherTaxes", taxes: ["t-federal-excise", "t-la-state-excise"] }],
   }),
+  tax({ id: "t-tx-state-sales-tax", name: "TX State Sales Tax", erpId: "TX-2103", desc: "Texas state sales tax", type: "sales", basis: "amount", rate: 6.25, jurisdiction: [{ state: "TX", counties: [] }], components: [{ component: "fees", taxes: [] }] }),
   tax({
     id: "t-harris-county-sales-tax",
     name: "Harris County Sales Tax",

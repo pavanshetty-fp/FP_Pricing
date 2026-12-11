@@ -21,7 +21,7 @@ import { useChangeLog } from "./changeLogStore";
 import { amountAt, feesOnOrder, setOrderFee, setOrderFeeRate, setOrderStatus, syncOwn, useFees, useHubMap, type Fee, type OrderFee } from "./fees";
 import { ALL_STATES, useTaxes, type Tax } from "./taxes";
 import { customerTenant } from "./tenant";
-import { exemptionFor, orderCharged, reasonText, setOrderExemption, useExemptions } from "./exemptions";
+import { exemptionFor, orderCharged, reaches, reasonText, setOrderExemption, useExemptions } from "./exemptions";
 import { bandTotal, bandsFor, orderFreight, orderOrigin, rangeText, rateFor, rateOf, rateParts, setOrderFreight, setOrderOrigin, shortfallFor, sourceText, useFreight, type Match, type OriginOption, type Place } from "./freight";
 import { placeOfRow, usePlaces } from "./FreightSetup";
 import { Select, SelectContent, SelectItem, SelectTrigger } from "@/components/ui/select";
@@ -128,6 +128,27 @@ export function perDeliveryTaxes(taxes: Tax[], row: ConfigRow): Tax[] {
   );
 }
 
+/* ------------------------------------------------------------- sales tax -- */
+
+/** SALES TAX ON A TICKET (Yash, 2026-12-11) — a % of the product line. With
+ *  location-based taxes on it follows the ship-to's state and county; off, the
+ *  tax's own ship-to scope. Its products include or exclude as set. */
+export function salesTaxesOn(taxes: Tax[], row: ConfigRow, located: boolean): Tax[] {
+  const s = shiptoOf(row.shiptoId);
+  const cat = productOf(row.productId).categoryId;
+  const hit = (p: { category: string; products: string[] }) => (!p.category || p.category === cat) && (!p.products.length || p.products.includes(row.productId));
+  return taxes.filter((t) => {
+    if (!t.active || t.type !== "sales") return false;
+    if (t.tenant && t.tenant !== customerTenant(row.customerId)) return false;
+    const where = located
+      ? reaches(t, s)
+      : t.shiptos.some((x) => !x.customer || (x.customer === row.customerId && (!x.shiptos.length || x.shiptos.includes(row.shiptoId))));
+    if (!where) return false;
+    if (t.productMode === "exclude") return !t.products.some((p) => (p.category || p.products.length) && hit(p));
+    return t.products.some(hit);
+  });
+}
+
 /* ---------------------------------------------------------------- freight -- */
 
 /** The freight on a delivered order, as charges: the freight, then any shortfall. */
@@ -229,7 +250,12 @@ export function OrderDetailsSheet({ order: o, onClose, level }: { order: PricedO
   const toReview = fees.filter((x) => x.state === "offered");
   const sum = (keep: (g: string) => boolean) => o.components.filter((c) => keep(c.group)).reduce((t, c) => t + c.amount, 0);
   const productTotal = sum((g) => g !== "Fee" && g !== "Tax");
-  const taxes = o.components.filter((c) => c.group === "Tax");
+  /* SALES TAX SITS WITH THE EXCISE LINES — same pill, same remove and re-apply. */
+  const sales = row ? salesTaxesOn(allTaxes, row, log.locationTaxOn) : [];
+  const taxes: { key: string; name: string; perGal: number; amount: number; pct?: number }[] = [
+    ...o.components.filter((c) => c.group === "Tax"),
+    ...sales.map((t) => ({ key: `tax-${t.id}`, name: t.name, pct: t.rate, perGal: (productTotal * t.rate) / 100 / o.gallons, amount: (productTotal * t.rate) / 100 })),
+  ];
   /* EXEMPT ON THE ORDER (ClickUp 86ey1de6y) — an exempt tax stays on its line
      at $0. Removed on this order (a reason asked), it is charged at its rate;
      re-applied, it is $0 again. Both until the order is invoiced. */
@@ -692,8 +718,8 @@ export function OrderDetailsSheet({ order: o, onClose, level }: { order: PricedO
                         )}
                       </span>
                     </td>
-                    <td className="px-3 tabular-nums">{o.gallons.toLocaleString()} gal</td>
-                    <td className={cn("px-3 tabular-nums", zero && "text-muted-foreground line-through")}>${c.perGal.toFixed(4)}/gal</td>
+                    <td className="px-3 tabular-nums">{c.pct === undefined ? `${o.gallons.toLocaleString()} gal` : "—"}</td>
+                    <td className={cn("px-3 tabular-nums", zero && "text-muted-foreground line-through")}>{c.pct === undefined ? `$${c.perGal.toFixed(4)}/gal` : `${c.pct}%`}</td>
                     <td className="px-3 text-right tabular-nums">{money2(taxAmount(c))}</td>
                     <td />
                   </tr>

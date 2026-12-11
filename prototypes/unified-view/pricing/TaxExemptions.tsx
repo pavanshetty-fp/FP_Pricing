@@ -541,7 +541,6 @@ function CustomerTaxTable({ customerId }: { customerId: string }) {
           {applicable.map((t) => {
             const e = exemptionFor(ex, customerId, t.id);
             const reached = reachedShiptos(t, customerId);
-            const j = stateLine(t);
             return (
               <tr key={t.id} className={TR}>
                 <td className="px-3 py-2">
@@ -564,11 +563,10 @@ function CustomerTaxTable({ customerId }: { customerId: string }) {
                     </span>
                   </span>
                 </td>
-                <td className="truncate px-3 text-sm tabular-nums">{rateText(t)}</td>
+                <td className="px-3 text-sm tabular-nums">{rateText(t)}</td>
                 <td className="px-3 py-2">
                   <span className="flex min-w-0 flex-col">
-                    <span className="truncate text-sm">{j.state}</span>
-                    {j.counties && <span className="truncate text-xs text-muted-foreground">{j.counties}</span>}
+                    <JurisdictionCell t={t} />
                   </span>
                 </td>
                 <td className="px-3 py-2">
@@ -726,13 +724,66 @@ function ExemptDialog({ customerId, tax, onClose }: { customerId: string; tax: T
   );
 }
 
-const stateLine = (t: Tax) => {
+/** JURISDICTION IN A CELL — the state, its counties under it: the first
+ *  named and "+N" for the rest, pressed for the whole list. Several states
+ *  read as a count, pressed for each with its counties. */
+function JurisdictionCell({ t }: { t: Tax }) {
   const rows = t.jurisdiction.filter((j) => j.state);
-  if (!rows.length || rows.some((j) => j.state === ALL_STATES)) return { state: "All states", counties: "All counties" };
-  if (rows.length > 1) return { state: `${rows.length} states`, counties: "" };
+  const sub = "truncate text-xs text-muted-foreground";
+  if (!rows.length || rows.some((j) => j.state === ALL_STATES))
+    return (
+      <>
+        <span className="truncate text-sm">All states</span>
+        <span className={sub}>All counties</span>
+      </>
+    );
+  const name = (st: string) => STATE_NAME[st] ?? st;
+  if (rows.length > 1)
+    return (
+      <MoreList
+        label={`${rows.length} states`}
+        className="text-sm"
+        items={rows.map((j) => ({ title: name(j.state), sub: j.counties.length ? j.counties.join(", ") : "All counties" }))}
+      />
+    );
   const [j] = rows;
-  return { state: STATE_NAME[j.state] ?? j.state, counties: j.counties.length ? j.counties.join(", ") : "All counties" };
-};
+  return (
+    <>
+      <span className="truncate text-sm">{name(j.state)}</span>
+      {j.counties.length <= 1 ? (
+        <span className={sub}>{j.counties[0] ?? "All counties"}</span>
+      ) : (
+        <span className="flex min-w-0 items-center gap-1 text-xs text-muted-foreground">
+          <span className="truncate">{j.counties[0]}</span>
+          <MoreList label={`+${j.counties.length - 1}`} className="shrink-0 text-xs" items={j.counties.map((c) => ({ title: c }))} />
+        </span>
+      )}
+    </>
+  );
+}
+
+/** A COUNT THAT OPENS ITS LIST. */
+function MoreList({ label, items, className }: { label: string; items: { title: string; sub?: string }[]; className?: string }) {
+  return (
+    <Popover>
+      <PopoverTrigger asChild>
+        <button type="button" className={cn("text-left text-foreground underline decoration-dotted underline-offset-4 hover:decoration-solid", className)}>
+          {label}
+        </button>
+      </PopoverTrigger>
+      <PopoverContent align="start" className="max-h-72 w-64 overflow-y-auto p-0">
+        <ul className="flex flex-col py-1">
+          {items.map((x) => (
+            <li key={x.title} className="flex flex-col px-3 py-1.5">
+              <span className="truncate text-sm">{x.title}</span>
+              {x.sub && <span className="truncate text-xs text-muted-foreground">{x.sub}</span>}
+            </li>
+          ))}
+        </ul>
+      </PopoverContent>
+    </Popover>
+  );
+}
 
 /** SHIP-TO › APPLICABLE TAXES — a list: the tax, an Exempt pill when its
  *  customer is exempt (the certificate, or "Add certificate no." to add it),
@@ -760,7 +811,6 @@ function ShiptoTaxList({ customerId, shiptoId }: { customerId: string; shiptoId:
         <tbody>
           {applicable.map((t) => {
             const e = exemptionFor(ex, customerId, t.id);
-            const j = stateLine(t);
             return (
               <tr key={t.id} className={TR}>
                 <td className="px-3 py-2">
@@ -773,11 +823,10 @@ function ShiptoTaxList({ customerId, shiptoId }: { customerId: string; shiptoId:
                   </span>
                 </td>
                 <td className="truncate px-3 text-sm">{TYPE_LABEL[t.type]}</td>
-                <td className="truncate px-3 text-sm tabular-nums">{rateText(t)}</td>
+                <td className="px-3 text-sm tabular-nums">{rateText(t)}</td>
                 <td className="px-3 py-2">
                   <span className="flex min-w-0 flex-col">
-                    <span className="truncate text-sm">{j.state}</span>
-                    {j.counties && <span className="truncate text-xs text-muted-foreground">{j.counties}</span>}
+                    <JurisdictionCell t={t} />
                   </span>
                 </td>
               </tr>

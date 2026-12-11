@@ -206,11 +206,8 @@ const SEED: Tax[] = [
     tenant: "rolfson",
   }),
 
-  /* MORE LOCATION-BASED EXCISE (Yash, 2026-12-11) — so exemptions read at scale. */
-  tax({ id: "t-tx-diesel-excise", name: "TX Diesel Excise", erpId: "TX-1400", desc: "TX Diesel Excise", type: "excise", basis: "quantity", rate: 0.2, jurisdiction: [{ state: "TX", counties: [] }], products: fuel(["diesel"]) }),
-  tax({ id: "t-tx-gasoline-excise", name: "TX Gasoline Excise", erpId: "TX-1401", desc: "TX Gasoline Excise", type: "excise", basis: "quantity", rate: 0.2, jurisdiction: [{ state: "TX", counties: [] }], products: fuel(["gasoline"]) }),
-  tax({ id: "t-tx-delivery-fee", name: "TX Petroleum Delivery Fee", erpId: "TX-1402", desc: "TX Petroleum Delivery Fee", type: "excise", basis: "quantity", rate: 0.0275, jurisdiction: [{ state: "TX", counties: [] }], products: fuel(["diesel", "gasoline", "bio"]) }),
-  tax({ id: "t-tx-environmental-fee", name: "TX Environmental Fee", erpId: "TX-1403", desc: "TX Environmental Fee", type: "excise", basis: "quantity", rate: 0.0125, jurisdiction: [{ state: "TX", counties: [] }], products: fuel(["diesel", "gasoline"]) }),
+  /* COUNTY AND PARISH EXCISE (Yash, 2026-12-11) — the Tax list at scale; each
+     reaches only the ship-tos in its county. */
   tax({ id: "t-harris-county-excise", name: "Harris County Excise", erpId: "TX-1404", desc: "Harris County Excise", type: "excise", basis: "quantity", rate: 0.015, jurisdiction: [{ state: "TX", counties: ["Harris"] }], products: fuel(["diesel", "gasoline"]) }),
   tax({ id: "t-midland-county-excise", name: "Midland County Excise", erpId: "TX-1405", desc: "Midland County Excise", type: "excise", basis: "quantity", rate: 0.012, jurisdiction: [{ state: "TX", counties: ["Midland"] }], products: fuel(["diesel"]) }),
   tax({ id: "t-ector-county-excise", name: "Ector County Excise", erpId: "TX-1406", desc: "Ector County Excise", type: "excise", basis: "quantity", rate: 0.012, jurisdiction: [{ state: "TX", counties: ["Ector"] }], products: fuel(["diesel"]) }),
@@ -218,17 +215,12 @@ const SEED: Tax[] = [
   tax({ id: "t-travis-county-excise", name: "Travis County Excise", erpId: "TX-1408", desc: "Travis County Excise", type: "excise", basis: "quantity", rate: 0.014, jurisdiction: [{ state: "TX", counties: ["Travis"] }], products: fuel(["diesel", "gasoline"]) }),
   tax({ id: "t-bexar-county-excise", name: "Bexar County Excise", erpId: "TX-1409", desc: "Bexar County Excise", type: "excise", basis: "quantity", rate: 0.013, jurisdiction: [{ state: "TX", counties: ["Bexar"] }], products: fuel(["diesel", "gasoline"]) }),
   tax({ id: "t-dallas-county-excise", name: "Dallas County Excise", erpId: "TX-1410", desc: "Dallas County Excise", type: "excise", basis: "quantity", rate: 0.014, jurisdiction: [{ state: "TX", counties: ["Dallas"] }], products: fuel(["diesel", "gasoline"]) }),
-  tax({ id: "t-la-diesel-excise", name: "LA Diesel Excise", erpId: "TX-1411", desc: "LA Diesel Excise", type: "excise", basis: "quantity", rate: 0.2, jurisdiction: [{ state: "LA", counties: [] }], products: fuel(["diesel"]) }),
-  tax({ id: "t-la-environmental-fee", name: "LA Environmental Fee", erpId: "TX-1412", desc: "LA Environmental Fee", type: "excise", basis: "quantity", rate: 0.008, jurisdiction: [{ state: "LA", counties: [] }], products: fuel(["diesel", "gasoline"]) }),
   tax({ id: "t-orleans-parish-excise", name: "Orleans Parish Excise", erpId: "TX-1413", desc: "Orleans Parish Excise", type: "excise", basis: "quantity", rate: 0.016, jurisdiction: [{ state: "LA", counties: ["Orleans"] }], products: fuel(["diesel", "gasoline"]) }),
   tax({ id: "t-calcasieu-parish-excise", name: "Calcasieu Parish Excise", erpId: "TX-1414", desc: "Calcasieu Parish Excise", type: "excise", basis: "quantity", rate: 0.012, jurisdiction: [{ state: "LA", counties: ["Calcasieu"] }], products: fuel(["diesel"]) }),
   tax({ id: "t-caddo-parish-excise", name: "Caddo Parish Excise", erpId: "TX-1415", desc: "Caddo Parish Excise", type: "excise", basis: "quantity", rate: 0.011, jurisdiction: [{ state: "LA", counties: ["Caddo"] }], products: fuel(["diesel"]) }),
-  tax({ id: "t-ms-environmental-fee", name: "MS Environmental Fee", erpId: "TX-1416", desc: "MS Environmental Fee", type: "excise", basis: "quantity", rate: 0.004, jurisdiction: [{ state: "MS", counties: [] }], products: fuel(["diesel", "gasoline"]) }),
   tax({ id: "t-hinds-county-excise", name: "Hinds County Excise", erpId: "TX-1417", desc: "Hinds County Excise", type: "excise", basis: "quantity", rate: 0.01, jurisdiction: [{ state: "MS", counties: ["Hinds"] }], products: fuel(["diesel"]) }),
   tax({ id: "t-harrison-county-excise", name: "Harrison County Excise", erpId: "TX-1418", desc: "Harrison County Excise", type: "excise", basis: "quantity", rate: 0.01, jurisdiction: [{ state: "MS", counties: ["Harrison"] }], products: fuel(["diesel", "gasoline"]) }),
-  tax({ id: "t-nm-loading-fee", name: "NM Petroleum Loading Fee", erpId: "TX-1419", desc: "NM Petroleum Loading Fee", type: "excise", basis: "quantity", rate: 0.0188, jurisdiction: [{ state: "NM", counties: [] }], products: fuel(["diesel", "gasoline"]) }),
   tax({ id: "t-eddy-county-excise", name: "Eddy County Excise", erpId: "TX-1420", desc: "Eddy County Excise", type: "excise", basis: "quantity", rate: 0.012, jurisdiction: [{ state: "NM", counties: ["Eddy"] }], products: fuel(["diesel"]) }),
-  tax({ id: "t-al-inspection-fee", name: "AL Inspection Fee", erpId: "TX-1421", desc: "AL Inspection Fee", type: "excise", basis: "quantity", rate: 0.02, jurisdiction: [{ state: "AL", counties: [] }], products: fuel(["diesel", "gasoline"]) }),
   tax({ id: "t-mobile-county-excise", name: "Mobile County Excise", erpId: "TX-1422", desc: "Mobile County Excise", type: "excise", basis: "quantity", rate: 0.03, jurisdiction: [{ state: "AL", counties: ["Mobile"] }], products: fuel(["diesel", "gasoline"]) }),
   tax({ id: "t-jefferson-county-al-excise", name: "Jefferson County Excise", erpId: "TX-1423", desc: "Jefferson County Excise", type: "excise", basis: "quantity", rate: 0.02, jurisdiction: [{ state: "AL", counties: ["Jefferson"] }], products: fuel(["diesel", "gasoline"]) }),
 ];

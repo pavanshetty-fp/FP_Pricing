@@ -1,6 +1,7 @@
 import * as React from "react";
 import { CURRENT_USER, DAY, NOW } from "./changeLog";
-import { CUSTOMERS, SHIPTOS } from "./seed";
+import { CUSTOMERS, SHIPTOS, type ShipTo } from "./seed";
+import { countyOfShipto } from "./pricingConfig";
 import { customerTenant, inTenant } from "./tenant";
 import { ALL_STATES, TAX_SEED_LIST, type Tax } from "./taxes";
 
@@ -71,6 +72,8 @@ interface State {
   orderOff: Record<string, Record<string, OrderOff>>;
   /** By order id. */
   orderAudit: Record<string, ExemptAudit[]>;
+  /** By customer: taxes added ahead of any ship-to they reach. */
+  added: Record<string, string[]>;
   tick: number;
 }
 
@@ -137,6 +140,7 @@ let state: State = {
   }, {}),
   orderOff: {},
   orderAudit: {},
+  added: {},
   tick: 0,
 };
 function seedTaxName(id: string) {
@@ -178,17 +182,27 @@ export function statesOf(customerId: string) {
   return [...new Set(SHIPTOS.filter((s) => s.customerId === customerId).map((s) => stateOf(s.address)))];
 }
 
-/** EXEMPTABLE — active excise taxes of the customer's tenant whose
- *  jurisdiction reaches one of its ship-tos (the location-based excise). */
-export function exemptableTaxes(customerId: string, taxes: Tax[]): Tax[] {
-  const states = statesOf(customerId);
+/** WHERE A TAX REACHES — a ship-to in one of its states, and in one of its
+ *  counties when it names any. */
+export function reaches(t: Pick<Tax, "jurisdiction">, s: ShipTo): boolean {
+  const st = stateOf(s.address);
+  return t.jurisdiction.some(
+    (j) => j.state === ALL_STATES || (j.state === st && (!j.counties.length || j.counties.includes(countyOfShipto(s)))),
+  );
+}
+export function shiptosOfCustomer(customerId: string) {
+  return SHIPTOS.filter((s) => s.customerId === customerId);
+}
+export function reachedShiptos(t: Pick<Tax, "jurisdiction">, customerId: string) {
+  return shiptosOfCustomer(customerId).filter((s) => reaches(t, s));
+}
+
+/** EXEMPTABLE — active excise taxes of the customer's tenant that reach one
+ *  of its ship-tos, and those added to the customer ahead of any ship-to. */
+export function exemptableTaxes(customerId: string, taxes: Tax[], added: string[] = []): Tax[] {
   const tenant = customerTenant(customerId);
   return taxes.filter(
-    (t) =>
-      t.active &&
-      t.type === "excise" &&
-      inTenant(t.tenant, tenant) &&
-      t.jurisdiction.some((j) => j.state === ALL_STATES || states.includes(j.state)),
+    (t) => t.active && t.type === "excise" && inTenant(t.tenant, tenant) && (added.includes(t.id) || reachedShiptos(t, customerId).length > 0),
   );
 }
 
@@ -268,6 +282,25 @@ export function setCert(customerId: string, taxId: string, cert: string, taxName
   const cur = exemptionsOf(state, customerId).find((e) => e.taxId === taxId);
   if (!cur || cur.cert === cert.trim()) return;
   setExempt(customerId, taxId, { taxId, reason: cur.reason, other: cur.other, cert }, taxName);
+}
+
+/** ADD A TAX AHEAD OF ITS SHIP-TOS — so it can be exempted before any
+ *  ship-to of the customer is in its jurisdiction. */
+export function addTaxes(customerId: string, taxIds: string[], taxName: (id: string) => string) {
+  const cur = state.added[customerId] ?? [];
+  const next = taxIds.filter((id) => !cur.includes(id));
+  if (!next.length) return;
+  set({
+    added: { ...state.added, [customerId]: [...cur, ...next] },
+    audit: { ...state.audit, [customerId]: [...next.map((id) => ({ at: stamp(), by: CURRENT_USER, change: `Tax added: ${taxName(id)}` })), ...(state.audit[customerId] ?? [])] },
+  });
+}
+export function removeAddedTax(customerId: string, taxId: string, taxName: (id: string) => string) {
+  if (exemptionsOf(state, customerId).some((e) => e.taxId === taxId)) setExempt(customerId, taxId, null, taxName);
+  set({
+    added: { ...state.added, [customerId]: (state.added[customerId] ?? []).filter((id) => id !== taxId) },
+    audit: { ...state.audit, [customerId]: [{ at: stamp(), by: CURRENT_USER, change: `Tax removed: ${taxName(taxId)}` }, ...(state.audit[customerId] ?? [])] },
+  });
 }
 
 // ------------------------------------------------------------- on an order --

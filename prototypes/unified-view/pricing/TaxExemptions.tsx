@@ -8,8 +8,11 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigge
 import { SheetField, SheetSection } from "@/components/side-sheet/parts";
 import { TableCellCombobox, TableCellInput, TableRequiredLabel, TableRowRemove } from "@/components/form-layout/table-cells";
 import { HangingAdd } from "../HangingAdd";
-import { attend, blink } from "../PendingStrip";
 import { Input } from "@/components/ui/input";
+import { Textarea } from "@/components/ui/textarea";
+import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { PILL_SHAPE, pillColorClass } from "@/components/ui/pill";
 import { cn } from "@/lib/utils";
@@ -23,6 +26,7 @@ import { customerIn, customerTenant, inTenant, useTenant } from "./tenant";
 import { HistorySheet, type HistoryItem } from "./HistorySheet";
 import { fitColumns } from "./fitColumns";
 import { SelectionTabsMultiSelect } from "./SelectionTabsMultiSelect";
+import type { ShipTo } from "./seed";
 import { ALL_STATES, CUSTOMERS, SHIPTOS, STATE_NAME, TYPE_LABEL, jurisdictionText, rateText, taxName, useTaxes, type Tax } from "./taxes";
 import {
   REASONS,
@@ -34,6 +38,12 @@ import {
   reasonText,
   saveExemptions,
   setCert,
+  setExempt,
+  addTaxes,
+  removeAddedTax,
+  reaches,
+  reachedShiptos,
+  shiptosOfCustomer,
   statesOf,
   useExemptions,
   type ExemptionDraft,
@@ -456,147 +466,263 @@ export function CertCell({ customerId, taxId, label }: { customerId: string; tax
   );
 }
 
-/* THE REASON IS ASKED BEFORE THE SHEET CLOSES — a tax ticked exempt on the
-   customer without its reason is not saved; closing then would drop it
-   silently. The open section says which row waits; the sheet asks here. */
-let waiting: { taxId: string; name: string } | null = null;
-/** True when the pricing sheet may not close yet — and points at the row. */
-export function exemptionCloseBlocked(): boolean {
-  if (!waiting) return false;
-  const id = `exempt-reason-${waiting.taxId}`;
-  attend(id);
-  window.setTimeout(() => blink(id), 350);
-  toast.error(`Choose a reason for ${waiting.name}`);
-  return true;
-}
-
 function useApplicable(customerId: string, shiptoId?: string) {
   const store = useTaxes();
+  const ex = useExemptions();
   const tenant = useTenant();
-  const states = React.useMemo(
-    () => (shiptoId ? [SHIPTOS.find((x) => x.id === shiptoId)?.address.split(", ").slice(-1)[0] ?? ""] : statesOf(customerId)),
-    [customerId, shiptoId],
-  );
   const own = customerTenant(customerId);
-  return React.useMemo(
-    () =>
-      store.taxes
-        .filter(
-          (t) =>
-            t.active &&
-            inTenant(t.tenant, tenant === "all" ? own : tenant) &&
-            t.jurisdiction.some((j) => j.state === ALL_STATES || states.includes(j.state)),
-        )
-        .sort((a, b) => (a.type === b.type ? a.name.localeCompare(b.name) : a.type === "excise" ? -1 : 1)),
-    [store.taxes, states, tenant, own],
-  );
+  const added = ex.added[customerId];
+  return React.useMemo(() => {
+    const shipto = shiptoId ? SHIPTOS.find((x) => x.id === shiptoId) : undefined;
+    const exempt = new Set(exemptionsOf(ex, customerId).map((e) => e.taxId));
+    return store.taxes
+      .filter((t) => t.active && inTenant(t.tenant, tenant === "all" ? own : tenant))
+      .filter((t) =>
+        shipto ? reaches(t, shipto) : reachedShiptos(t, customerId).length > 0 || (added ?? []).includes(t.id) || exempt.has(t.id),
+      )
+      .sort((a, b) => (a.type === b.type ? a.name.localeCompare(b.name) : a.type === "excise" ? -1 : 1));
+  }, [store.taxes, tenant, own, customerId, shiptoId, added, ex]);
 }
 
 /** APPLICABLE TAXES (Yash, 2026-12-11) — with location-based taxes on, a
  *  customer's or ship-to's taxes come from where it delivers, not from a
  *  pick: the list of them replaces "Add taxes". On the customer an excise tax
- *  can be exempted (reason required, certificate any time); a ship-to only
- *  lists them, as the earlier mock did. Saved apart from pricing. */
+ *  is exempted through a dialog (reason, certificate); a tax no ship-to is in
+ *  yet can be added to exempt it ahead. A ship-to only lists them. */
 export function ApplicableTaxesSection({ customerId, shiptoId }: { customerId: string; shiptoId?: string }) {
   return shiptoId ? <ShiptoTaxList customerId={customerId} shiptoId={shiptoId} /> : <CustomerTaxTable customerId={customerId} />;
 }
 
 function CustomerTaxTable({ customerId }: { customerId: string }) {
   const ex = useExemptions();
+  const store = useTaxes();
+  const tenant = useTenant();
   const applicable = useApplicable(customerId);
-  const [rows, setRows] = React.useState<ExemptionDraft[]>(() => draftsOf(ex, customerId));
-  const dirty = React.useRef(false);
-  React.useEffect(() => {
-    if (!dirty.current) return;
-    const t = window.setTimeout(() => saveExemptions(customerId, rows, taxName), 600);
-    return () => window.clearTimeout(t);
-  }, [rows, customerId]);
-  React.useEffect(() => {
-    const r = rows.find((x) => !x.reason || (x.reason === "other" && !x.other.trim()));
-    waiting = r ? { taxId: r.taxId, name: taxName(r.taxId) } : null;
-  }, [rows]);
-  React.useEffect(() => () => void (waiting = null), []);
-  const edit = (next: ExemptionDraft[]) => {
-    dirty.current = true;
-    setRows(next);
-  };
-  const rowOf = (id: string) => rows.find((r) => r.taxId === id);
-  const setRow = (id: string, p: Partial<ExemptionDraft>) => edit(rows.map((r) => (r.taxId === id ? { ...r, ...p } : r)));
-  const none = <span className="block px-3 text-sm text-muted-foreground">—</span>;
+  const total = shiptosOfCustomer(customerId).length;
+  const [editing, setEditing] = React.useState<Tax | null>(null);
+  const [adding, setAdding] = React.useState(false);
+  /* WHAT CAN BE ADDED — the tenant's location-based excise not listed yet. */
+  const addable = store.taxes.filter(
+    (t) =>
+      t.active &&
+      t.type === "excise" &&
+      inTenant(t.tenant, tenant === "all" ? customerTenant(customerId) : tenant) &&
+      !t.jurisdiction.some((j) => j.state === ALL_STATES) &&
+      !applicable.some((a) => a.id === t.id),
+  );
+  const added = ex.added[customerId] ?? [];
   return (
-    <SheetSection title="Applicable taxes" id="pricing-applicable-taxes" flush>
+    <SheetSection
+      title="Applicable taxes"
+      id="pricing-applicable-taxes"
+      flush
+      hanging={<HangingAdd label="Add tax" disabled={adding || !addable.length} onClick={() => setAdding(true)} />}
+    >
       <table className="w-full table-fixed border-collapse">
         <colgroup>
-          <col className="w-[30%]" />
+          <col className="w-[38%]" />
+          <col className="w-[14%]" />
+          <col className="w-[17%]" />
           <col className="w-[15%]" />
-          <col className="w-[84px]" />
-          <col className="w-[24%]" />
-          <col />
+          <col className="w-[76px]" />
+          <col className="w-[52px]" />
         </colgroup>
         <thead>
           <tr className="border-b border-border bg-fp-table-header">
             <th className={TH}>Tax</th>
             <th className={TH}>Rate</th>
+            <th className={TH}>Jurisdiction</th>
+            <th className={TH}>Ship-tos</th>
             <th className={TH}>Exempt</th>
-            <th className={TH}>Reason</th>
-            <th className={TH}>Certificate no.</th>
+            <th aria-hidden className={BIN_TH} />
           </tr>
         </thead>
         <tbody>
           {applicable.map((t) => {
-            const excise = t.type === "excise";
-            const r = rowOf(t.id);
+            const e = exemptionFor(ex, customerId, t.id);
+            const reached = reachedShiptos(t, customerId);
+            const j = stateLine(t);
             return (
               <tr key={t.id} className={TR}>
                 <td className="px-3 py-2">
-                  <span className="flex min-w-0 flex-col">
-                    <span className="truncate text-sm">{t.name}</span>
-                    <span className="truncate text-xs text-muted-foreground">{`${TYPE_LABEL[t.type]} · ${jurisdictionText(t)}`}</span>
+                  <span className="flex min-w-0 flex-col gap-1">
+                    <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+                      <span className="text-sm">{t.name}</span>
+                      {e && (
+                        <button
+                          type="button"
+                          onClick={() => setEditing(t)}
+                          aria-label={`${t.name}: edit exemption`}
+                          className={cn(PILL_SHAPE, pillColorClass(), "hover:bg-foreground/10 focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:outline-none")}
+                        >
+                          {`Exempt · ${e.cert || "Add certificate no."}`}
+                        </button>
+                      )}
+                    </span>
+                    <span className="text-xs text-pretty text-muted-foreground">
+                      {e ? `${reasonText(e)} · exempted by ${e.by} · ${fmtDateTime(e.at)}` : TYPE_LABEL[t.type]}
+                    </span>
                   </span>
                 </td>
                 <td className="truncate px-3 text-sm tabular-nums">{rateText(t)}</td>
+                <td className="px-3 py-2">
+                  <span className="flex min-w-0 flex-col">
+                    <span className="truncate text-sm">{j.state}</span>
+                    {j.counties && <span className="truncate text-xs text-muted-foreground">{j.counties}</span>}
+                  </span>
+                </td>
+                <td className="px-3 py-2">
+                  <span className="flex min-w-0 flex-col items-start">
+                    <ShiptoCount list={reached} total={total} />
+                    {e && reached.length > 0 && <span className="text-xs text-muted-foreground">All exempt</span>}
+                  </span>
+                </td>
                 <td className="px-3">
-                  {!excise ? (
+                  {t.type !== "excise" ? (
                     <span className="text-sm text-muted-foreground">—</span>
                   ) : (
-                    /* BOOLEANS IN A TABLE ARE CHECKBOXES (G39). */
+                    /* BOOLEANS IN A TABLE ARE CHECKBOXES (G39). Ticking asks the
+                       reason in a dialog; unticking removes it. */
                     <Checkbox
-                      checked={!!r}
+                      checked={!!e}
                       aria-label={`Exempt from ${t.name}`}
-                      onCheckedChange={(on) => edit(on ? [...rows, { taxId: t.id, reason: "", other: "", cert: "" }] : rows.filter((x) => x.taxId !== t.id))}
+                      onCheckedChange={(on) => {
+                        if (on) setEditing(t);
+                        else {
+                          setExempt(customerId, t.id, null, taxName);
+                          toast.success(`Exemption removed: ${t.name}`);
+                        }
+                      }}
                     />
                   )}
                 </td>
-                <td className="relative p-0" id={`exempt-reason-${t.id}`}>
-                  {!r ? (
-                    excise ? null : none
-                  ) : (
-                    /* ONE VALUE — the reason, required once the tax is exempt. */
-                    <TableCellCombobox
-                      value={reasonCell(r)}
-                      options={PRESET}
-                      placeholder="Select reason"
-                      creatable
-                      createLabel="Use"
-                      aria-label={`Reason, ${t.name}`}
-                      aria-invalid={!reasonCell(r) ? true : undefined}
-                      onChange={(v) => setRow(t.id, fromCell(v))}
-                    />
-                  )}
-                </td>
-                <td className="relative p-0">
-                  {!r ? (
-                    excise ? null : none
-                  ) : (
-                    <TableCellInput value={r.cert} placeholder="Enter certificate no." aria-label={`Certificate no., ${t.name}`} onChange={(v) => setRow(t.id, { cert: v })} />
+                <td className={BIN_TD}>
+                  {added.includes(t.id) && reached.length === 0 && (
+                    <TableRowRemove aria-label={`Remove ${t.name}`} onRemove={() => removeAddedTax(customerId, t.id, taxName)} />
                   )}
                 </td>
               </tr>
             );
           })}
+          {adding && (
+            <tr className={TR}>
+              <td className="relative p-0">
+                {/* SEVERAL TAXES MAKE ROWS — each picked tax its own row. */}
+                <SelectionTabsMultiSelect
+                  values={[]}
+                  options={addable.map((x) => x.name)}
+                  placeholder="Select taxes"
+                  unitLabel="tax"
+                  autoFocus
+                  aria-label="Tax, new row"
+                  onChange={(names) => {
+                    const ids = names.map((n) => addable.find((x) => x.name === n)?.id).filter(Boolean) as string[];
+                    if (!ids.length) return;
+                    addTaxes(customerId, ids, taxName);
+                    setAdding(false);
+                  }}
+                />
+              </td>
+              <td colSpan={4} />
+              <td className={BIN_TD}>
+                <TableRowRemove aria-label="Remove tax, new row" onRemove={() => setAdding(false)} />
+              </td>
+            </tr>
+          )}
         </tbody>
       </table>
+      {editing && <ExemptDialog customerId={customerId} tax={editing} onClose={() => setEditing(null)} />}
     </SheetSection>
+  );
+}
+
+/** THE SHIP-TOS A TAX REACHES — the count; pressed, the list. */
+function ShiptoCount({ list, total }: { list: ShipTo[]; total: number }) {
+  if (!list.length) return <span className="text-sm text-muted-foreground">{`0 of ${total}`}</span>;
+  return (
+    <Popover>
+      <PopoverTrigger asChild>
+        <button type="button" className="text-sm underline decoration-dotted underline-offset-4 hover:decoration-solid">
+          {`${list.length} of ${total}`}
+        </button>
+      </PopoverTrigger>
+      <PopoverContent align="start" className="max-h-72 w-72 overflow-y-auto p-0">
+        <ul className="flex flex-col py-1">
+          {list.map((s) => (
+            <li key={s.id} className="flex flex-col px-3 py-1.5">
+              <span className="truncate text-sm">{s.name}</span>
+              <span className="truncate text-xs text-muted-foreground">{s.address}</span>
+            </li>
+          ))}
+        </ul>
+      </PopoverContent>
+    </Popover>
+  );
+}
+
+/** EXEMPT A TAX — reason (a preset, or Other written out) and the
+ *  certificate, in a dialog: room for a longer reason. The primary stays
+ *  inactive until the reason is given, and says why on hover (§7b). */
+function ExemptDialog({ customerId, tax, onClose }: { customerId: string; tax: Tax; onClose: () => void }) {
+  const ex = useExemptions();
+  const cur = exemptionFor(ex, customerId, tax.id);
+  const [reason, setReason] = React.useState<ExemptReason | "">(cur?.reason ?? "");
+  const [other, setOther] = React.useState(cur?.other ?? "");
+  const [cert, setCertV] = React.useState(cur?.cert ?? "");
+  const ok = !!reason && (reason !== "other" || !!other.trim());
+  const save = () => {
+    if (!ok) return;
+    setExempt(customerId, tax.id, { taxId: tax.id, reason, other: reason === "other" ? other.trim() : "", cert }, taxName);
+    toast.success(cur ? `Exemption updated: ${tax.name}` : `Exempted from ${tax.name}`);
+    onClose();
+  };
+  return (
+    <Dialog open onOpenChange={(v) => !v && onClose()}>
+      <DialogContent aria-describedby={undefined}>
+        <DialogHeader>
+          <DialogTitle>{`Exempt ${customerName(customerId)} from ${tax.name}`}</DialogTitle>
+        </DialogHeader>
+        <div className="flex flex-col gap-4">
+          <SheetField label="Reason" required>
+            <Select value={reason} onValueChange={(v) => setReason(v as ExemptReason)}>
+              <SelectTrigger aria-label="Reason" className="w-full">
+                <SelectValue placeholder="Select reason" />
+              </SelectTrigger>
+              <SelectContent>
+                {REASONS.map((r) => (
+                  <SelectItem key={r} value={r}>
+                    {REASON_LABEL[r]}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </SheetField>
+          {reason === "other" && (
+            <SheetField label="Other reason" required>
+              <Textarea value={other} onChange={(e) => setOther(e.target.value)} placeholder="Enter reason" rows={3} autoFocus />
+            </SheetField>
+          )}
+          <SheetField label="Certificate no.">
+            <Input value={cert} onChange={(e) => setCertV(e.target.value)} placeholder="Enter certificate no." />
+          </SheetField>
+        </div>
+        <DialogFooter>
+          <Button variant="outline" onClick={onClose}>
+            Cancel
+          </Button>
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <span tabIndex={ok ? -1 : 0} className="inline-flex">
+                <Button disabled={!ok} className={cn(!ok && "pointer-events-none")} onClick={save}>
+                  {cur ? "Update exemption" : "Exempt"}
+                </Button>
+              </span>
+            </TooltipTrigger>
+            {!ok && <TooltipContent>{reason === "other" ? "Enter the reason before exempting." : "Choose a reason before exempting."}</TooltipContent>}
+          </Tooltip>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   );
 }
 

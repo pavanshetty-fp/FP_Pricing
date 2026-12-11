@@ -53,7 +53,6 @@ import {
   Activity,
   Route,
   Landmark,
-  ShieldOff,
   Tag,
   Plus,
   Fuel,
@@ -299,8 +298,15 @@ const SUB_NAV: Record<string, NavGroup[]> = {
         { key: "pricing-setup-bulk-rules", label: "Bulk rules", icon: <Workflow /> },
         { key: "pricing-setup-margin", label: "Margin", icon: <Percent /> },
         { key: "pricing-setup-fee", label: "Fee", icon: <Receipt /> },
-        { key: "pricing-setup-tax", label: "Tax", icon: <Landmark /> },
-        { key: "pricing-setup-tax-exemptions", label: "Tax exemptions", icon: <ShieldOff /> },
+        {
+          key: "pricing-setup-tax",
+          label: "Tax",
+          icon: <Landmark />,
+          children: [
+            { key: "pricing-setup-tax-config", label: "Configuration" },
+            { key: "pricing-setup-tax-exemptions", label: "Exemption" },
+          ],
+        },
         { key: "pricing-setup-rate-type", label: "Rate type", icon: <Tag /> },
         { key: "pricing-setup-market", label: "Market", icon: <Building2 /> },
         { key: "pricing-setup-adders", label: "Adders", icon: <Plus /> },
@@ -1031,6 +1037,7 @@ const [archiveVersion, setArchiveVersion] = React.useState<"v1" | "v2">("v1");
       case "pricing-setup-fee":
         return <FeeSetupScreen />;
       case "pricing-setup-tax":
+      case "pricing-setup-tax-config":
         return <TaxSetupScreen />;
       case "pricing-setup-tax-exemptions":
         return <TaxExemptionsScreen />;

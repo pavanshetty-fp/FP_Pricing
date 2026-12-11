@@ -11,7 +11,7 @@ import {
   type EntityMap,
   type Setting,
 } from "./changeLog";
-import { CUSTOMERS, categoryOf, cityOf, stateOf } from "./seed";
+import { CUSTOMERS, categoryOf, cityOf, stateOf, type ShipTo } from "./seed";
 
 /*
   PRICING CONFIGURATION — SHIP-TO AND CUSTOMER (Yash, 2026-11-17). The
@@ -169,3 +169,9 @@ export const targetName = (t: PricingTarget, rowOf: (id: string) => ConfigRow | 
   const r = rowOf(t.rowId);
   return r ? `${shiptoOf(r.shiptoId).name} · ${productOf(r.productId).name}` : "";
 };
+
+/** A ship-to's county, bare ("Travis", "East Baton Rouge") — what a tax's
+ *  jurisdiction names. */
+export function countyOfShipto(s: ShipTo): string {
+  return (COUNTY[cityOf(s).split(",")[0].trim()] ?? "").replace(/ (County|Parish)$/, "");
+}

@@ -505,7 +505,6 @@ function CustomerTaxTable({ customerId }: { customerId: string }) {
   const addable = store.taxes.filter(
     (t) =>
       t.active &&
-      t.type === "excise" &&
       inTenant(t.tenant, tenant === "all" ? customerTenant(customerId) : tenant) &&
       !t.jurisdiction.some((j) => j.state === ALL_STATES) &&
       !applicable.some((a) => a.id === t.id),
@@ -576,12 +575,9 @@ function CustomerTaxTable({ customerId }: { customerId: string }) {
                   </span>
                 </td>
                 <td className="px-3">
-                  {t.type !== "excise" ? (
-                    <span className="text-sm text-muted-foreground">—</span>
-                  ) : (
-                    /* BOOLEANS IN A TABLE ARE CHECKBOXES (G39). Ticking asks the
-                       reason in a dialog; unticking removes it. */
-                    <Checkbox
+                  {/* BOOLEANS IN A TABLE ARE CHECKBOXES (G39). Ticking asks the
+                      reason in a dialog; unticking removes it. */}
+                  <Checkbox
                       checked={!!e}
                       aria-label={`Exempt from ${t.name}`}
                       onCheckedChange={(on) => {
@@ -592,7 +588,6 @@ function CustomerTaxTable({ customerId }: { customerId: string }) {
                         }
                       }}
                     />
-                  )}
                 </td>
                 <td className={BIN_TD}>
                   {added.includes(t.id) && reached.length === 0 && (

@@ -131,7 +131,7 @@ export function TaxSetupScreen() {
       case "components":
         return componentsText(t);
       case "exempt":
-        return t.type === "excise" ? String(exemptN(t)) : "—";
+        return String(exemptN(t));
       case "status":
         return t.active ? "Active" : "Deactivated";
       default:
@@ -157,7 +157,7 @@ export function TaxSetupScreen() {
         columns={columns}
         rowId={(t) => t.id}
         text={text}
-        sortValue={(t, key) => (key === "rate" ? t.rate : key === "exempt" ? (t.type === "excise" ? exemptN(t) : -1) : undefined)}
+        sortValue={(t, key) => (key === "rate" ? t.rate : key === "exempt" ? exemptN(t) : undefined)}
         renderCell={(t, key) => {
           if (key === "status") return t.active ? <Pill kind="success">Active</Pill> : <Pill>Deactivated</Pill>;
           if (key === "type") return <Pill>{TYPE_LABEL[t.type]}</Pill>;
@@ -437,7 +437,7 @@ function TaxSheet({ id, from, onClose }: { id: string | null; from?: string; onC
           {products && <ProductSection d={d} patch={patch} includeOnly={perDelivery} />}
           <RateSection d={d} patch={patch} perDelivery={perDelivery} />
           {amount && <ComponentSection d={d} patch={patch} taxes={store.taxes} />}
-          {!creating && d.type === "excise" && <ExemptSection taxId={d.id} />}
+          {!creating && <ExemptSection taxId={d.id} />}
         </div>
         <SheetRail>
           <SummaryCard title="Reach">

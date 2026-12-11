@@ -17,9 +17,9 @@ import { ALL_STATES, TAX_SEED_LIST, type Tax } from "./taxes";
     pricing stays unconfigured (as nearest market does). Pricing and
     inheritance are untouched.
   · It follows the customer to every ship-to, wherever the tax applies.
-  · Only location-based excise taxes are exempted — active excise taxes
-    whose jurisdiction reaches one of the customer's ship-tos. Sales tax is
-    Vertex's.
+  · Location-based taxes are exempted, excise and sales alike (Yash,
+    2026-12-11) — active taxes whose jurisdiction reaches one of the
+    customer's ship-tos, or added to the customer ahead of them.
   · Two places edit the same records: Pricing setup › Tax exemptions (the
     main flow, for ship-to-priced tenants) and the customer's pricing.
   · On an order the exempt tax stays on its line at $0. It can be removed on
@@ -197,12 +197,12 @@ export function reachedShiptos(t: Pick<Tax, "jurisdiction">, customerId: string)
   return shiptosOfCustomer(customerId).filter((s) => reaches(t, s));
 }
 
-/** EXEMPTABLE — active excise taxes of the customer's tenant that reach one
+/** EXEMPTABLE — active taxes (excise or sales) of the customer's tenant that reach one
  *  of its ship-tos, and those added to the customer ahead of any ship-to. */
 export function exemptableTaxes(customerId: string, taxes: Tax[], added: string[] = []): Tax[] {
   const tenant = customerTenant(customerId);
   return taxes.filter(
-    (t) => t.active && t.type === "excise" && inTenant(t.tenant, tenant) && (added.includes(t.id) || reachedShiptos(t, customerId).length > 0),
+    (t) => t.active && inTenant(t.tenant, tenant) && (added.includes(t.id) || reachedShiptos(t, customerId).length > 0),
   );
 }
 

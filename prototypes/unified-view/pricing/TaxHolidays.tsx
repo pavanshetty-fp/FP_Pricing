@@ -1,6 +1,6 @@
 import * as React from "react";
 import { toast } from "sonner";
-import { ChevronDown, ChevronRight, MoreHorizontal } from "lucide-react";
+import { ChevronDown, ChevronRight, CircleStop, Eye, MoreHorizontal, Pencil, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Pill, type PillKind } from "@/components/ui/pill";
@@ -102,7 +102,10 @@ export function TaxHolidaysSection({ tax }: { tax: Tax }) {
               </Button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end" className="w-40">
-              <DropdownMenuItem onSelect={() => setEditing(h)}>{st === "ended" ? "View" : "Edit"}</DropdownMenuItem>
+              <DropdownMenuItem onSelect={() => setEditing(h)}>
+                {st === "ended" ? <Eye /> : <Pencil />}
+                {st === "ended" ? "View" : "Edit"}
+              </DropdownMenuItem>
               {st === "active" && (
                 <DropdownMenuItem
                   onSelect={() => {
@@ -110,11 +113,13 @@ export function TaxHolidaysSection({ tax }: { tax: Tax }) {
                     toast.success(`${h.name} ended`);
                   }}
                 >
+                  <CircleStop />
                   End now
                 </DropdownMenuItem>
               )}
               {st === "scheduled" && (
                 <DropdownMenuItem variant="destructive" onSelect={() => setDel(h)}>
+                  <Trash2 />
                   Delete
                 </DropdownMenuItem>
               )}

@@ -48,6 +48,8 @@ import {
   History,
   ChartColumn,
   Bell,
+  Mail,
+  PauseCircle,
   Percent,
   Receipt,
   Activity,
@@ -69,6 +71,7 @@ import { OrderTraceScreen } from "./pricing/OrderTraceScreen";
 import { CustomerPricingScreen, ShiptoPricingScreen } from "./pricing/ConfigScreens";
 import { BulkRulesScreen, BulkTemplatesScreen } from "./pricing/BulkRulesScreen";
 import { MarginSetupScreen, MarketSetupScreen, RateTypeSetupScreen } from "./pricing/SetupScreens";
+import { NoticeHoldsScreen, NoticeRecipientsScreen, NoticeRulesScreen, NoticeTemplatesScreen, NoticesDashboardScreen, SentNoticesScreen } from "./pricing/NoticeScreens";
 import { FeeSetupScreen } from "./pricing/FeeSetup";
 import { TaxSetupScreen } from "./pricing/TaxSetup";
 import { TaxExemptionsScreen } from "./pricing/TaxExemptions";
@@ -287,6 +290,20 @@ const SUB_NAV: Record<string, NavGroup[]> = {
         { key: "pricing-config-shipto", label: "Ship-to", icon: <MapPin /> },
         /* BULK TEMPLATES HIDDEN (Yash, 2026-11-19) — a rule is reused by
            duplicating it. The screen stays in the code. */
+      ],
+    },
+  ],
+  /* PRICE NOTICES, LIKE PRICING SETUP (Yash, 2026-12-15) — its pages in the
+     drawer; built from the approved mock. */
+  "pricing-notices": [
+    {
+      items: [
+        { key: "pricing-notices-dashboard", label: "Dashboard", icon: <LayoutDashboard /> },
+        { key: "pricing-notices-rules", label: "Notice rules", icon: <Bell /> },
+        { key: "pricing-notices-templates", label: "Templates", icon: <FileText /> },
+        { key: "pricing-notices-recipients", label: "Recipients", icon: <Users /> },
+        { key: "pricing-notices-sent", label: "Sent notices", icon: <Mail /> },
+        { key: "pricing-notices-holds", label: "Holds", icon: <PauseCircle /> },
       ],
     },
   ],
@@ -713,7 +730,7 @@ const [archiveVersion, setArchiveVersion] = React.useState<"v1" | "v2">("v1");
   const pricingNav = usePricingNav();
   React.useEffect(() => {
     if (!pricingNav.go) return;
-    setNavKey(pricingNav.go.key.startsWith("pricing-log") ? "pricing-change-log" : pricingNav.go.key.startsWith("pricing-setup") ? "pricing-setup" : "pricing-configuration");
+    setNavKey(pricingNav.go.key.startsWith("pricing-log") ? "pricing-change-log" : pricingNav.go.key.startsWith("pricing-setup") ? "pricing-setup" : pricingNav.go.key.startsWith("pricing-notices") ? "pricing-notices" : "pricing-configuration");
     setSubKey(pricingNav.go.key);
   }, [pricingNav.go]);
   /* THE CURRENT PAGE SCROLLS INTO VIEW IN THE SIDE NAV (Yash, 2026-11-17) —
@@ -1050,6 +1067,18 @@ const [archiveVersion, setArchiveVersion] = React.useState<"v1" | "v2">("v1");
         return <FreightSetupScreen page="standard" />;
       case "pricing-setup-freight-origin":
         return <FreightSetupScreen page="origin" />;
+      case "pricing-notices-dashboard":
+        return <NoticesDashboardScreen />;
+      case "pricing-notices-rules":
+        return <NoticeRulesScreen />;
+      case "pricing-notices-templates":
+        return <NoticeTemplatesScreen />;
+      case "pricing-notices-recipients":
+        return <NoticeRecipientsScreen />;
+      case "pricing-notices-holds":
+        return <NoticeHoldsScreen />;
+      case "pricing-notices-sent":
+        return <SentNoticesScreen />;
       case "pricing-order-well":
         return <OrderWellScreen />;
       case "pricing-hub":

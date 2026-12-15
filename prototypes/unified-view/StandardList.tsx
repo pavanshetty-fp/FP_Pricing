@@ -11,6 +11,7 @@ import {
   EmptyTitle,
 } from "@/components/ui/empty";
 import { TablePagination } from "@/components/tables-layout/TablePagination";
+import { GroupedListFooter, useGrouping, type GroupDim } from "@/components/tables-layout";
 import { FuelOrdersViewBar } from "./FuelOrdersViewBar";
 import { HeadFold, displayViewsFor, topBannerClass, useHeadFold, useTopBanner } from "./HeadFold";
 import { ListToolbar, ColumnSearchChip, FilterChips, type ListView, useViewBar, ViewStatement } from "./ListToolbar";
@@ -104,6 +105,10 @@ export interface StandardListProps<R, K extends string> {
   segments?: { key: string; label: string }[];
   segmentValue?: string;
   onSegmentChange?: (key: string) => void;
+  /** GROUP BY (opt-in; Price notices, Yash 2026-12-15) — the dimensions this
+   *  list groups by, the shared `useGrouping` as Order price trace uses it.
+   *  Omit for a list with no Group by. */
+  groupDims?: GroupDim<R>[];
 }
 
 export function StandardList<R, K extends string>({
@@ -134,6 +139,7 @@ export function StandardList<R, K extends string>({
   segmentValue,
   onSegmentChange,
   afterFilters,
+  groupDims,
 }: StandardListProps<R, K>) {
   const labelled = columns.filter((c) => c.label);
   const firstKey = labelled[0]?.key ?? "";
@@ -254,7 +260,15 @@ export function StandardList<R, K extends string>({
       return (x < y ? -1 : x > y ? 1 : 0) * dir;
     });
   }, [filtered, sort, sortValue, text]);
-  const pageRows = sorted.slice((page - 1) * pageSize, page * pageSize);
+  const g = useGrouping<R, K>({
+    dimensions: groupDims ?? (NO_DIMS as GroupDim<R>[]),
+    rows: sorted,
+    rowId,
+    hiddenColumns: hidden,
+    page,
+    pageSize,
+  });
+  const pageRows = g.visibleRows;
 
   const onSort = (key: K) => {
     setSort((prev) => {
@@ -374,7 +388,19 @@ export function StandardList<R, K extends string>({
           columnFilterCount={activeColFilters.length}
           view={view}
           onViewChange={setView}
-          showGroupBy={false}
+          showGroupBy={Boolean(groupDims?.length)}
+          groupBy={
+            groupDims?.length
+              ? {
+                  dimensions: g.menuDimensions,
+                  value: g.groupBy,
+                  onChange: (next) => {
+                    g.setGrouping(next);
+                    setPage(1);
+                  },
+                }
+              : undefined
+          }
         />
         <FilterChips
           facets={facets}
@@ -426,8 +452,12 @@ export function StandardList<R, K extends string>({
           <ListTable
             topBar={bar.slot}
             rows={pageRows}
+            nodes={g.grouped ? g.groups.nodes : undefined}
+            collapsedGroups={g.collapsed}
+            onToggleGroupCollapse={g.toggleGroupCollapse}
+            groupNoun={nounOne}
             columns={columns}
-            hidden={hidden}
+            hidden={g.effectiveHidden}
             sort={sort}
             onSort={onSort}
             rowId={rowId}
@@ -475,6 +505,17 @@ export function StandardList<R, K extends string>({
       />
 
       <div className="mt-4 shrink-0">
+        {g.grouped ? (
+          <GroupedListFooter
+            groupCount={g.groups.groupCount}
+            rowCount={g.groups.rowCount}
+            noun={nounOne}
+            overCounts={g.groups.overCounts}
+            allCollapsed={g.allCollapsed}
+            onExpandAll={g.expandAll}
+            onCollapseAll={g.collapseAll}
+          />
+        ) : (
         <TablePagination
           page={page}
           pageSize={pageSize}
@@ -485,7 +526,10 @@ export function StandardList<R, K extends string>({
             setPage(1);
           }}
         />
+        )}
       </div>
     </div>
   );
 }
+
+const NO_DIMS: GroupDim<never>[] = [];

@@ -82,6 +82,12 @@ const subscribe = (l: () => void) => {
 
 export const usePricingNav = () => React.useSyncExternalStore(subscribe, () => state);
 
+/** Go to a Pricing page — Price notices' dashboard tiles and a rule's
+ *  History land on another page this way (Yash, 2026-12-15). */
+export function goPricing(key: string) {
+  set({ trail: null, go: { key, n: Date.now() } });
+}
+
 /** Open the feed, filtered to this record, with the path back. */
 export function openFeedFor(trail: FeedTrail) {
   set({ trail, go: { key: "pricing-log-activity", n: Date.now() } });

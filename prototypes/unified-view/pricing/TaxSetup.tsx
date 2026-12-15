@@ -48,7 +48,7 @@ import { HistorySheet, type HistoryItem } from "./HistorySheet";
 import { exemptCustomersOf, reasonText, useExemptions } from "./exemptions";
 import { CertCell, ExemptionSheet } from "./TaxExemptions";
 import { TaxHolidaysSection } from "./TaxHolidays";
-import { applyCut, countsOf, cutBy, fmtUntil, holidayAuditOf, useHolidays } from "./holidays";
+import { adoptDrafts, applyCut, countsOf, cutBy, dropDrafts, fmtUntil, holidayAuditOf, newDraftTaxId, useHolidays } from "./holidays";
 import { fitColumns } from "./fitColumns";
 import {
   ALL_STATES,
@@ -309,6 +309,10 @@ function TaxSheet({ id, from, onClose }: { id: string | null; from?: string; onC
   /* THE JURISDICTION NARROWS UNDER A HOLIDAY (PRD §5.2) — asked before it
      saves; confirmed, the holidays lose those rows (or go). */
   const [cut, setCut] = React.useState<ReturnType<typeof cutBy> | null>(null);
+  /* HOLIDAYS ON A NEW TAX (Yash, 2026-12-15) — held under a draft id until
+     the tax is created; closed without creating, they go. */
+  const [draftId] = React.useState(newDraftTaxId);
+  React.useEffect(() => () => { if (creating) dropDrafts(draftId); }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   /* AUTOSAVE — an existing tax, 600ms after an edit settles. */
   const saved = React.useRef<Tax>(start);
@@ -354,7 +358,8 @@ function TaxSheet({ id, from, onClose }: { id: string | null; from?: string; onC
 
   const create = () => {
     if (missing.length) return;
-    createTax({ ...d, name: d.name.trim(), erpId: d.erpId.trim() });
+    const newId = createTax({ ...d, name: d.name.trim(), erpId: d.erpId.trim() });
+    adoptDrafts(draftId, newId, d.name.trim());
     toast.success(`${d.name.trim()} created`);
     onClose();
   };
@@ -463,7 +468,7 @@ function TaxSheet({ id, from, onClose }: { id: string | null; from?: string; onC
           {products && <ProductSection d={d} patch={patch} includeOnly={perDelivery} />}
           <RateSection d={d} patch={patch} perDelivery={perDelivery} />
           {amount && <ComponentSection d={d} patch={patch} taxes={store.taxes} />}
-          {located && !creating && <TaxHolidaysSection tax={d} />}
+          {located && <TaxHolidaysSection tax={creating ? { ...d, id: draftId } : d} />}
           {!creating && <ExemptSection taxId={d.id} />}
         </div>
         <SheetRail>

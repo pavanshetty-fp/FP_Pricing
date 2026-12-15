@@ -206,7 +206,9 @@ export function Combobox({
                 typed is already offered as the create row above it. */}
             {!canCreate && <CommandEmpty>{emptyText}</CommandEmpty>}
             {canCreate && (
-              <CommandGroup>
+              /* The group too is force-mounted: cmdk hides a group none of
+                 whose items match, and the create row never matches. */
+              <CommandGroup forceMount>
                 <CommandItem
                   /* `forceMount` and a value equal to the query: Command
                      filters its own items, and a create row filtered out by

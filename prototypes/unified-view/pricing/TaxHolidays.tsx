@@ -1,10 +1,10 @@
 import * as React from "react";
 import { toast } from "sonner";
-import { ChevronDown, ChevronRight, Clock, MoreHorizontal } from "lucide-react";
+import { ChevronDown, ChevronRight, MoreHorizontal } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Pill, type PillKind } from "@/components/ui/pill";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Combobox } from "@/components/ui/combobox";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import {
@@ -21,7 +21,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigge
 import { DateField } from "@/components/ui/date-picker";
 import { cn } from "@/lib/utils";
 import { SheetField, SheetSection } from "@/components/side-sheet/parts";
-import { TableCellSelect, TableRequiredLabel, TableRowRemove } from "@/components/form-layout/table-cells";
+import { TableRequiredLabel, TableRowRemove } from "@/components/form-layout/table-cells";
 import { HangingAdd } from "../HangingAdd";
 import { SelectionTabsMultiSelect } from "./SelectionTabsMultiSelect";
 import { NOW } from "./changeLog";
@@ -39,7 +39,6 @@ import {
   statusOf,
   updateHoliday,
   useHolidays,
-  zoneText,
   type HolidayRow,
   type HolidayStatus,
   type TaxHoliday,
@@ -230,7 +229,8 @@ export function JurisdictionLines({ rows }: { rows: HolidayRow[] }) {
 
 /* ----------------------------------------------------------------- dialog -- */
 
-/** A draft row — counties null until picked (a row with none is not done). */
+/** A draft row — a picked state starts on All counties ([]); null = none
+ *  ticked (not done). */
 interface DraftRow {
   state: string;
   counties: string[] | null;
@@ -348,7 +348,8 @@ function HolidayDialog({ tax, holiday, onClose }: { tax: Tax; holiday: TaxHolida
           <DialogHeader>
             <DialogTitle>{title}</DialogTitle>
           </DialogHeader>
-          <div className="flex max-h-[70vh] flex-col gap-4 overflow-y-auto">
+          {/* ROOM FOR THE FOCUS RING — the scroll box clips what sits on its edge. */}
+          <div className="-mx-1 flex max-h-[70vh] flex-col gap-4 overflow-y-auto px-1 py-1">
             <div className="grid grid-cols-2 gap-4">
               <SheetField label="Name" required>
                 <Input value={name} maxLength={80} disabled={!all} onChange={(e) => setName(e.target.value)} placeholder="Enter name" autoFocus={!holiday} />
@@ -395,17 +396,25 @@ function HolidayDialog({ tax, holiday, onClose }: { tax: Tax; holiday: TaxHolida
                               {lockedState ? (
                                 <span className="block truncate px-3 text-sm">{r.state ? stateName(r.state) : "—"}</span>
                               ) : (
-                                /* ONE VALUE — a row is one state; each state in one row only. */
-                                <TableCellSelect
-                                  value={r.state ? stateName(r.state) : ""}
-                                  options={opts}
+                                /* SEVERAL STATES MAKE ROWS (Yash, 2026-12-15) — the checkbox
+                                   list; the first fills this row, each other its own. A state
+                                   another row holds is not offered. */
+                                <SelectionTabsMultiSelect
+                                  values={r.state ? [stateName(r.state)] : []}
+                                  options={opts.filter((o) => o !== ALL_ST)}
+                                  allOption={opts.includes(ALL_ST) ? ALL_ST : undefined}
                                   placeholder="Select state"
+                                  unitLabel="state"
                                   autoFocus={i === added}
                                   aria-label={`State, row ${i + 1}`}
                                   onChange={(v) => {
-                                    const code = stateCodeOf(v);
-                                    if (code === ALL_STATES) setRows([{ state: ALL_STATES, counties: [] }]);
-                                    else setRow(i, { state: code, counties: null });
+                                    const codes = v.map(stateCodeOf).filter((c) => c && !taken.includes(c));
+                                    if (codes.includes(ALL_STATES)) return setRows([{ state: ALL_STATES, counties: [] }]);
+                                    if (!codes.length) return setRow(i, { state: "", counties: null });
+                                    setRows((xs) => [
+                                      ...xs.map((x, k) => (k === i ? { state: codes[0], counties: x.state === codes[0] ? x.counties : [] } : x)),
+                                      ...codes.slice(1).map((state) => ({ state, counties: [] })),
+                                    ]);
                                   }}
                                 />
                               )}
@@ -472,9 +481,6 @@ function HolidayDialog({ tax, holiday, onClose }: { tax: Tax; holiday: TaxHolida
                 <TimeSelect value={endTime} disabled={view || (!all && !endOnly)} onChange={setEndTime} label="End time" />
               </SheetField>
             </div>
-            <SheetField label="Time zone">
-              <span className="text-sm">{zoneText(done.length ? done : rows.map((r) => ({ state: r.state, counties: [] })))}</span>
-            </SheetField>
           </div>
           <DialogFooter>
             <Button variant="outline" onClick={onClose}>
@@ -518,23 +524,42 @@ function HolidayDialog({ tax, holiday, onClose }: { tax: Tax; holiday: TaxHolida
   );
 }
 
+/** TIME — the half hours, or a time of your own typed in (Yash,
+ *  2026-12-15): "4:10 PM", "16:10" or "4 pm" all read. */
+function parseTime(q: string): string | null {
+  const m = q.trim().toLowerCase().match(/^(\d{1,2})(?::(\d{2}))?\s*(am|pm|a|p)?$/);
+  if (!m) return null;
+  let h = Number(m[1]);
+  const min = Number(m[2] ?? 0);
+  const ap = m[3]?.[0];
+  if (min > 59 || h > 23 || (ap && (h < 1 || h > 12))) return null;
+  if (ap === "p" && h < 12) h += 12;
+  if (ap === "a" && h === 12) h = 0;
+  return `${String(h).padStart(2, "0")}:${String(min).padStart(2, "0")}`;
+}
 function TimeSelect({ value, onChange, disabled, label }: { value: string; onChange: (v: string) => void; disabled?: boolean; label: string }) {
+  const own = TIMES.includes(value) ? [] : [value];
+  const options = [...TIMES, ...own].sort().map((v) => ({ value: v, label: timeLabel(v) }));
   return (
-    <Select value={value} onValueChange={onChange} disabled={disabled}>
-      <SelectTrigger className="w-full" aria-label={label}>
-        {/* THE CLOCK BESIDE ITS TIME, as the bulk rule's time does. */}
-        <span className="flex min-w-0 items-center gap-2">
-          <Clock className="size-4 shrink-0 text-muted-foreground" />
-          <SelectValue />
-        </span>
-      </SelectTrigger>
-      <SelectContent className="max-h-72">
-        {TIMES.map((v) => (
-          <SelectItem key={v} value={v}>
-            {timeLabel(v)}
-          </SelectItem>
-        ))}
-      </SelectContent>
-    </Select>
+    <Combobox
+      value={value}
+      options={options}
+      disabled={disabled}
+      aria-label={label}
+      searchPlaceholder="Type a time, e.g. 4:10 PM"
+      allowCreate
+      createLabel={(q) => (parseTime(q) ? `Use ${timeLabel(parseTime(q)!)}` : `Use “${q}”`)}
+      onCreate={(q) => {
+        const t = parseTime(q);
+        if (t) onChange(t);
+        else toast.error("Enter a time like 4:10 PM");
+      }}
+      onValueChange={(v) => {
+        const t = TIMES.includes(v) || own.includes(v) ? v : parseTime(v);
+        if (t) onChange(t);
+      }}
+      className="w-full"
+      placeholder="Select time"
+    />
   );
 }

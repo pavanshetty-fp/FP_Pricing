@@ -82,15 +82,6 @@ export const rowText = (r: HolidayRow) => `${stateName(r.state)} · ${r.counties
 export const rowsText = (rows: HolidayRow[]) =>
   rows.map((r) => `${stateName(r.state)} (${r.counties.length ? r.counties.join(", ") : "All counties"})`).join(", ");
 
-/* Q1 — TIME ZONE: the jurisdiction's local time (PRD recommends). */
-const ZONE: Record<string, string> = { TX: "Central Time", LA: "Central Time", MS: "Central Time", AL: "Central Time", NM: "Mountain Time" };
-export function zoneText(rows: HolidayRow[]) {
-  const zones = [...new Set(rows.filter((r) => r.state).map((r) => (r.state === ALL_STATES ? "" : (ZONE[r.state] ?? "Local time"))))];
-  if (!zones.length) return "Local time of each state";
-  if (zones.length > 1 || zones[0] === "") return "Local time of each state";
-  return zones[0];
-}
-
 /** THE PROTOTYPE'S CLOCK — NOW, moved a minute by each act, so an act's
  *  time and the status it sets agree (End now ends it). */
 export const clock = () => NOW + state.tick * 60_000;
@@ -158,7 +149,7 @@ const SEED: TaxHoliday[] = [
   seedOf("TH-2", "t-tx-state-excise", "Texas summer relief", "TX Governor proclamation 2026-17", [{ state: "TX", counties: ["Harris", "Dallas"] }], at(-40, 0, 0), at(-25, 23, 59), "Marcus Hale", at(-45, 9, 5)),
   seedOf("TH-3", "t-la-state-excise", "Louisiana storm relief", "LA Executive Order JML 26-118", [{ state: "LA", counties: ["Calcasieu", "Cameron"] }], at(20, 0, 0), at(35, 23, 59), "Yash J", at(-2, 11, 15)),
   seedOf("TH-4", "t-federal-excise", "Federal excise suspension", "Public Law 119-204", [{ state: ALL_STATES, counties: [] }], at(-38, 0, 0), at(-32, 23, 59), "Cody McLelland", at(-44, 16, 40)),
-  seedOf("TH-5", "t-federal-excise", "Gulf Coast disaster relief", "FEMA DR-4810", [{ state: "LA", counties: [] }, { state: "MS", counties: [] }], at(40, 0, 0), at(54, 23, 59), "Priya Nair", at(-1, 15, 2)),
+  seedOf("TH-5", "t-federal-excise", "Gulf Coast disaster relief", "FEMA DR-4810", [{ state: "LA", counties: [] }, { state: "MS", counties: [] }], at(40, 0, 0), at(54, 23, 59), "Priya Nair", NOW),
 ];
 const taxNameOf = (id: string, taxes: Tax[] = TAX_SEED_LIST) => taxes.find((t) => t.id === id)?.name ?? id;
 
@@ -204,11 +195,31 @@ function logged(taxId: string, change: string, feed: string, rows: HolidayRow[],
 
 /* ------------------------------------------------------------------ acts -- */
 
+/* A TAX BEING CREATED (Yash, 2026-12-15) — its holidays wait under a draft
+   id, unlogged; created, they move to the tax and are logged as added.
+   Closed without creating, they go. */
+export const DRAFT_TAX = "draft-tax";
+let drafts = 0;
+const isDraft = (taxId: string) => taxId.startsWith(DRAFT_TAX);
+export const newDraftTaxId = () => `${DRAFT_TAX}-${++drafts}`;
+
 export function addHoliday(h: Omit<TaxHoliday, "id" | "createdBy" | "createdAt" | "updatedBy" | "updatedAt">, tax: string) {
   const t = stamp();
-  const full: TaxHoliday = { ...h, id: `TH-${100 + state.tick}`, createdBy: CURRENT_USER, createdAt: t, updatedBy: CURRENT_USER, updatedAt: t };
-  logged(h.taxId, addText(full), addFeed(full, tax), full.rows, { list: [...state.list, full] }, { start: full.start, end: full.end });
+  const full: TaxHoliday = { ...h, id: `TH-${100 + state.tick}-${state.list.length}`, createdBy: CURRENT_USER, createdAt: t, updatedBy: CURRENT_USER, updatedAt: t };
+  if (isDraft(h.taxId)) set({ list: [...state.list, full] });
+  else logged(h.taxId, addText(full), addFeed(full, tax), full.rows, { list: [...state.list, full] }, { start: full.start, end: full.end });
   return full;
+}
+/** The tax is created — its draft holidays become its own, each logged as added. */
+export function adoptDrafts(draftId: string, taxId: string, tax: string) {
+  for (const h of state.list.filter((x) => x.taxId === draftId)) {
+    const full = { ...h, taxId };
+    logged(taxId, addText(full), addFeed(full, tax), full.rows, { list: state.list.map((x) => (x.id === h.id ? full : x)) }, { start: full.start, end: full.end });
+  }
+}
+/** The sheet closed without creating — the draft holidays go. */
+export function dropDrafts(draftId: string) {
+  if (state.list.some((h) => h.taxId === draftId)) set({ list: state.list.filter((h) => h.taxId !== draftId) });
 }
 
 /** EDITED — one diff per field that moved, from → to. Nothing logged when
@@ -223,6 +234,7 @@ export function updateHoliday(next: TaxHoliday, tax: string) {
   if (was.start !== next.start) diffs.push(`Start: ${fmtShortWhen(was.start)} → ${fmtShortWhen(next.start)}`);
   if (was.end !== next.end) diffs.push(`End: ${fmtShortWhen(was.end)} → ${fmtShortWhen(next.end)}`);
   if (!diffs.length) return;
+  if (isDraft(next.taxId)) return set({ list: state.list.map((h) => (h.id === next.id ? next : h)) });
   const t = stamp();
   logged(
     next.taxId,
@@ -253,6 +265,7 @@ export function endHoliday(id: string, tax: string) {
 export function deleteHoliday(id: string, tax: string) {
   const h = state.list.find((x) => x.id === id);
   if (!h) return;
+  if (isDraft(h.taxId)) return set({ list: state.list.filter((x) => x.id !== id) });
   logged(h.taxId, `Tax holiday deleted · ${h.name}`, `Tax holiday "${h.name}" deleted from ${tax}`, h.rows, { list: state.list.filter((x) => x.id !== id) }, { start: h.start, end: h.end });
 }
 

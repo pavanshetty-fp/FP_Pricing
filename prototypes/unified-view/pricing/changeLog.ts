@@ -420,7 +420,7 @@ export interface ChangeRecord {
   customerId?: string;
   /** Kept by another store (the fee rule engine) and shown here: read-only —
    *  never undone or rolled back from the log. */
-  external?: "fee";
+  external?: "fee" | "tax";
   /** What the change says, when no artifact edit says it — a customer's
    *  ship-to pricing setting, or a market the system picked and why. */
   note?: string;

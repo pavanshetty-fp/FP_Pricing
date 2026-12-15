@@ -52,6 +52,8 @@ interface State {
    *  histories read one log. Rebuilt whenever the fee store changes. */
   feeChanges: ChangeRecord[];
   feeEnts: Entity[];
+  /** Tax holiday events (holidays.ts), shown read-only. */
+  taxChanges: ChangeRecord[];
   /** NEAREST MARKET (Yash, 2026-12-02) — how each customer's ship-tos are
    *  priced (default Customer pricing), where each row's market came from,
    *  and the places of ship-tos added here. */
@@ -146,7 +148,7 @@ const SEED_META = (): Record<string, SetupMeta> => {
   }
   return out;
 };
-let state: State = { rows: SEED.rows, entities: SEED.entities, changes: SEED.changes, customerOwn: {}, meta: {}, audit: seedAudit(SEED.entities, SEED.changes), feeChanges: [], feeEnts: [], shiptoMode: {}, nearestOn: true, locationTaxOn: { all: true, agriland: true, rolfson: true }, marketVia: {}, points: {}, jobs: {}, tick: 0 };
+let state: State = { rows: SEED.rows, entities: SEED.entities, changes: SEED.changes, customerOwn: {}, meta: {}, audit: seedAudit(SEED.entities, SEED.changes), feeChanges: [], feeEnts: [], taxChanges: [], shiptoMode: {}, nearestOn: true, locationTaxOn: { all: true, agriland: true, rolfson: true }, marketVia: {}, points: {}, jobs: {}, tick: 0 };
 const listeners = new Set<() => void>();
 const set = (next: Partial<State>) => {
   state = { ...state, ...next };
@@ -1143,6 +1145,9 @@ export function addShipto(n: NewShipto): { shiptoId: string; changeIds: string[]
 }
 
 /** The fee rule engine's changes and fee names, mirrored into the log. */
+export function setTaxLog(taxChanges: ChangeRecord[]) {
+  set({ taxChanges });
+}
 export function setFeeLog(feeEnts: Entity[], feeChanges: ChangeRecord[]) {
   set({ feeEnts, feeChanges });
 }
@@ -1156,7 +1161,10 @@ export function useChangeLog() {
   const rows = React.useMemo(() => (tenant === "all" ? s.rows : s.rows.filter((r) => customerIn(r.customerId, tenant))), [s.rows, tenant]);
   const entityMap = React.useMemo(() => entityMapOf(s), [s.entities, s.feeEnts]); // eslint-disable-line react-hooks/exhaustive-deps
   const latestId = React.useMemo(() => latestIdOf(s.changes), [s.changes]);
-  const changes = React.useMemo(() => (s.feeChanges.length ? [...s.changes, ...s.feeChanges] : s.changes), [s.changes, s.feeChanges]);
+  const changes = React.useMemo(
+    () => (s.feeChanges.length || s.taxChanges.length ? [...s.changes, ...s.feeChanges, ...s.taxChanges] : s.changes),
+    [s.changes, s.feeChanges, s.taxChanges],
+  );
   return {
     changes,
     rows,

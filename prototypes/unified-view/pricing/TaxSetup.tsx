@@ -47,6 +47,8 @@ import { useChangeLog } from "./changeLogStore";
 import { HistorySheet, type HistoryItem } from "./HistorySheet";
 import { exemptCustomersOf, reasonText, useExemptions } from "./exemptions";
 import { CertCell, ExemptionSheet } from "./TaxExemptions";
+import { TaxHolidaysSection } from "./TaxHolidays";
+import { applyCut, countsOf, cutBy, fmtUntil, holidayAuditOf, useHolidays } from "./holidays";
 import { fitColumns } from "./fitColumns";
 import {
   ALL_STATES,
@@ -139,10 +141,11 @@ export function TaxSetupScreen() {
     }
   };
   /* THE JURISDICTION COLUMN COMES WITH THE SETTING — off, a tax has none. */
+  const hol = useHolidays();
   const shown = React.useMemo(() => COLUMNS.filter((c) => locationTaxOn || c.key !== "jurisdiction"), [locationTaxOn]);
   const columns = React.useMemo(
-    () => fitColumns(shown, taxes, (t, key) => [text(t, key)], ["type", "status"]),
-    [taxes, shown, ex],
+    () => fitColumns(shown, taxes, (t, key) => [key === "status" && locationTaxOn && countsOf(hol, t.id).current ? `${text(t, key)}  On holiday` : text(t, key)], ["type", "status"]),
+    [taxes, shown, ex, hol],
   ); // eslint-disable-line react-hooks/exhaustive-deps
   const facets: ListFacet[] = (["type", "status"] as K[]).map((key) => ({
     key,
@@ -159,7 +162,14 @@ export function TaxSetupScreen() {
         text={text}
         sortValue={(t, key) => (key === "rate" ? t.rate : key === "exempt" ? exemptN(t) : undefined)}
         renderCell={(t, key) => {
-          if (key === "status") return t.active ? <Pill kind="success">Active</Pill> : <Pill>Deactivated</Pill>;
+          if (key === "status")
+            return (
+              <span className="flex min-w-0 items-center gap-1.5">
+                {t.active ? <Pill kind="success">Active</Pill> : <Pill>Deactivated</Pill>}
+                {/* ON HOLIDAY AT A GLANCE (PRD §4). */}
+                {locationTaxOn && countsOf(hol, t.id).current && <Pill kind="caution">On holiday</Pill>}
+              </span>
+            );
           if (key === "type") return <Pill>{TYPE_LABEL[t.type]}</Pill>;
           if (key === "name")
             return (
@@ -295,19 +305,30 @@ function TaxSheet({ id, from, onClose }: { id: string | null; from?: string; onC
   const [d, setD] = React.useState<Tax>(start);
   const saveState = useDraftSaveState(d);
   const patch: Patch = (p) => setD((x) => ({ ...x, ...p }));
+  const hol = useHolidays();
+  /* THE JURISDICTION NARROWS UNDER A HOLIDAY (PRD §5.2) — asked before it
+     saves; confirmed, the holidays lose those rows (or go). */
+  const [cut, setCut] = React.useState<ReturnType<typeof cutBy> | null>(null);
 
   /* AUTOSAVE — an existing tax, 600ms after an edit settles. */
   const saved = React.useRef<Tax>(start);
+  const commit = (next: Tax) => {
+    const edits = taxEdits(saved.current, next);
+    saved.current = next;
+    updateTax(next, edits);
+  };
   React.useEffect(() => {
-    if (creating) return;
+    if (creating || cut) return;
     const t = window.setTimeout(() => {
       if (!d.name.trim()) return;
-      const edits = taxEdits(saved.current, d);
-      saved.current = d;
-      updateTax(d, edits);
+      if (d.jurisdiction.every((j) => j.state)) {
+        const hit = cutBy(d.id, d.jurisdiction);
+        if (hit.length) return setCut(hit);
+      }
+      commit(d);
     }, 600);
     return () => window.clearTimeout(t);
-  }, [d]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [d, cut]); // eslint-disable-line react-hooks/exhaustive-deps
 
   /* PER DELIVERY (Rolfson, 2026-12-07) — a flat $ once per ticket: no rate
      calculation, no components, products include only. */
@@ -340,9 +361,13 @@ function TaxSheet({ id, from, onClose }: { id: string | null; from?: string; onC
 
   /* REACH — the ship-tos and products a tax can land on, by its scope. */
   const reach = React.useMemo(() => reachOf(d, located, rows), [d, located, rows]);
+  /* HOLIDAYS IN THE TAX'S HISTORY (PRD §7.1) — one timeline, newest first. */
   const entries: TimelineEntry[] = creating
     ? []
-    : [...(store.audit[id!] ?? [])].reverse().map((a) => ({ at: ISO(a.at), by: a.by, changes: [a.change] }));
+    : [...(store.audit[id!] ?? []), ...holidayAuditOf(hol, id!)]
+        .sort((a, b) => a.at - b.at)
+        .map((a) => ({ at: ISO(a.at), by: a.by, changes: [a.change] }));
+  const hc = creating ? null : countsOf(hol, d.id);
 
   return (
     <RecordSheet
@@ -362,6 +387,7 @@ function TaxSheet({ id, from, onClose }: { id: string | null; from?: string; onC
         creating ? undefined : (
           <span className="flex items-center gap-1.5">
             {d.active ? <Pill kind="success">Active</Pill> : <Pill>Deactivated</Pill>}
+            {located && hc?.current && <Pill kind="caution">{`On holiday · until ${fmtUntil(hc.current.end)}`}</Pill>}
             <DraftStatusChip tone="neutral" label="Draft" saveState={saveState} showStatus={false} />
           </span>
         )
@@ -437,6 +463,7 @@ function TaxSheet({ id, from, onClose }: { id: string | null; from?: string; onC
           {products && <ProductSection d={d} patch={patch} includeOnly={perDelivery} />}
           <RateSection d={d} patch={patch} perDelivery={perDelivery} />
           {amount && <ComponentSection d={d} patch={patch} taxes={store.taxes} />}
+          {located && !creating && <TaxHolidaysSection tax={d} />}
           {!creating && <ExemptSection taxId={d.id} />}
         </div>
         <SheetRail>
@@ -447,6 +474,7 @@ function TaxSheet({ id, from, onClose }: { id: string | null; from?: string; onC
               {reach ? (
                 <>
                   <RailRow variant="line" label="Customers" value={reach.customers.toLocaleString()} />
+                  {located && hc && <RailRow variant="line" label="Tax holidays" value={`${hc.active} active · ${hc.scheduled} scheduled`} />}
                   <RailRow variant="total" label="Ship-tos" value={reach.shiptos.toLocaleString()} />
                 </>
               ) : (
@@ -457,6 +485,35 @@ function TaxSheet({ id, from, onClose }: { id: string | null; from?: string; onC
           {!creating && <ActivityCard title="History" entries={entries} />}
         </SheetRail>
       </div>
+      <AlertDialog open={!!cut}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Change the jurisdiction under tax holidays?</AlertDialogTitle>
+            <AlertDialogDescription>
+              {`The removed states or counties come off ${cut?.map((x) => x.h.name).join(", ")}. A holiday left with none is deleted.`}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel
+              onClick={() => {
+                setD((x) => ({ ...x, jurisdiction: saved.current.jurisdiction }));
+                setCut(null);
+              }}
+            >
+              Keep jurisdiction
+            </AlertDialogCancel>
+            <AlertDialogAction
+              onClick={() => {
+                applyCut(d.id, d.jurisdiction, d.name);
+                commit(d);
+                setCut(null);
+              }}
+            >
+              Change jurisdiction
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </RecordSheet>
   );
 }

@@ -22,6 +22,7 @@ import { amountAt, feesOnOrder, setOrderFee, setOrderFeeRate, setOrderStatus, sy
 import { ALL_STATES, useTaxes, type Tax } from "./taxes";
 import { customerTenant } from "./tenant";
 import { exemptionFor, orderCharged, reaches, reasonText, setOrderExemption, useExemptions } from "./exemptions";
+import { holidayOn, periodText, useHolidays, type TaxHoliday } from "./holidays";
 import { bandTotal, bandsFor, orderFreight, orderOrigin, rangeText, rateFor, rateOf, rateParts, setOrderFreight, setOrderOrigin, shortfallFor, sourceText, useFreight, type Match, type OriginOption, type Place } from "./freight";
 import { placeOfRow, usePlaces } from "./FreightSetup";
 import { Select, SelectContent, SelectItem, SelectTrigger } from "@/components/ui/select";
@@ -239,6 +240,7 @@ export function OrderDetailsSheet({ order: o, onClose, level }: { order: PricedO
   const freightAudit = fstate.audit;
   const places = usePlaces();
   const ex = useExemptions();
+  const hol = useHolidays();
   const [unexempt, setUnexempt] = React.useState<{ taxId: string; name: string } | null>(null);
   const [why, setWhy] = React.useState("");
   if (!o) return null;
@@ -262,8 +264,19 @@ export function OrderDetailsSheet({ order: o, onClose, level }: { order: PricedO
   const taxIdOf = (c: { key: string }) => c.key.replace(/^tax-/, "");
   const exemptOf = (c: { key: string }) => (row ? exemptionFor(ex, row.customerId, taxIdOf(c)) : undefined);
   const chargedOf = (c: { key: string }) => orderCharged(ex, o.id, taxIdOf(c));
-  const isExempt = (c: { key: string }) => !!exemptOf(c) && !chargedOf(c);
-  const taxAmount = (c: { key: string; amount: number }) => (isExempt(c) ? 0 : c.amount);
+  /* TAX HOLIDAY (PRD: Tax Holidays §5.4, §6) — the ship-to inside the
+     holiday's jurisdiction and the delivery (planned until delivered) inside
+     its period: the line stays, at $0. It wins over an exemption. A frozen
+     (invoiced) order keeps what it was billed: only a holiday made before
+     its delivery is on it. */
+  const shipto = row ? shiptoOf(row.shiptoId) : null;
+  const holidayOf = (taxId: string): TaxHoliday | undefined => {
+    if (!shipto) return undefined;
+    const h = holidayOn(hol, taxId, shipto, o.deliveredAt);
+    return h && (o.status !== "Invoiced" || h.createdAt <= o.deliveredAt) ? h : undefined;
+  };
+  const isExempt = (c: { key: string }) => !holidayOf(taxIdOf(c)) && !!exemptOf(c) && !chargedOf(c);
+  const taxAmount = (c: { key: string; amount: number }) => (holidayOf(taxIdOf(c)) || isExempt(c) ? 0 : c.amount);
 
   /* PER DELIVERY — once on the ticket; in the estimate before delivery too. */
   const perDelivery = row ? perDeliveryTaxes(allTaxes, row) : [];
@@ -313,7 +326,7 @@ export function OrderDetailsSheet({ order: o, onClose, level }: { order: PricedO
   const orderLevel =
     billed.reduce((t, x) => t + (x.amount ?? 0), 0) +
     taxes.reduce((t, c) => t + taxAmount(c), 0) +
-    perDelivery.reduce((t, x) => t + x.rate, 0) +
+    perDelivery.reduce((t, x) => t + (holidayOf(x.id) ? 0 : x.rate), 0) +
     (fShort?.amount ?? 0);
   const productWithFreight = productsAmount + (fAmount ?? 0);
   const setRate = (x: OrderFee, rate: number | null) => setOrderFeeRate(o.id, x.fee.id, rate, x.fee.amount.unit);
@@ -659,9 +672,10 @@ export function OrderDetailsSheet({ order: o, onClose, level }: { order: PricedO
                   );
                 })}
                 {!shut.has("orders") && taxes.map((c) => {
-                  const e = exemptOf(c);
+                  const hd = holidayOf(taxIdOf(c));
+                  const e = hd ? undefined : exemptOf(c);
                   const off = chargedOf(c);
-                  const zero = isExempt(c);
+                  const zero = !!hd || isExempt(c);
                   const open = o.status !== "Invoiced";
                   return (
                   <tr key={c.key} className="group/row h-12 border-b border-border">
@@ -669,6 +683,7 @@ export function OrderDetailsSheet({ order: o, onClose, level }: { order: PricedO
                       <span className="flex min-w-0 flex-col gap-1">
                         <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
                           <span>Tax · {c.name}</span>
+                          {hd && <Pill kind="caution" className="-my-1 shrink-0">Not applicable – Tax holiday</Pill>}
                           {zero && e && (
                             /* THE EXEMPTION ON THE LINE (Yash's mock) — the pill carries
                                the certificate; its ✕ removes it on this order. */
@@ -695,6 +710,7 @@ export function OrderDetailsSheet({ order: o, onClose, level }: { order: PricedO
                             </span>
                           )}
                         </span>
+                        {hd && <span className="text-xs text-pretty text-muted-foreground">{`${hd.name} · ${periodText(hd)}`}</span>}
                         {zero && e && (
                           <span className="text-xs text-pretty text-muted-foreground">{`${reasonText(e)} · exempted by ${e.by} · ${fmtDateTime(e.at)}`}</span>
                         )}
@@ -725,15 +741,26 @@ export function OrderDetailsSheet({ order: o, onClose, level }: { order: PricedO
                   </tr>
                   );
                 })}
-                {!shut.has("orders") && perDelivery.map((t) => (
+                {!shut.has("orders") && perDelivery.map((t) => {
+                  const hd = holidayOf(t.id);
+                  return (
                   <tr key={t.id} className="h-12 border-b border-border">
-                    <td className="px-3">Tax · {t.name}</td>
+                    <td className="px-3 py-2">
+                      <span className="flex min-w-0 flex-col gap-1">
+                        <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+                          <span>Tax · {t.name}</span>
+                          {hd && <Pill kind="caution" className="-my-1 shrink-0">Not applicable – Tax holiday</Pill>}
+                        </span>
+                        {hd && <span className="text-xs text-pretty text-muted-foreground">{`${hd.name} · ${periodText(hd)}`}</span>}
+                      </span>
+                    </td>
                     <td className="px-3 tabular-nums">1 delivery</td>
-                    <td className="px-3 tabular-nums">${t.rate.toFixed(2)}/delivery</td>
-                    <td className="px-3 text-right tabular-nums">{money2(t.rate)}</td>
+                    <td className={cn("px-3 tabular-nums", hd && "text-muted-foreground line-through")}>${t.rate.toFixed(2)}/delivery</td>
+                    <td className="px-3 text-right tabular-nums">{money2(hd ? 0 : t.rate)}</td>
                     <td />
                   </tr>
-                ))}
+                  );
+                })}
                 {!shut.has("orders") && fm && fShort && (
                   <tr className="h-11 border-b border-border">
                     <td className="py-2 pr-3 pl-6">

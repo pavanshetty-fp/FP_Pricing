@@ -54,6 +54,7 @@ import {
   setRuleActive,
   templateOf,
   useNotices,
+  useTenantCustomers,
   useSentSends,
   type Hold,
   type Impact,
@@ -94,7 +95,7 @@ function useLanding(key: string) {
 
 const useCtx = () => {
   const log = useChangeLog();
-  return React.useMemo(() => ({ rows: log.rows, ents: log.entityMap }), [log.rows, log.entityMap]);
+  return React.useMemo(() => ({ rows: [...log.rows, ...log.tplRows], ents: log.entityMap }), [log.rows, log.tplRows, log.entityMap]);
 };
 
 const menuButton = (name: string) => (
@@ -276,7 +277,11 @@ export function NoticeRulesScreen() {
         return "";
     }
   };
-  const columns = React.useMemo(() => fitColumns(RULE_COLUMNS, n.rules, (r, k) => [text(r, k)], ["status"]), [n.rules, stats]); // eslint-disable-line react-hooks/exhaustive-deps
+  /* SENDS FITS WHAT IT SHOWS (Yash, 2026-12-17) — the first slot's times over
+     its days, not the whole schedule on one line (that made it far too wide). */
+  const linesOf = (r: NoticeRule, k: RKey) =>
+    k === "sends" ? [slotTimes(r.schedule[0]), [daysLabel(r.schedule[0].days), r.schedule.length > 1 && `+${r.schedule.length - 1}`].filter(Boolean).join(" ")] : [text(r, k)];
+  const columns = React.useMemo(() => fitColumns(RULE_COLUMNS, n.rules, linesOf, ["status"]), [n.rules, stats]); // eslint-disable-line react-hooks/exhaustive-deps
   const facets: ListFacet[] = (["status", "recipients", "template"] as const).map((key) => ({
     key,
     label: RULE_COLUMNS.find((c) => c.key === key)!.label,
@@ -635,6 +640,7 @@ export function NoticeRecipientsScreen() {
 
 function RecipientSheet({ id, customerId, shiptoId, onClose }: { id: string | null; customerId?: string; shiptoId?: string | null; onClose: () => void }) {
   const n = useNotices();
+  const tenantCustomers = useTenantCustomers();
   const creating = id === null;
   const [start] = React.useState<Omit<Recipient, "id">>(() => {
     const r = n.recipients.find((x) => x.id === id);
@@ -684,7 +690,7 @@ function RecipientSheet({ id, customerId, shiptoId, onClose }: { id: string | nu
             <Combobox
               className="w-full"
               value={d.customerId ? customerOf(d.customerId).name : ""}
-              options={CUSTOMERS.map((c) => c.name)}
+              options={tenantCustomers.map((c) => c.name)}
               placeholder="Select customer"
               onValueChange={(name) => setD((x) => ({ ...x, customerId: CUSTOMERS.find((c) => c.name === name)?.id ?? "", shiptoId: null }))}
               aria-label="Customer"

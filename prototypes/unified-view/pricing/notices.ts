@@ -1,5 +1,7 @@
 import * as React from "react";
 import { DAY, NOW, readSetting, type ConfigRow, type EntityMap } from "./changeLog";
+import { VENDOR_RATE_ID } from "./vendorPricing";
+import { customerIn, useTenant } from "./tenant";
 import { CATEGORIES, CUSTOMERS, PRODUCTS, SHIPTOS, customerOf, productOf, shiptoOf, shiptosOfCustomer, type Contact } from "./seed";
 
 /*
@@ -103,7 +105,15 @@ export interface ScopeRow {
   categoryIds: string[];
   /** null = all products (in the categories picked). */
   productIds: string[] | null;
+  /** PRICING SOURCE (Yash, 2026-12-17) — the prices the email carries for
+   *  this customer and its ship-tos: first party (the default) or 3PL. */
+  source?: NoticeSource;
 }
+export type NoticeSource = "first" | "3pl";
+export const NOTICE_SOURCES: { key: NoticeSource; label: string }[] = [
+  { key: "first", label: "First party" },
+  { key: "3pl", label: "3PL" },
+];
 
 export interface Audit {
   at: number;
@@ -164,10 +174,14 @@ export interface PriceLine {
   total: number;
 }
 
-export type SkipReason = "noPricing" | "noBase" | "stale";
+export type SkipReason = "noPricing" | "noBase" | "vendor" | "stale";
 export const SKIP_LABEL: Record<SkipReason, string> = {
   noPricing: "No pricing set up",
   noBase: "No base price today",
+  /* VENDOR PRICING HAS NO BASE PRICE (Yash with Akshay, 2026-12-17) — the
+     vendor gives it on the order, so the line is left out like one with no
+     base price. */
+  vendor: "Vendor pricing, no base price",
   stale: "Base price not updated today",
 };
 
@@ -213,6 +227,9 @@ export interface Send {
   emails: NoticeEmail[];
   leftOut: LeftOut[];
   shiptos: number;
+  /** Built — even when it came out empty (a tenant with none of the rule's
+   *  customers), so it is never built again. */
+  built?: boolean;
 }
 
 // ------------------------------------------------------------------ helpers --
@@ -268,7 +285,8 @@ export function rowsOf(rule: Pick<NoticeRule, "scope">, rows: ConfigRow[]): Conf
   for (const s of rule.scope) {
     const st = new Set(scopeShiptos(s));
     const pr = new Set(scopeProducts(s));
-    for (const r of rows) if (r.customerId === s.customerId && st.has(r.shiptoId) && pr.has(r.productId)) out.push(r);
+    const tpl = s.source === "3pl";
+    for (const r of rows) if ((r.channel === "3pl") === tpl && r.customerId === s.customerId && st.has(r.shiptoId) && pr.has(r.productId)) out.push(r);
   }
   return out;
 }
@@ -320,6 +338,10 @@ export function runRule(rule: Pick<NoticeRule, "scope">, rows: ConfigRow[], ents
     const hold = holds.find((h) => holdMatches(h, r));
     if (hold) {
       leftOut.push({ ...base, reason: "held", holdId: hold.id });
+      continue;
+    }
+    if (r.rateType === VENDOR_RATE_ID) {
+      leftOut.push({ ...base, reason: "vendor" });
       continue;
     }
     const miss = missingBase(r, t);
@@ -583,7 +605,24 @@ const subscribe = (l: () => void) => {
   listeners.add(l);
   return () => listeners.delete(l);
 };
-export const useNotices = () => React.useSyncExternalStore(subscribe, () => state);
+/* THE TENANT'S NOTICES (2026-12-17) — a tenant sees the rules, sends and
+   recipients of its own customers; All sees every one. (Seeded rules are
+   for the All tenant's customers, so Rolfson showed "OnSite · 0 ship-tos".) */
+/** The customers a notice can pick in this tenant. */
+export function useTenantCustomers() {
+  const tenant = useTenant();
+  return React.useMemo(() => CUSTOMERS.filter((c) => customerIn(c.id, tenant)), [tenant]);
+}
+export function useNotices(): State {
+  const all = React.useSyncExternalStore(subscribe, () => state);
+  const tenant = useTenant();
+  return React.useMemo(() => {
+    if (tenant === "all") return all;
+    const rules = all.rules.filter((r) => r.scope.some((x) => customerIn(x.customerId, tenant)));
+    const ids = new Set(rules.map((r) => r.id));
+    return { ...all, rules, sends: all.sends.filter((x) => ids.has(x.ruleId)), recipients: all.recipients.filter((r) => customerIn(r.customerId, tenant)) };
+  }, [all, tenant]);
+}
 export const noticesNow = () => state;
 
 export const templateOf = (id: string) => state.templates.find((t) => t.id === id) ?? state.templates[0];
@@ -670,7 +709,7 @@ function build(send: Send, ctx: EngineCtx, holds: Hold[], only?: (r: ConfigRow) 
   const rows = only ? ctx.rows.filter(only) : ctx.rows;
   const run = runRule(rule, rows, ctx.ents, holds, send.at);
   const emails = emailsOf(rule, run, { recipients: state.recipients, template: templateOf(rule.templateId), overrides: state.reps, sendId: send.id, t: send.at });
-  return { ...send, emails, leftOut: run.leftOut, shiptos: new Set(run.lines.map((l) => l.shiptoId)).size };
+  return { ...send, emails, leftOut: run.leftOut, shiptos: new Set(run.lines.map((l) => l.shiptoId)).size, built: true };
 }
 
 /** The sends that have gone out, built once and kept (the seed's past
@@ -678,7 +717,9 @@ function build(send: Send, ctx: EngineCtx, holds: Hold[], only?: (r: ConfigRow) 
 export function useSentSends(ctx: EngineCtx): Send[] {
   const s = useNotices();
   React.useEffect(() => {
-    const todo = s.sends.filter((x) => x.at <= NOW && !x.emails.length && !x.leftOut.length && x.trigger === "scheduled");
+    /* AN EMPTY BUILD IS STILL BUILT (2026-12-17) — it was rebuilt on every
+       render and the page went blank in a tenant without the rule's customers. */
+    const todo = s.sends.filter((x) => x.at <= NOW && !x.built && !x.emails.length && !x.leftOut.length && x.trigger === "scheduled");
     if (!todo.length) return;
     const built = new Map(todo.map((x) => [x.id, build(x, ctx, s.holds.filter((h) => h.addedAt <= x.at || h.status === "active"))]));
     set({ sends: state.sends.map((x) => built.get(x.id) ?? x) });

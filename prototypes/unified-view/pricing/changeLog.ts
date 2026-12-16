@@ -162,6 +162,32 @@ export interface ConfigRow {
   configured: boolean;
   /** Base price today, $/gal. */
   base: number;
+  /** VENDOR PRICING (Yash, 2026-12-16) — a 3PL record; absent on first party. */
+  channel?: "3pl";
+  /** Vendor pricing only: margins for named vendors. `margins` is the
+   *  default every other vendor gets. */
+  vendorMargins?: VendorMarginRow[];
+  /** PASS-THROUGH (Vendor pricing, Phase 2) — the vendor's fees and tax billed
+   *  on with one markup each ($ flat or % of the vendor's figure). */
+  passThrough?: PassThrough;
+}
+
+/** One vendor-specific margin row on a Vendor pricing record. */
+export interface PassMarkup {
+  on: boolean;
+  unit: "$" | "%";
+  /** As typed; blank is no markup. */
+  value: string;
+}
+export interface PassThrough {
+  fee: PassMarkup;
+  tax: PassMarkup;
+}
+
+export interface VendorMarginRow {
+  id: string;
+  vendors: string[];
+  margins: string[];
 }
 
 const MARKET_BY_STATE: Record<string, string[]> = {
@@ -424,6 +450,8 @@ export interface ChangeRecord {
   /** What the change says, when no artifact edit says it — a customer's
    *  ship-to pricing setting, or a market the system picked and why. */
   note?: string;
+  /** A 3PL record's change (Vendor pricing, 2026-12-16); absent on first party. */
+  channel?: "3pl";
 }
 
 export const scopeOf = (c: { edits: Edit[] }) => [...new Set(c.edits.flatMap((e) => e.rowIds))];

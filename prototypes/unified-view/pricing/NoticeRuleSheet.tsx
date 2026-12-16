@@ -1,4 +1,6 @@
 import * as React from "react";
+import { ScrollXBar, useScrollX } from "@/components/ui/scroll-x";
+import { SelectionTabsMultiSelect } from "./SelectionTabsMultiSelect";
 import { toast } from "sonner";
 import { MoreHorizontal, Plus, Power, Search, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -9,7 +11,7 @@ import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/in
 import { Pill } from "@/components/ui/pill";
 import { TablePagination } from "@/components/tables-layout/TablePagination";
 import { SheetField, SheetSection } from "@/components/side-sheet/parts";
-import { TableCellMultiSelect, TableCellSelect, TableRequiredLabel, TableRowRemove } from "@/components/form-layout/table-cells";
+import { TableCellSelect, TableRequiredLabel, TableRowRemove } from "@/components/form-layout/table-cells";
 import { HangingAdd } from "../HangingAdd";
 import { ListFilters, type ListFacet } from "../ListFilters";
 import { ListTable, type ListColumn, type ListSort } from "../ListTable";
@@ -35,6 +37,7 @@ import {
   repOf,
   runRule,
   scopeShiptos,
+  NOTICE_SOURCES,
   sendNow,
   setRep,
   setRuleActive,
@@ -42,6 +45,7 @@ import {
   updateRule,
   updateTemplate,
   useNotices,
+  useTenantCustomers,
   type SendSlot,
   type Impact,
   type NoticeRule,
@@ -106,6 +110,7 @@ function diffOf(a: Draft, b: Draft): string[] {
 
 export function NoticeRuleSheet({ id, from, onClose, onOpen }: { id: string | null; from?: Draft; onClose: () => void; onOpen: (id: string) => void }) {
   const n = useNotices();
+  const tenantCustomers = useTenantCustomers();
   const log = useChangeLog();
   const creating = id === null;
   const rule = n.rules.find((r) => r.id === id);
@@ -122,7 +127,8 @@ export function NoticeRuleSheet({ id, from, onClose, onOpen }: { id: string | nu
   const watched = React.useMemo(() => ({ d, tpl }), [d, tpl]);
   const saveState = useDraftSaveState(watched, !creating);
   const session = React.useRef(`rule-${Date.now()}`);
-  const ctx = React.useMemo(() => ({ rows: log.rows, ents: log.entityMap }), [log.rows, log.entityMap]);
+  /* FIRST PARTY AND 3PL — each scope row reads its own source's rows. */
+  const ctx = React.useMemo(() => ({ rows: [...log.rows, ...log.tplRows], ents: log.entityMap }), [log.rows, log.tplRows, log.entityMap]);
 
   /** Where the template's edits go: in place when only this rule uses it,
    *  else a new template for this rule. Returns the id to keep. */
@@ -165,10 +171,10 @@ export function NoticeRuleSheet({ id, from, onClose, onOpen }: { id: string | nu
   const emails = React.useMemo(() => {
     if (!scope.length) return [];
     const draftRule = { ...d, scope, id: id ?? "draft", code: "", createdAt: NOW, audit: [] } as NoticeRule;
-    const run = runRule(draftRule, log.rows, log.entityMap, n.holds, NOW);
+    const run = runRule(draftRule, ctx.rows, log.entityMap, n.holds, NOW);
     const template: NoticeTemplate = { ...tpl, id: d.templateId, editedAt: NOW, editedBy: CURRENT_USER };
     return emailsOf(draftRule, run, { recipients: n.recipients, template, overrides: n.reps, sendId: "preview", t: NOW }).filter((e) => e.status !== "noRecipient");
-  }, [d, tpl, log.rows, log.entityMap, n.holds, n.recipients, n.reps]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [d, tpl, ctx.rows, log.entityMap, n.holds, n.recipients, n.reps]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const [expanded, setExpanded] = React.useState<number | null>(null);
   const [added, setAdded] = React.useState<number | null>(null);
@@ -287,23 +293,33 @@ export function NoticeRuleSheet({ id, from, onClose, onOpen }: { id: string | nu
               />
             }
           >
-            <table className="w-full table-fixed border-collapse text-sm">
+            {/* THE SCOPE TABLE (Yash, 2026-12-17) — tabbed pickers in every
+                multi-select cell (All · Selected · Unselected), one "All
+                ship-tos" row, a Pricing source per customer. Each column
+                keeps the width its header and values need; wider than the
+                sheet, the table scrolls sideways under the app's own bar
+                (IX-97) with Customer pinned (ui §sheet width — "the name
+                pinned"), the remove column pinned on the right: the other
+                columns visibly slide under both edges. */}
+            <PeekScroll widths={SCOPE_WIDTHS} pinned={52}>
+              {(cols) => (
+            <table className="w-full table-fixed border-separate border-spacing-0 text-sm" style={{ minWidth: cols.reduce((a, b) => a + b, 52) }}>
               <colgroup>
-                <col className="w-[22%]" />
-                <col className="w-[20%]" />
-                <col className="w-[16%]" />
-                <col className="w-[16%]" />
-                <col className="w-[12%]" />
-                <col className="w-[12%]" />
-                <col className="w-[52px]" />
+                {cols.map((w, k) => (
+                  <col key={k} style={{ width: w }} />
+                ))}
+                <col style={{ width: 52 }} />
               </colgroup>
               <thead>
-                <tr className="border-b border-border bg-fp-table-header text-left">
-                  <th className="px-3 py-2.5 text-left">
+                <tr className="bg-fp-table-header text-left [&>th]:border-b [&>th]:border-border">
+                  <th className="sticky left-0 z-10 border-r border-border bg-fp-table-header px-3 py-2.5 text-left">
                     <TableRequiredLabel required>Customer</TableRequiredLabel>
                   </th>
                   <th className="px-3 py-2.5 text-left">
                     <TableRequiredLabel>Ship-tos</TableRequiredLabel>
+                  </th>
+                  <th className="px-3 py-2.5 text-left">
+                    <TableRequiredLabel>Pricing source</TableRequiredLabel>
                   </th>
                   <th className="px-3 py-2.5 text-left">
                     <TableRequiredLabel>Product categories</TableRequiredLabel>
@@ -325,23 +341,24 @@ export function NoticeRuleSheet({ id, from, onClose, onOpen }: { id: string | nu
                   const overrides = scopeShiptos(s).filter((sid) => n.reps[sid]).length;
                   const taken = d.scope.filter((x, j) => j !== i && x.customerId).map((x) => customerOf(x.customerId).name);
                   return (
-                    <tr key={i} className="group/row h-11 border-b border-border last:border-b-0">
-                      <td className="relative p-0">
-                        <TableCellSelect
+                    <tr key={i} className="group/row h-11 [&>td]:border-b [&>td]:border-border [&:last-child>td]:border-b-0">
+                      <td className="sticky left-0 z-10 border-r border-border bg-popover p-0">
+                        <SelectionTabsMultiSelect
                           autoFocus={added === i}
-                          value={s.customerId ? customerOf(s.customerId).name : ""}
-                          options={CUSTOMERS.map((c) => c.name)}
+                          values={s.customerId ? [customerOf(s.customerId).name] : []}
+                          options={tenantCustomers.map((c) => c.name)}
+                          unavailable={taken}
+                          unitLabel="customer"
                           placeholder="Select customers"
                           aria-label={`Customer, row ${i + 1}`}
-                          multiple={{ taken, onApply: (picked) => pickCustomers(i, picked) }}
-                          onChange={(name) => pickCustomers(i, [name])}
+                          onChange={(picked) => pickCustomers(i, picked)}
                         />
                       </td>
                       <td className="relative p-0">
-                        <TableCellMultiSelect
+                        <SelectionTabsMultiSelect
                           disabled={!s.customerId}
                           values={s.shiptoIds === null ? [ALL_SHIPTOS] : s.shiptoIds.map((sid) => shiptoOf(sid).name)}
-                          options={[ALL_SHIPTOS, ...sts.map((x) => x.name)]}
+                          options={sts.map((x) => x.name)}
                           allOption={ALL_SHIPTOS}
                           unitLabel="ship-to"
                           placeholder="Select ship-tos"
@@ -350,22 +367,31 @@ export function NoticeRuleSheet({ id, from, onClose, onOpen }: { id: string | nu
                         />
                       </td>
                       <td className="relative p-0">
-                        <TableCellMultiSelect
+                        {/* ONE VALUE — a customer's email carries first-party or 3PL prices, never both. */}
+                        <TableCellSelect
+                          value={NOTICE_SOURCES.find((o) => o.key === (s.source ?? "first"))!.label}
+                          options={NOTICE_SOURCES.map((o) => o.label)}
+                          aria-label={`Pricing source, row ${i + 1}`}
+                          onChange={(label) => setScope(i, { source: NOTICE_SOURCES.find((o) => o.label === label)?.key ?? "first" })}
+                        />
+                      </td>
+                      <td className="relative p-0">
+                        <SelectionTabsMultiSelect
                           values={cats.map((c) => c.name)}
                           options={CATEGORIES.map((c) => c.name)}
                           unitLabel="category"
-                          summary={cats.length ? undefined : "All categories"}
                           placeholder="All categories"
                           aria-label={`Product categories, row ${i + 1}`}
                           onChange={(v) => setScope(i, { categoryIds: CATEGORIES.filter((c) => v.includes(c.name)).map((c) => c.id), productIds: null })}
                         />
                       </td>
                       <td className="relative p-0">
-                        <TableCellMultiSelect
+                        <SelectionTabsMultiSelect
                           values={s.productIds === null ? [ALL_PRODUCTS] : PRODUCTS.filter((p) => s.productIds!.includes(p.id)).map((p) => p.name)}
-                          options={[ALL_PRODUCTS, ...prods.map((p) => p.name)]}
+                          options={prods.map((p) => p.name)}
                           allOption={ALL_PRODUCTS}
                           unitLabel="product"
+                          placeholder="Select products"
                           aria-label={`Products, row ${i + 1}`}
                           onChange={(v) => setScope(i, { productIds: !v.length || v.includes(ALL_PRODUCTS) ? null : prods.filter((p) => v.includes(p.name)).map((p) => p.id) })}
                         />
@@ -390,6 +416,8 @@ export function NoticeRuleSheet({ id, from, onClose, onOpen }: { id: string | nu
                 })}
               </tbody>
             </table>
+              )}
+            </PeekScroll>
           </SheetSection>
 
           <SheetSection
@@ -812,5 +840,53 @@ function RecipientsSheet({ scope, onClose }: { scope: ScopeRow; onClose: () => v
         openLabel={(r) => text(r, "shipto")}
       />
     </RecordSheet>
+  );
+}
+
+/* THE SCOPE COLUMNS — Customer, Ship-tos, Pricing source, Product categories,
+   Products, Sales reps, Recipients (the remove column, 52, is pinned). */
+const SCOPE_WIDTHS = [220, 200, 150, 190, 170, 110, 130];
+
+/* THE PEEK (Yash, 2026-12-17 — like a carousel; a fade and a shadow were
+   tried and looked off). When the table is wider than the sheet, the column
+   at the right edge always shows in part, never ending flush with the edge:
+   Ship-tos and Product categories take a little more or less so the edge
+   falls near the middle of a column. Beside the IX-97 bar; on the Pavan list. */
+function peekWidths(base: number[], visible: number): number[] {
+  const total = base.reduce((a, b) => a + b, 0);
+  if (!visible || total <= visible) return base;
+  /** How much of the column at the edge shows, as a share of it. */
+  const cut = (w: number[]) => {
+    let edge = w[0];
+    for (let k = 1; k < w.length; k++) {
+      if (edge + w[k] >= visible) return (visible - edge) / w[k];
+      edge += w[k];
+    }
+    return 1;
+  };
+  /* CUSTOMER STAYS PUT (Yash: "too much width") — Ship-tos and Product
+     categories each give or take up to 40px; the least change that cuts the
+     edge column near its middle wins. */
+  let best = base;
+  let score = Infinity;
+  for (let a = -40; a <= 40; a += 4)
+    for (let b = -40; b <= 40; b += 4) {
+      const w = base.map((x, k) => (k === 1 ? x + a : k === 3 ? x + b : x));
+      const sc = Math.abs(cut(w) - 0.45) * 1000 + Math.abs(a) + Math.abs(b);
+      if (sc < score) [best, score] = [w, sc];
+    }
+  return best;
+}
+function PeekScroll({ widths, pinned, children }: { widths: number[]; pinned: number; children: (cols: number[]) => React.ReactNode }) {
+  const ref = React.useRef<HTMLDivElement>(null);
+  const m = useScrollX(ref);
+  const cols = React.useMemo(() => peekWidths(widths, m.client - pinned), [widths, m.client, pinned]);
+  return (
+    <div>
+      <div ref={ref} className="overflow-x-auto">
+        {children(cols)}
+      </div>
+      <ScrollXBar target={ref} />
+    </div>
   );
 }

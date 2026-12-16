@@ -17,7 +17,7 @@ import { SheetField, SheetSection } from "@/components/side-sheet/parts";
 import { PocCard } from "../PocDetails";
 import { CELL, DraftStatusChip, RecordSheet, useDraftSaveState } from "../RecordSheet";
 import { ActivityCard, RailRow, SheetRail, SummaryCard, type TimelineEntry } from "../SheetCards";
-import { TableCellMultiSelect } from "@/components/form-layout/table-cells";
+import { TableCellMultiSelect, TableRowRemove } from "@/components/form-layout/table-cells";
 import { TokenMultiSelect } from "../TokenMultiSelect";
 import {
   SETTING_LABEL,
@@ -36,7 +36,14 @@ import {
 import { useTaxes } from "./taxes";
 import { ApplicableTaxesSection } from "./TaxExemptions";
 import { inTenant } from "./tenant";
-import { addEntity, configureShiptos, metaOf, existingOff, jobFor, jobMessage, modeOf, nearestFrom, saveDraftMarket, shiptoPoint, savePricing, setShiptoMode, useChangeLog } from "./changeLogStore";
+import { VENDOR_BASE, VENDOR_RATE_ID, defaultVendors, fpIdOf, marginRange, ownFor, rangeText } from "./vendorPricing";
+import { VENDORS } from "./vendors";
+import type { PassThrough, VendorMarginRow } from "./changeLog";
+import { HangingAdd } from "../HangingAdd";
+import { NO_PASS, PassThroughSection, markupText, passNote } from "./PassThrough";
+import { BreakdownPopover } from "../BreakdownCard";
+import { SelectionTabsMultiSelect } from "./SelectionTabsMultiSelect";
+import { addEntity, configureTplShiptos, configureShiptos, metaOf, existingOff, jobFor, jobMessage, modeOf, nearestFrom, saveDraftMarket, shiptoPoint, savePricing, setShiptoMode, useChangeLog } from "./changeLogStore";
 import { PendingStrip, attend } from "../PendingStrip";
 import { Progress } from "@/components/ui/progress";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -104,11 +111,18 @@ const emptyDraft = (): Draft => ({ rateType: [], market: [], adder: [], margin: 
 const DRAFTS = new Map<string, Draft>();
 /** An unconfigured customer's Nearest market pick, kept the same way. */
 const NEAREST_DRAFTS = new Set<string>();
-const keyOf = (t: PricingTarget) => (t.kind === "row" ? t.rowId : `customer:${t.customerId}`);
+const keyOf = (t: PricingTarget) => (t.kind === "row" ? t.rowId : `customer:${t.customerId}${t.channel === "3pl" ? ":3pl" : ""}`);
+/** Vendor-specific margin rows kept with an unconfigured record's draft. */
+const VENDOR_DRAFTS = new Map<string, VendorMarginRow[]>();
+/** Pass-through kept with an unconfigured record's draft. */
+const PASS_DRAFTS = new Map<string, PassThrough>();
+const sameRows = (a: VendorMarginRow[] | undefined, b: VendorMarginRow[] | undefined) => JSON.stringify(a ?? []) === JSON.stringify(b ?? []);
 
-function withDraft(r: ConfigRow, d: Draft): ConfigRow {
+function withDraft(r: ConfigRow, d: Draft, vendorMargins?: VendorMarginRow[], passThrough?: PassThrough): ConfigRow {
   return {
     ...r,
+    vendorMargins: d.rateType[0] === VENDOR_RATE_ID ? vendorMargins ?? r.vendorMargins : undefined,
+    passThrough: d.rateType[0] === VENDOR_RATE_ID ? passThrough ?? r.passThrough : undefined,
     rateType: d.rateType[0] ?? "",
     market: d.market[0] ?? "",
     margins: d.margin,
@@ -148,7 +162,12 @@ function PricingSheetBody({
   onClose: () => void;
   onHistory: (t: PricingTarget) => void;
 }) {
-  const log = useChangeLog();
+  const log0 = useChangeLog();
+  /* A 3PL RECORD (Vendor pricing, 2026-12-16) — the same form, over the 3PL
+     records; `log.rows` here is the channel's. */
+  const tpl = target.channel === "3pl";
+  const log = React.useMemo(() => (tpl ? { ...log0, rows: log0.tplRows } : log0), [tpl, log0]);
+  const chOwn = React.useMemo(() => ownFor(log.customerOwn, tpl ? "3pl" : "first"), [log.customerOwn, tpl]);
   const { locationTaxOn } = log;
   const taxStore = useTaxes();
   const ents = log.entityMap;
@@ -170,9 +189,9 @@ function PricingSheetBody({
       const row = log.rows.find((r) => r.id === target.rowId)!;
       return { record: row, baseline: [row], configured: row.configured, own: null as ConfigRow | null, customerRows: [] as string[] };
     }
-    const cp = customerPricing(log.rows, log.customerOwn).find((c) => c.customerId === target.customerId)!;
+    const cp = customerPricing(log.rows, chOwn).find((c) => c.customerId === target.customerId)!;
     const inh = log.rows.filter((r) => cp.rowIds.includes(r.id));
-    return { record: cp.record, baseline: inh, configured: !!cp.record, own: log.customerOwn[target.customerId] ?? null, customerRows: cp.rowIds };
+    return { record: cp.record, baseline: inh, configured: !!cp.record, own: chOwn[target.customerId] ?? null, customerRows: cp.rowIds };
   };
   const [found, setFound] = React.useState(readFound);
   /* AFTER CONFIGURE PRICING the sheet stays and reads the configured record
@@ -191,6 +210,8 @@ function PricingSheetBody({
       for (const st of SETTINGS) d[st] = readSetting(f.record, st, ents).ids;
       skipSave.current = true;
       setDraft(d);
+      vendorBefore.current = f.record.vendorMargins;
+      passBefore.current = f.record.passThrough;
     }
     setReread(false);
   }, [reread, log]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -207,10 +228,31 @@ function PricingSheetBody({
     return d;
   });
   const [configured, setConfigured] = React.useState(found.configured);
+  /* VENDOR-SPECIFIC MARGINS (Vendor pricing) — rows beside the draft's
+     default margins; written with them. */
+  const [vendorRows, setVendorRows] = React.useState<VendorMarginRow[]>(() =>
+    found.configured ? (found.record?.vendorMargins ?? []) : (VENDOR_DRAFTS.get(keyOf(target)) ?? [])
+  );
+  const onVendor = draft.rateType[0] === VENDOR_RATE_ID;
+  /** What the record's vendor rows were when the sheet opened. */
+  const vendorBefore = React.useRef(found.configured ? found.record?.vendorMargins : undefined);
+  /* PASS-THROUGH (Phase 2) — the vendor's fees and tax, marked up once each. */
+  const [pass, setPass] = React.useState<PassThrough>(() =>
+    found.configured ? (found.record?.passThrough ?? NO_PASS) : (PASS_DRAFTS.get(keyOf(target)) ?? NO_PASS)
+  );
+  const passBefore = React.useRef(found.configured ? found.record?.passThrough : undefined);
+  const vendorArg = () => {
+    const rows = onVendor ? vendorRows.filter((r) => r.vendors.length || r.margins.length) : undefined;
+    const moved = !sameRows(rows, vendorBefore.current);
+    const text = (r: VendorMarginRow) => `${r.vendors.join(", ") || "No vendor"}: ${r.margins.map((id) => ents.get(id)?.name ?? id).join(", ") || "None"}`;
+    const passThrough = onVendor ? pass : undefined;
+    const notes = [moved ? `Vendor margins · ${rows?.length ? rows.map(text).join(" · ") : "None"}` : null, onVendor ? passNote(pass, passBefore.current) : null].filter(Boolean);
+    return { rows, passThrough, note: notes.length ? notes.join(" · ") : null };
+  };
   /* AN UNCONFIGURED CUSTOMER'S MARKET IS A PICK IN THE FORM (Yash,
      2026-12-03) — Nearest market or one market is written on Configure
      pricing, never on the pick. */
-  const [draftNearest, setDraftNearestState] = React.useState(() => target.kind === "customer" && (NEAREST_DRAFTS.has(keyOf(target)) || modeOf(target.customerId, log) === "nearest"));
+  const [draftNearest, setDraftNearestState] = React.useState(() => target.kind === "customer" && !tpl && (NEAREST_DRAFTS.has(keyOf(target)) || modeOf(target.customerId, log) === "nearest"));
   const setDraftNearest = (on: boolean) => {
     setDraftNearestState(on);
     if (on) NEAREST_DRAFTS.add(keyOf(target));
@@ -248,23 +290,28 @@ function PricingSheetBody({
       if (lock) return;
       if (!configured) {
         DRAFTS.set(keyOf(target), draft);
+        VENDOR_DRAFTS.set(keyOf(target), vendorRows);
+        PASS_DRAFTS.set(keyOf(target), pass);
         return;
       }
       const own = !isRow && found.own;
+      const vm = vendorArg();
       changeId.current = savePricing({
         changeId: changeId.current,
         baseline: found.baseline,
         edits: editsFor(draft, false),
         source: isRow ? "shiptoInline" : "customer",
-        customer: own ? { id: (target as { customerId: string }).customerId, before: found.own, after: withDraft(found.own!, draft) } : undefined,
+        customer: own ? { id: (target as { customerId: string }).customerId, before: found.own, after: withDraft(found.own!, draft, vm.rows, vm.passThrough) } : undefined,
+        channel: tpl ? "3pl" : undefined,
+        vendorMargins: tpl ? vm : undefined,
       });
     }, 600);
     return () => window.clearTimeout(t);
-  }, [draft]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [draft, vendorRows, pass]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const missing = [
     !draft.rateType.length && { key: "rateType", label: "Choose a rate type", target: "pricing-details" },
-    !draft.market.length && !(target.kind === "customer" && (configured ? modeOf(target.customerId, log) === "nearest" : draftNearest)) && { key: "market", label: "Choose a market", target: "pricing-details" },
+    !draft.market.length && !(target.kind === "customer" && !tpl && (configured ? modeOf(target.customerId, log) === "nearest" : draftNearest)) && { key: "market", label: "Choose a market", target: "pricing-details" },
   ].filter(Boolean) as { key: string; label: string; target: string }[];
 
   const configure = () => {
@@ -272,18 +319,29 @@ function PricingSheetBody({
     if (missing.length) return;
     const customerId = isRow ? undefined : (target as { customerId: string }).customerId;
     const sample = isRow ? found.record! : found.record ?? log.rows.find((r) => r.customerId === customerId)!;
+    const vm = vendorArg();
     const id = savePricing({
       changeId: null,
       baseline: found.baseline,
       edits: editsFor(draft, true),
       source: isRow ? "shiptoInline" : "customer",
       configure: true,
-      customer: customerId && !found.customerRows.length ? { id: customerId, before: null, after: { ...withDraft(sample, draft), configured: true, applied: "customer" } } : undefined,
+      customer: customerId && !found.customerRows.length ? { id: customerId, before: null, after: { ...withDraft(sample, draft, vm.rows, vm.passThrough), configured: true, applied: "customer" } } : undefined,
+      channel: tpl ? "3pl" : undefined,
+      vendorMargins: tpl ? { rows: vm.rows, passThrough: vm.passThrough, note: null } : undefined,
     });
     /* A CUSTOMER'S PRICING REACHES ITS UNPRICED SHIP-TOS (Yash, 2026-12-02),
-       as an update that plays out — on this press, never before (2026-12-03). */
-    if (customerId) configureShiptos(customerId, draftNearest);
+       as an update that plays out — on this press, never before (2026-12-03).
+       A 3PL customer's reaches its 3PL ship-tos at once. */
+    if (customerId) {
+      if (tpl) configureTplShiptos(customerId);
+      else configureShiptos(customerId, draftNearest);
+    }
+    vendorBefore.current = vm.rows;
+    passBefore.current = vm.passThrough;
     DRAFTS.delete(keyOf(target));
+    VENDOR_DRAFTS.delete(keyOf(target));
+    PASS_DRAFTS.delete(keyOf(target));
     NEAREST_DRAFTS.delete(keyOf(target));
     setConfigured(true);
     toast.success(`Pricing configured${id ? ` · ${id}` : ""}`);
@@ -311,19 +369,29 @@ function PricingSheetBody({
   const sample = live ?? found.record ?? log.rows.find((r) => r.customerId === (target as { customerId: string }).customerId)!;
   const now = withDraft(sample, draft);
   /* Fees from the fee rule engine — the charged per-gallon ones that apply here. */
-  const feeTarget = isRow ? ({ kind: "row", rowId: target.rowId } as const) : ({ kind: "customer", customerId: (target as { customerId: string }).customerId } as const);
+  const feeTarget = isRow ? ({ kind: "row", rowId: fpIdOf(target.rowId) } as const) : ({ kind: "customer", customerId: (target as { customerId: string }).customerId } as const);
   const feeLines = useFeeLines(configured ? feeTarget : null);
   const feePerGal = feeLines.filter((l) => !l.removed && isCharged(l.fee)).reduce((t, l) => t + perGallon(l.fee), 0);
   const part = (s: Setting) => (s === "fee" ? feePerGal : readSetting(now, s, ents).value);
   /* No rate type, no base price. */
-  const base = isRow && now.rateType ? sample.base : null;
+  const base = isRow && now.rateType && !onVendor ? sample.base : null;
   const effective = (base ?? 0) + part("margin") + part("fee") + part("tax") + part("adder") - now.discount;
+  /* VENDOR PRICING — the vendor's base, and a margin per vendor: a range. */
+  const vRange = marginRange({ margins: draft.margin, vendorMargins: vendorRows }, ents);
+  const vRest = part("fee") + part("tax") + part("adder") - now.discount;
 
   /* A DEACTIVATED TAX IS NOT OFFERED (Yash, 2026-12-05) — Pricing setup › Tax. */
   /* A tenant's own tax is offered in that tenant only. */
   const taxTenant = (id: string) => taxStore.taxes.find((t) => t.id === id)?.tenant;
   const names = (s: Setting) =>
-    log.changes && [...ents.values()].filter((e) => e.setting === s && (s !== "tax" || (metaOf(e, log.meta).active && inTenant(taxTenant(e.id), log.tenant))));
+    log.changes &&
+    [...ents.values()].filter(
+      (e) =>
+        e.setting === s &&
+        (s !== "tax" || (metaOf(e, log.meta).active && inTenant(taxTenant(e.id), log.tenant))) &&
+        /* VENDOR PRICING IS 3PL ONLY. */
+        (e.id !== VENDOR_RATE_ID || tpl)
+    );
   const nameOf = (id: string) => ents.get(id)?.name ?? "";
   const idOf = (s: Setting, name: string) => names(s).find((e) => e.name === name)?.id ?? "";
   const history = historyOf(log.changes, target);
@@ -343,7 +411,7 @@ function PricingSheetBody({
     [isRow, live?.shiptoId, log.points, log.entities, log.meta] // eslint-disable-line react-hooks/exhaustive-deps
   );
   const via = isRow ? log.marketVia[target.rowId] : undefined;
-  const nearestCustomer = isRow && !!live && modeOf(live.customerId, log) === "nearest";
+  const nearestCustomer = isRow && !tpl && !!live && modeOf(live.customerId, log) === "nearest";
   /* The market the lookup picked reads "San Antonio (selected via nearest market)". */
   const picked = via?.by === "system" ? live?.market : undefined;
   const optionsOf = (s: Setting) => {
@@ -372,7 +440,7 @@ function PricingSheetBody({
   /* SHIP-TO PRICING — the pick holds at once (autosave); moving the
      ship-tos already set up is asked after, and logged on its own. */
   const customerId = isRow ? null : (target as { customerId: string }).customerId;
-  const mode = customerId ? modeOf(customerId, log) : "customer";
+  const mode = customerId && !tpl ? modeOf(customerId, log) : "customer";
   /* A CONFIGURED CUSTOMER'S MARKET WAITS FOR UPDATE CONFIGURATION (Yash,
      2026-12-03) — the pick shows in the field; the press writes it. Nearest
      market reaches new and unconfigured ship-tos only; configured ones keep
@@ -445,9 +513,9 @@ function PricingSheetBody({
   /* MARGINS BY HUB — a customer priced from hubs sets margins per hub. */
   const [hubPicks, setHubPicks] = React.useState<Record<string, { margin: string[] }>>({});
   const [hubQuery, setHubQuery] = React.useState("");
-  const pocShipto = isRow
-    ? shiptoOf(live!.shiptoId).name
-    : shiptoOf(log.rows.find((r) => r.customerId === (target as { customerId: string }).customerId)!.shiptoId).name;
+  /* A CUSTOMER WITH NO SHIP-TO HERE (another tenant's) still opens — no blank sheet. */
+  const pocRow = isRow ? live! : log.rows.find((r) => r.customerId === (target as { customerId: string }).customerId);
+  const pocShipto = pocRow ? shiptoOf(pocRow.shiptoId).name : "";
 
   const title = isRow ? shiptoOf(live!.shiptoId).name : `${customerOf((target as { customerId: string }).customerId).name}`;
   const subtitle = isRow
@@ -482,13 +550,39 @@ function PricingSheetBody({
      (Configure pricing pressable, raising what it waits on — G25); Update
      configuration once a configured customer's market is changed. */
   const [pendingShown, setPendingShown] = React.useState(false);
+  /* COPY FROM FIRST PARTY (Yash, 2026-12-17) — an unconfigured 3PL record
+     whose first-party pricing is set up starts from it: its picks fill the
+     form, once, and nothing syncs after. Offered only while the form is
+     empty; with no first-party pricing it is not offered at all. */
+  const fpRecord = React.useMemo(() => {
+    if (!tpl) return null;
+    if (target.kind === "row") {
+      const r = log0.rows.find((x) => x.id === fpIdOf(target.rowId));
+      return r?.configured ? r : null;
+    }
+    return customerPricing(log0.rows, ownFor(log0.customerOwn, "first")).find((c) => c.customerId === target.customerId)?.record ?? null;
+  }, [tpl, target, log0.rows, log0.customerOwn]);
+  /* A market the lookup gave does not count — nothing has been PICKED yet. */
+  const formEmpty = !draft.rateType.length && !draft.margin.length && !draft.adder.length;
+  const copyFirstParty = () => {
+    if (!fpRecord) return;
+    const d = emptyDraft();
+    for (const st of SETTINGS) d[st] = readSetting(fpRecord, st, ents).ids;
+    setDraft(d);
+    toast.success("Copied from first party");
+  };
   const footer = configured ? (
     <Button disabled={!!busy} onClick={updateConfiguration}>
       {busy === "configure" ? "Configuring…" : busy === "update" ? "Updating…" : "Update configuration"}
     </Button>
   ) : (
     <div className="flex items-center gap-3">
-      {!isRow && (
+      {fpRecord && formEmpty && (
+        <Button variant="outline" disabled={!!busy} onClick={copyFirstParty}>
+          Copy from first party
+        </Button>
+      )}
+      {!isRow && !tpl && (
         <Button variant="outline" disabled={!!busy} onClick={saveDraft}>
           {busy === "save" ? "Saving…" : "Save as Draft"}
         </Button>
@@ -527,6 +621,7 @@ function PricingSheetBody({
       footerPrimary={footer}
       headerAside={
         <span className="flex items-center gap-1.5">
+          {tpl && <Pill>3PL</Pill>}
           {configured ? <Pill>{applied}</Pill> : <Pill kind="caution">{UNCONFIGURED}</Pill>}
           <DraftStatusChip tone="neutral" label="Draft" saveState={saveState} showStatus={false} />
         </span>
@@ -564,7 +659,7 @@ function PricingSheetBody({
                   <SheetField key={s} label={SETTING_LABEL[s]} required>
                     <Combobox
                       value={customerMarket ? marketValue : nameOf(draft[s][0] ?? "")}
-                      options={customerMarket && log.nearestOn ? [nearestOption, ...optionsOf(s)] : optionsOf(s)}
+                      options={customerMarket && log.nearestOn && !tpl ? [nearestOption, ...optionsOf(s)] : optionsOf(s)}
                       placeholder={`Select ${SETTING_LABEL[s].toLowerCase()}`}
                       searchPlaceholder={`Search ${SETTING_LABEL[s].toLowerCase()}s…`}
                       onValueChange={customerMarket ? pickMarket : (v) => setDraft((d) => ({ ...d, [s]: [idOf(s, v)].filter(Boolean) }))}
@@ -626,7 +721,19 @@ function PricingSheetBody({
           )}
           {/* MARGIN, THEN TAX, THEN FEE (Yash, 2026-11-24) — a customer priced
               from hubs sets its margins per hub right under the source. */}
-          {LISTS.filter((l) => l.setting === "margin" && (isRow || source === "customer")).map(listSection)}
+          {onVendor && (isRow || source === "customer") ? (
+            <VendorMarginTable
+              defaults={draft.margin}
+              rows={vendorRows}
+              options={names("margin").map((e) => ({ id: e.id, name: e.name }))}
+              onDefaults={(ids) => setDraft((d) => ({ ...d, margin: ids }))}
+              onRows={setVendorRows}
+              onNew={() => setCreating("margin")}
+            />
+          ) : (
+            LISTS.filter((l) => l.setting === "margin" && (isRow || source === "customer")).map(listSection)
+          )}
+          {onVendor && <PassThroughSection value={pass} onChange={setPass} />}
           {!isRow && source === "hub" && (
             <SheetSection title="Margins by hub" flush>
               <div className="border-b border-border p-3">
@@ -720,16 +827,29 @@ function PricingSheetBody({
           <SummaryCard title="Price summary">
             <dl className="flex flex-col">
               {base !== null && <RailRow variant="line" label="Base price ($/gal)" value={perGal(base)} />}
+              {onVendor && <RailRow variant="line" label="Base price ($/gal)" value={VENDOR_BASE} />}
               {/* A CUSTOMER PRICED FROM ITS SHIP-TOS OR HUBS sets no margin,
                   tax or fee here — the summary shows only what it does set. */}
               {(isRow || source === "customer") && (
-                <RailRow variant="line" label="Margin ($/gal)" value={perGal(part("margin"))} />
+                <RailRow variant="line" label="Margin ($/gal)" value={onVendor ? rangeText(vRange.min, vRange.max) : perGal(part("margin"))} />
               )}
               <RailRow variant="line" label="Tax ($/gal)" value={perGal(part("tax"))} />
               <RailRow variant="line" label="Fee ($/gal)" value={perGal(part("fee"))} />
               <RailRow variant="line" label="Adders ($/gal)" value={perGal(part("adder"))} />
               {now.discount > 0 && <RailRow variant="line" label="Discount ($/gal)" value={`−${perGal(now.discount)}`} />}
+              {onVendor && markupText(pass.fee) && <RailRow variant="line" label="Vendor fee markup" value={markupText(pass.fee)} />}
+              {onVendor && markupText(pass.tax) && <RailRow variant="line" label="Vendor tax markup" value={markupText(pass.tax)} />}
               {base !== null && <RailRow variant="total" label="Effective price ($/gal)" value={perGal(effective)} />}
+              {/* ONE LINE (Yash, 2026-12-17) — "Effective price" without the unit
+                  leaves room for "Vendor + …" at the total's size; a range
+                  (two figures) steps down one size to fit. */}
+              {onVendor && (
+                <RailRow
+                  variant="total"
+                  label={<span className={vRange.min !== vRange.max ? "text-sm" : undefined}>Effective price</span>}
+                  value={<span className={vRange.min !== vRange.max ? "text-sm" : undefined}>{`Vendor + ${rangeText(vRange.min + vRest, vRange.max + vRest)}`}</span>}
+                />
+              )}
             </dl>
           </SummaryCard>
           <PocCard shipTo={pocShipto} value={poc} onChange={setPoc} />
@@ -864,5 +984,110 @@ function LockedArea({ message, children }: { message: string | null; children: R
           document.body
         )}
     </div>
+  );
+}
+
+/**
+ * MARGIN BY VENDOR (Vendor pricing, Yash 2026-12-16) — the mock's margin
+ * table: a Default row every vendor gets, then vendor-specific rows that take
+ * named vendors onto their own margins. A row can stack several margins; a
+ * vendor sits on one row at most. In the Margins-by-hub table's form.
+ */
+function VendorMarginTable({
+  defaults,
+  rows,
+  options,
+  onDefaults,
+  onRows,
+  onNew,
+}: {
+  defaults: string[];
+  rows: VendorMarginRow[];
+  options: { id: string; name: string }[];
+  onDefaults: (ids: string[]) => void;
+  onRows: (rows: VendorMarginRow[]) => void;
+  onNew: () => void;
+}) {
+  const nameOf = (id: string) => options.find((o) => o.id === id)?.name ?? id;
+  const idsOf = (names: string[]) => names.map((n) => options.find((o) => o.name === n)?.id).filter((x): x is string => !!x);
+  const patch = (id: string, p: Partial<VendorMarginRow>) => onRows(rows.map((r) => (r.id === id ? { ...r, ...p } : r)));
+  /* A VENDOR ON ANOTHER ROW shows ticked and unselectable, not hidden (UX-103). */
+  const takenBy = (id: string) => rows.filter((r) => r.id !== id).flatMap((r) => r.vendors);
+  const left = defaultVendors(rows).length;
+  const marginNames = options.map((o) => o.name);
+  /* THE SAME PICKER AS TAX SETUP (Yash, 2026-12-16) — the cell names what is
+     picked, the list has All · Selected · Unselected. */
+  const marginCell = (values: string[], onChange: (ids: string[]) => void, label: string) => (
+    <SelectionTabsMultiSelect
+      values={values.map(nameOf)}
+      options={marginNames}
+      placeholder="Select margins"
+      unitLabel="margin"
+      onChange={(next) => onChange(idsOf(next))}
+      aria-label={label}
+    />
+  );
+  return (
+    <SheetSection
+      title="Margin"
+      flush
+      action={
+        <Button variant="ghost" size="sm" onClick={onNew}>
+          <Plus />
+          New
+        </Button>
+      }
+      /* THE ADD HANGS OFF THE TABLE (FPDS Hanging add), as on every table that grows. */
+      hanging={<HangingAdd label="Add vendor margin" disabled={!left} onClick={() => onRows([...rows, { id: `vm-${Date.now()}`, vendors: [], margins: [] }])} />}
+    >
+      <table className="w-full table-fixed text-sm">
+        <thead className="bg-muted text-left text-xs text-muted-foreground">
+          <tr>
+            <th className="w-2/5 px-3 py-2 text-left font-medium">Vendors</th>
+            <th className="border-l border-border px-3 py-2 text-left font-medium">Margins</th>
+            <th className="w-11 text-left" aria-label="Remove" />
+          </tr>
+        </thead>
+        <tbody>
+          <tr className="border-t border-border align-middle">
+            <td className="px-3 py-3">
+              <span className="flex flex-col">
+                <span>Default</span>
+                {/* WHO THE DEFAULT REACHES (Yash, 2026-12-16) — the count opens the
+                    list, on press, as every breakdown does (Pavan, 2026-10-14). */}
+                <BreakdownPopover
+                  label={`Show the ${left} default vendors`}
+                  className="w-fit rounded-sm"
+                  card={{ title: `Default vendors (${left})`, rows: defaultVendors(rows).map((v) => ({ label: v })) }}
+                  trigger={<span className="text-xs text-muted-foreground tabular-nums underline decoration-dotted underline-offset-2">{`${left} of ${VENDORS.length} vendors`}</span>}
+                />
+              </span>
+            </td>
+            <td className="relative border-l border-border p-0">{marginCell(defaults, onDefaults, "Default margins")}</td>
+            <td />
+          </tr>
+          {rows.map((r, i) => (
+            <tr key={r.id} className="border-t border-border align-middle">
+              <td className="relative p-0">
+                <SelectionTabsMultiSelect
+                  values={r.vendors}
+                  options={VENDORS}
+                  unavailable={takenBy(r.id)}
+                  placeholder="Select vendors"
+                  unitLabel="vendor"
+                  onChange={(vendors) => patch(r.id, { vendors })}
+                  aria-label={`Vendors on row ${i + 1}`}
+                  autoFocus={!r.vendors.length && i === rows.length - 1}
+                />
+              </td>
+              <td className="relative border-l border-border p-0">{marginCell(r.margins, (margins) => patch(r.id, { margins }), `Margins on row ${i + 1}`)}</td>
+              <td className="p-0 text-center">
+                <TableRowRemove aria-label={r.vendors.length ? `Remove ${r.vendors.join(", ")}` : `Remove vendor margin ${i + 1}`} onRemove={() => onRows(rows.filter((x) => x.id !== r.id))} />
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </SheetSection>
   );
 }

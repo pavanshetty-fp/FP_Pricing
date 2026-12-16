@@ -79,6 +79,7 @@ import {
   updateRule,
   updateTemplate,
   useBulkRules,
+  syncSource,
   valueKind,
   whereMatches,
   whichLabel,
@@ -324,6 +325,9 @@ export function BulkRuleSheet({ target, onClose, onOpen }: { target: BulkSheetTa
     return { ...defOf(src), day: new Date(rule?.at ?? NOW), time: rule?.timeSet ? hhmm(rule.at) : NO_TIME };
   });
   const set = <K extends keyof Draft>(k: K, v: Draft[K]) => setD((x) => ({ ...x, [k]: v }));
+  /* FIRST PARTY OR 3PL (Yash, 2026-12-17) — the rule's records are its
+     pricing source's, never both. */
+  const srcRows = bulk.rowsOf(d.source);
 
   /* AUTOSAVE — an existing rule or template, 600ms after an edit settles. */
   const first = React.useRef(true);
@@ -356,13 +360,13 @@ export function BulkRuleSheet({ target, onClose, onOpen }: { target: BulkSheetTa
   const fresh = shot && shot.key === defKey ? shot : null;
   const emptyPreview = React.useMemo(() => previewRule(d, [], bulk.entityMap), [defKey, bulk.entityMap]); // eslint-disable-line react-hooks/exhaustive-deps
   const livePreview = React.useMemo(
-    () => (staged ? null : previewRule(d, bulk.rows, bulk.entityMap, rule ? adjustedBy(rule) : undefined)),
-    [staged, defKey, bulk.rows, bulk.entityMap, rule] // eslint-disable-line react-hooks/exhaustive-deps
+    () => (staged ? null : previewRule(d, srcRows, bulk.entityMap, rule ? adjustedBy(rule) : undefined)),
+    [staged, defKey, srcRows, bulk.entityMap, rule] // eslint-disable-line react-hooks/exhaustive-deps
   );
   const preview = livePreview ?? fresh?.preview ?? emptyPreview;
   /* THE COMBINATIONS' OWN COUNTS AND WARNINGS stay live — matching is cheap. */
   const combosKey = JSON.stringify([d.groups, d.matches, d.join, d.exclude]);
-  const combos = React.useMemo(() => (staged ? combinationsOf(d, bulk.rows, bulk.entityMap).groupImpacts : null), [staged, combosKey, bulk.rows, bulk.entityMap]); // eslint-disable-line react-hooks/exhaustive-deps
+  const combos = React.useMemo(() => (staged ? combinationsOf(d, srcRows, bulk.entityMap).groupImpacts : null), [staged, combosKey, srcRows, bulk.entityMap]); // eslint-disable-line react-hooks/exhaustive-deps
   /* THE RECORDS AS THEY LOAD — a slice that grows each beat. */
   const loadedAll = React.useMemo(() => (fresh?.preview ? allOfPreview(fresh.preview) : []), [fresh?.preview]);
   const loadedRows = React.useMemo(() => loadedAll.slice(0, fresh?.loaded ?? 0), [loadedAll, fresh?.loaded]);
@@ -426,13 +430,13 @@ export function BulkRuleSheet({ target, onClose, onOpen }: { target: BulkSheetTa
   const apply = () => {
     if (rule) {
       updateRule(rule.id, { ...defOf(d), name: d.name.trim() });
-      runDraft(rule.id, at, d.time !== NO_TIME, bulk.rows, bulk.entityMap);
+      runDraft(rule.id, at, d.time !== NO_TIME, srcRows, bulk.entityMap);
       /* It ran as it reads now — no longer an unpreviewed edit. */
       setOpenedKey(defKey);
       toast.success(later ? `${d.name.trim()} scheduled for ${fmtWhen(at)}` : `${d.name.trim()} running on ${plural(preview.updated.length, "price")}`);
       return;
     }
-    const made = createRule({ ...defOf(d), name: d.name.trim() }, at, d.time !== NO_TIME, bulk.rows, bulk.entityMap);
+    const made = createRule({ ...defOf(d), name: d.name.trim() }, at, d.time !== NO_TIME, srcRows, bulk.entityMap);
     toast.success(later ? `${made.name} scheduled for ${fmtWhen(at)}` : `${made.name} running on ${plural(preview.updated.length, "price")}`);
     onOpen({ kind: "rule", id: made.id, stay: true });
   };
@@ -461,8 +465,8 @@ export function BulkRuleSheet({ target, onClose, onOpen }: { target: BulkSheetTa
     const r0 = rule?.runs.filter((x) => x.status !== "scheduled").slice(-1)[0];
     if (!r0) return null;
     const was = new Map(r0.results.filter((x) => x.before).map((x) => [x.rowId, x.before!]));
-    return bulk.rows.map((r) => was.get(r.id) ?? r);
-  }, [rule, bulk.rows]);
+    return srcRows.map((r) => was.get(r.id) ?? r);
+  }, [rule, srcRows]);
   const asRan = React.useMemo(() => (beforeRows ? previewRule(d, beforeRows, bulk.entityMap) : preview), [beforeRows, d, bulk.entityMap, preview]);
   /* THE RUN SHOWN — the latest by default; a new run brings it back to that. */
   const doneRuns = rule ? rule.runs.filter((x) => x.status !== "scheduled") : [];
@@ -475,7 +479,7 @@ export function BulkRuleSheet({ target, onClose, onOpen }: { target: BulkSheetTa
      they are retried; then records that need another run (what would change
      now, less the failures); else nothing needs it. "Rerun available" only
      when the system knows records need it. */
-  const rowOf = React.useMemo(() => new Map(bulk.rows.map((r) => [r.id, r])), [bulk.rows]);
+  const rowOf = React.useMemo(() => new Map(srcRows.map((r) => [r.id, r])), [srcRows]);
   const failed = run && run.status === "done" ? run.results.filter((x) => x.outcome === "failed") : [];
   const failedIds = new Set(failed.map((x) => x.rowId));
   /* A FAILED RECORD SHOWS WHAT A RETRY WOULD CHANGE, AND WHY IT FAILED (Yash, 2026-11-20). */
@@ -507,7 +511,7 @@ export function BulkRuleSheet({ target, onClose, onOpen }: { target: BulkSheetTa
   }, [after, target]);
   const rerun = (verb: string, n: number) => {
     if (!rule) return;
-    runAgain(rule.id, bulk.rows, bulk.entityMap);
+    runAgain(rule.id, srcRows, bulk.entityMap);
     toast.success(n ? `${verb} ${plural(n, "record")}` : `${rule.name} running again`);
   };
 
@@ -521,7 +525,7 @@ export function BulkRuleSheet({ target, onClose, onOpen }: { target: BulkSheetTa
   const [raised, setRaised] = React.useState(false);
   const runNow = () => {
     if (!rule) return;
-    runAgain(rule.id, bulk.rows, bulk.entityMap);
+    runAgain(rule.id, srcRows, bulk.entityMap);
     toast.success(`${rule.name} running on ${plural(preview.updated.length, "price")}`);
   };
   const press = () => {
@@ -544,7 +548,7 @@ export function BulkRuleSheet({ target, onClose, onOpen }: { target: BulkSheetTa
     const snap = d;
     setShot({ key, phase: "working", preview: null, loaded: 0 });
     window.setTimeout(() => {
-      const p = previewRule(snap, bulk.rows, bulk.entityMap, rule ? adjustedBy(rule) : undefined);
+      const p = previewRule(snap, srcRows, bulk.entityMap, rule ? adjustedBy(rule) : undefined);
       setShot((x) => (x && x.key === key ? { key, phase: "loading", preview: p, loaded: 0 } : x));
     }, 1400);
   };
@@ -669,9 +673,9 @@ export function BulkRuleSheet({ target, onClose, onOpen }: { target: BulkSheetTa
         groups={d.groups ?? [[blankCondition()]]}
         matches={d.matches ?? []}
         join={d.join ?? "or"}
-        onChange={(p) => setD((x) => ({ ...x, ...p }))}
+        onChange={(p) => setD((x) => syncSource({ ...x, ...p }))}
         impacts={combos ?? asRan.groups}
-        configRows={bulk.rows}
+        configRows={srcRows}
         ents={bulk.entityMap}
       />
       <ChangeSection changes={d.changes} onChange={(changes) => set("changes", changes)} entities={[...bulk.entities, ...freightChoices]} />
@@ -681,7 +685,7 @@ export function BulkRuleSheet({ target, onClose, onOpen }: { target: BulkSheetTa
         rest="these"
         rows={d.exclude}
         onChange={(exclude) => set("exclude", exclude)}
-        configRows={bulk.rows}
+        configRows={srcRows}
         def={{ ...d, exclude: [] }}
         ents={bulk.entityMap}
         exclude
@@ -699,7 +703,7 @@ export function BulkRuleSheet({ target, onClose, onOpen }: { target: BulkSheetTa
       {/* A RAN RULE'S PRICES SIT IN THE SAME PLACE, UNDER THE RECIPE — not on
           top of the rule (Yash, 2026-11-18). */}
       {rule && shown && !staged && (
-        <RunSection run={shown} runs={doneRuns} onPick={setRunId} rows={bulk.rows} ents={bulk.entityMap} apply={listApply} onOpenPrice={setPriceOpen} customerMode={preview.customerMode} onNames={setList} />
+        <RunSection run={shown} runs={doneRuns} onPick={setRunId} rows={srcRows} ents={bulk.entityMap} apply={listApply} onOpenPrice={setPriceOpen} customerMode={preview.customerMode} onNames={setList} />
       )}
       {/* THE TABLE IS ALWAYS THERE (Yash, 2026-11-20) — empty until there are
           conditions and a change, and says so in its body. */}
@@ -876,7 +880,7 @@ export function BulkRuleSheet({ target, onClose, onOpen }: { target: BulkSheetTa
                 before={asRan}
                 ents={bulk.entityMap}
                 onFilter={focusPrices}
-                cs={preview.customerMode ? customersOf(runRowsOf(shown ?? run, bulk.rows, bulk.entityMap)) : null}
+                cs={preview.customerMode ? customersOf(runRowsOf(shown ?? run, srcRows, bulk.entityMap)) : null}
                 onNames={setList}
               />
             ) : (
@@ -1135,7 +1139,8 @@ function condOptions(f: CondField, ents: EntityMap): { names: string[]; toName: 
 }
 
 /** A condition's values at "All" — "Both" for configurations. */
-const allOf = (f: CondField): string[] => (f === "configurations" ? ["both"] : [ALL_VALUES]);
+/* PRICING SOURCE STARTS AT FIRST PARTY — one of two, never both (Yash, 2026-12-17). */
+const allOf = (f: CondField): string[] => (f === "configurations" ? ["both"] : f === "source" ? ["First party"] : [ALL_VALUES]);
 
 /** WHY A GROUP MATCHES NOTHING, in words — the contradictions the AND/OR
  *  test found (Yash, 2026-11-19). */
@@ -1306,7 +1311,7 @@ function GroupsSection({
                       {g.map((c, i) => {
                         const setRow = (patch: Partial<Condition>) => setGroup(gi, g.map((x, k) => (k === i ? { ...x, ...patch } : x)));
                         const base = c.field ? condOptions(c.field, ents) : null;
-                        const all = c.field && c.field !== "configurations" ? ALL_LABEL[c.field] : undefined;
+                        const all = c.field && c.field !== "configurations" && c.field !== "source" ? ALL_LABEL[c.field] : undefined;
                         const opts = base && {
                           ...base,
                           toName: (v: string) => (v === ALL_VALUES && all ? all : base.toName(v)),

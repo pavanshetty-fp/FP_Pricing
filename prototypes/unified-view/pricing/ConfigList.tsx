@@ -75,6 +75,13 @@ export interface ConfigListProps<T, K extends string> {
   onHistory: (r: T) => void;
   /** More acts for a row, under the shared ones. */
   menuExtra?: (r: T) => React.ReactNode;
+  /** A quick-filter segment at the head of the toolbar (UX-40) — Mode:
+   *  First party · 3PL · Both (Vendor pricing, 2026-12-16). */
+  quickFilters?: React.ReactNode;
+  /** Both mode: the record a row is one channel of. Rows of one record stay
+   *  together, and the cells in `pairCells` print once, on its first row. */
+  pairOf?: (r: T) => string;
+  pairCells?: K[];
   exportSummary: (rows: T[]) => ExportSummary;
 }
 
@@ -213,15 +220,25 @@ export function ConfigList<T, K extends string>(p: ConfigListProps<T, K>) {
   );
   const filtered = React.useMemo(() => narrowFacets(facetSel), [narrowFacets, facetSel]);
   const sorted = React.useMemo(() => {
-    if (!sort) return filtered;
-    const dir = sort.dir === "asc" ? 1 : -1;
-    const val = (r: T) => p.sortValue?.(r, sort.key) ?? text(r, sort.key).toLowerCase();
-    return [...filtered].sort((a, b) => {
-      const x = val(a);
-      const y = val(b);
-      return (x < y ? -1 : x > y ? 1 : 0) * dir;
-    });
-  }, [filtered, sort]); // eslint-disable-line react-hooks/exhaustive-deps
+    let out = filtered;
+    if (sort) {
+      const dir = sort.dir === "asc" ? 1 : -1;
+      const val = (r: T) => p.sortValue?.(r, sort.key) ?? text(r, sort.key).toLowerCase();
+      out = [...filtered].sort((a, b) => {
+        const x = val(a);
+        const y = val(b);
+        return (x < y ? -1 : x > y ? 1 : 0) * dir;
+      });
+    }
+    if (!p.pairOf) return out;
+    /* A record's rows stay together, where its first one sorts. */
+    const by = new Map<string, T[]>();
+    for (const r of out) {
+      const k = p.pairOf(r);
+      by.set(k, [...(by.get(k) ?? []), r]);
+    }
+    return [...by.values()].flat();
+  }, [filtered, sort, p.pairOf]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const bar = useViewBar();
   const g = useGrouping<T, K>({
@@ -234,6 +251,22 @@ export function ConfigList<T, K extends string>(p: ConfigListProps<T, K>) {
   });
   /* WIDEST RENDERED CELL (UX-45) — the rows on this page, not the whole
      list: one long name three pages away no longer widens every page. */
+  /* MERGED CELLS (Yash, 2026-12-16) — a record's first row spans its shared
+     cells over the next; that row leaves them out. */
+  const cellSpan = React.useMemo(() => {
+    if (!p.pairOf || !p.pairCells?.length) return undefined;
+    const shared = new Set<K>(p.pairCells);
+    const span = new Map<string, number>();
+    const rows = g.visibleRows;
+    for (let i = 0; i < rows.length; i++) {
+      const k = p.pairOf(rows[i]);
+      let n = 1;
+      while (i + n < rows.length && p.pairOf(rows[i + n]) === k) span.set(p.rowId(rows[i + n++]), 0);
+      if (n > 1) span.set(p.rowId(rows[i]), n);
+      i += n - 1;
+    }
+    return (r: T, key: K) => (shared.has(key) ? span.get(p.rowId(r)) : undefined);
+  }, [g.visibleRows, p.pairOf, p.pairCells]); // eslint-disable-line react-hooks/exhaustive-deps
   const columns = React.useMemo(() => fitColumns(p.columns, g.visibleRows, p.lines, p.pillColumns ?? []), [g.visibleRows, textSize]); // eslint-disable-line react-hooks/exhaustive-deps
   const onSort = (key: K) => {
     setSort((prev) => (prev?.key !== key ? { key, dir: "asc" } : prev.dir === "asc" ? { key, dir: "desc" } : null));
@@ -324,6 +357,7 @@ export function ConfigList<T, K extends string>(p: ConfigListProps<T, K>) {
         onSort={onSort}
         rowId={p.rowId}
         renderCell={p.renderCell}
+        cellSpan={cellSpan}
         actionsKey={"actions" as K}
         rowMenu={(r) => (
           <DropdownMenu>
@@ -368,7 +402,7 @@ export function ConfigList<T, K extends string>(p: ConfigListProps<T, K>) {
         }}
       />
     ),
-    [g.visibleRows, g.grouped, g.groups, g.collapsed, g.effectiveHidden, columns, sort, colFiltersOpen, colFilters, columnOrder, columnWidths, bar.slot, p.renderCell] // eslint-disable-line react-hooks/exhaustive-deps
+    [g.visibleRows, g.grouped, g.groups, g.collapsed, g.effectiveHidden, columns, sort, colFiltersOpen, colFilters, columnOrder, columnWidths, bar.slot, p.renderCell, cellSpan] // eslint-disable-line react-hooks/exhaustive-deps
   );
   const fold = useHeadFold();
   return (
@@ -394,6 +428,7 @@ export function ConfigList<T, K extends string>(p: ConfigListProps<T, K>) {
       <div className={fold.gap}>
         <ListToolbar
           viewSwitch={false}
+          quickFilters={p.quickFilters}
           headCollapse={fold.headCollapse}
           viewToolsInto={bar.into}
           viewStatement={<ViewStatement count={sorted.length} one={p.one} many={p.noun} />}

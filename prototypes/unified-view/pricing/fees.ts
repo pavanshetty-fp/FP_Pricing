@@ -83,19 +83,8 @@ export interface VendorRate {
   rate: number | null;
 }
 /** The 3PL vendors that can carry an order (the live app's vendor list). */
-export const VENDORS = [
-  "FCOIN",
-  "Star Transport",
-  "Atlas Petroleum",
-  "Bayline Fuel Supply",
-  "Cardinal Energy",
-  "Granite Ridge Fuel",
-  "Keystone Bulk",
-  "Meridian Supply Co.",
-  "Northfield Fuels",
-  "Redstone Distributing",
-  "Westmark Petroleum",
-];
+import { VENDORS } from "./vendors";
+export { VENDORS };
 /** The flat rate for an order's vendor — the default when it has none. */
 export function rateFor(a: FeeAmount, vendor: string | null): number {
   if (!vendor || !a.vendorSpecific) return a.rate;

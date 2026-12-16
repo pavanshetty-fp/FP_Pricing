@@ -63,6 +63,21 @@ export const WHICH: { key: Which; label: string }[] = [
 ];
 export const whichLabel = (w: Which) => WHICH.find((x) => x.key === w)!.label;
 export type Source = "first" | "3pl";
+/** THE RULE'S SOURCE FOLLOWS ITS CONDITION — a source picked in one
+ *  combination is the rule's, and every combination's source condition
+ *  says the same (a rule never reaches both). */
+export function syncSource<D extends RuleDef>(d: D): D {
+  const label = (s: Source) => (s === "3pl" ? "3PL" : "First party");
+  const picked = (d.groups ?? []).flat().filter((c) => c.field === "source" && c.values.length).map((c) => (c.values[0] === "3PL" ? "3pl" : "first") as Source);
+  const next = picked.find((s) => s !== (d.source ?? "first")) ?? picked[0] ?? "first";
+  return {
+    ...d,
+    source: next,
+    groups: d.groups?.map((g) => g.map((c) => (c.field === "source" ? { ...c, values: [label(next)] } : c))),
+  };
+}
+/** A record's pricing source — its channel. */
+export const sourceOf = (r: ConfigRow): Source => (r.channel === "3pl" ? "3pl" : "first");
 export const SOURCES: { key: Source; label: string }[] = [
   { key: "first", label: "First party" },
   { key: "3pl", label: "3PL" },
@@ -85,7 +100,8 @@ export function factsOfRow(r: ConfigRow, ents: EntityMap) {
   const market = ents.get(r.market)?.name ?? "Houston";
   const los =
     p.id === "lpg" ? "Propane" : /Transport/.test(p.name) ? "Transportation" : /Short Truck/.test(p.name) ? "Tank Wagon" : hash(`los${r.shiptoId}`) > 0.5 ? "Tank Wagon" : "Transportation";
-  const source: Source = hash(`src${r.shiptoId}`) > 0.8 ? "3pl" : "first";
+  /* THE REAL CHANNEL (Yash, 2026-12-17) — 3PL records are their own rows now. */
+  const source = sourceOf(r);
   return { businessLine: p.categoryId === "def" ? "Lubricants" : "Fuel", los, market, region: regionOf(market), source };
 }
 
@@ -245,8 +261,9 @@ export const COND_FIELDS: { key: CondField; label: string; one?: boolean }[] = [
   { key: "configurations", label: "Configuration", one: true },
   /* APPLIED PRICING, IN SIGHT (Yash, 2026-11-20) — Ship-to · Customer · Hub. */
   { key: "applied", label: "Applied pricing" },
-  /* THE PRICING SOURCE IS A CONDITION (Yash, 2026-11-19) — not a field of
-     its own; left out, a rule reaches first party and 3PL alike. */
+  /* THE PRICING SOURCE IS A CONDITION (Yash, 2026-11-19) — and since
+     2026-12-17 one of two, First party or 3PL, never both: a rule runs on
+     one channel's records. Left out, a rule reaches first party. */
   { key: "source", label: "Pricing source", one: true },
   /* NO BUSINESS LINE OR LOS (Yash, 2026-11-23) — out of the flow. */
   /* MORE OF WHAT A PRICE CARRIES (Yash, 2026-11-18: "more conditions"). */
@@ -294,7 +311,7 @@ export function fieldValue(f: CondField, r: ConfigRow, ents: EntityMap): string 
   if (f === "category") return categoryOf(productOf(r.productId).categoryId).name;
   if (f === "rateType") return ents.get(r.rateType)?.name ?? "";
   if (f === "applied") return APPLIED[r.applied];
-  if (f === "source") return factsOfRow(r, ents).source === "3pl" ? "3PL" : "First party";
+  if (f === "source") return sourceOf(r) === "3pl" ? "3PL" : "First party";
   if (f === "freight") {
     const x = rowFreight(r, ents);
     return x.contract ? "Contract" : x.text;
@@ -502,7 +519,7 @@ export function matchRows(def: RuleDef, rows: ConfigRow[], ents: EntityMap): Con
       const hits = asked.map((x) => groupHits(x.g, r, ents, matchOf(def, x.i)));
       return joinOf(def) === "and" ? hits.every(Boolean) : hits.some(Boolean);
     };
-    return rows.filter((r) => hit(r) && !exclude2.some((t) => inTarget(t, r)));
+    return rows.filter((r) => sourceOf(r) === (def.source ?? "first") && hit(r) && !exclude2.some((t) => inTarget(t, r)));
   }
   const exclude = def.exclude.filter((t) => !!t.customerId || t.shiptoIds.length > 0 || t.productIds.length > 0);
   return rows.filter(
@@ -1204,7 +1221,10 @@ export function useBulkRules() {
   if (!state.seeded) seed(withVolume(log.rows), log.entityMap);
   const s = React.useSyncExternalStore(subscribe, () => state);
   const rows = React.useMemo(() => withOverlay(withVolume(log.rows), s.overlay), [log.rows, s.overlay]);
-  return { version: s.version, rules: s.rules, templates: s.templates, rows, entityMap: log.entityMap, entities: log.entities };
+  const tplRows = React.useMemo(() => withOverlay(log.tplRows, s.overlay), [log.tplRows, s.overlay]);
+  /** The records a rule of this pricing source reaches. */
+  const rowsOf = React.useCallback((src: Source | undefined) => (src === "3pl" ? tplRows : rows), [rows, tplRows]);
+  return { version: s.version, rules: s.rules, templates: s.templates, rows, tplRows, rowsOf, entityMap: log.entityMap, entities: log.entities };
 }
 
 // ------------------------------------------------------------------ reads --

@@ -24,6 +24,7 @@ import {
 } from "./changeLog";
 import { customerOf, registerVolume, shiptoOf, type ShipTo } from "./seed";
 import { currentTenant, customerIn, useTenant, type TenantId } from "./tenant";
+import { VENDOR_RATE, ownKeyOf, seedTplRows, type Channel } from "./vendorPricing";
 import { MARKET_POINT, cityOfMarket, rankMarkets, townPoint, type Candidate, type Point } from "./nearestMarket";
 
 /*
@@ -37,6 +38,10 @@ import { MARKET_POINT, cityOfMarket, rankMarkets, townPoint, type Candidate, typ
 
 interface State {
   rows: ConfigRow[];
+  /** VENDOR PRICING (Yash, 2026-12-16) — the 3PL records, one per first-party
+   *  record. Kept apart so every first-party reader (nearest market, notices,
+   *  fees, bulk rules) reads first party only. The change log holds both. */
+  tplRows: ConfigRow[];
   entities: Entity[];
   changes: ChangeRecord[];
   /** Customers' own pricing records, set up on Customer pricing before any
@@ -148,7 +153,7 @@ const SEED_META = (): Record<string, SetupMeta> => {
   }
   return out;
 };
-let state: State = { rows: SEED.rows, entities: SEED.entities, changes: SEED.changes, customerOwn: {}, meta: {}, audit: seedAudit(SEED.entities, SEED.changes), feeChanges: [], feeEnts: [], taxChanges: [], shiptoMode: {}, nearestOn: true, locationTaxOn: { all: true, agriland: true, rolfson: true }, marketVia: {}, points: {}, jobs: {}, tick: 0 };
+let state: State = { rows: SEED.rows, tplRows: seedTplRows(SEED.rows), entities: [...SEED.entities, VENDOR_RATE], changes: SEED.changes, customerOwn: {}, meta: {}, audit: seedAudit(SEED.entities, SEED.changes), feeChanges: [], feeEnts: [], taxChanges: [], shiptoMode: {}, nearestOn: true, locationTaxOn: { all: true, agriland: true, rolfson: true }, marketVia: {}, points: {}, jobs: {}, tick: 0 };
 const listeners = new Set<() => void>();
 const set = (next: Partial<State>) => {
   state = { ...state, ...next };
@@ -162,7 +167,11 @@ const subscribe = (l: () => void) => {
 const nowOf = (s: State) => NOW + s.tick * 60_000;
 const nextId = (s: State) => `CH-${Math.max(...s.changes.map((c) => Number(c.id.slice(3))).filter(Number.isFinite)) + 1}`;
 const entityMapOf = (s: State): EntityMap => new Map([...s.feeEnts, ...s.entities].map((e) => [e.id, e]));
-const rowMapOf = (s: State) => new Map(s.rows.map((r) => [r.id, r]));
+const rowMapOf = (s: State) => new Map(allOf(s).map((r) => [r.id, r]));
+/** Both channels' records — what a change on either is projected over. */
+const allOf = (s: Pick<State, "rows" | "tplRows">) => [...s.rows, ...s.tplRows];
+/** Records split back into their channels. */
+const splitOf = (rows: ConfigRow[]) => ({ rows: rows.filter((r) => r.channel !== "3pl"), tplRows: rows.filter((r) => r.channel === "3pl") });
 
 /** The one change Undo is offered on: the most recent that took effect,
  *  unless that is itself an undo. */
@@ -180,7 +189,7 @@ export function undoChange(id: string): string | null {
   const rec = s.changes.find((c) => c.id === id);
   if (!rec || id !== latestIdOf(s.changes)) return null;
   const ents = entityMapOf(s);
-  const proj = undoProjection(s.rows, rec, ents);
+  const proj = undoProjection(allOf(s), rec, ents);
   const uid = nextId(s);
   const t = nowOf(s) + 60_000;
   const u: ChangeRecord = {
@@ -196,9 +205,10 @@ export function undoChange(id: string): string | null {
     lines: proj.lines,
     orders: ordersFor(proj.lines, rowMapOf(s), t, uid),
     undoOf: rec.id,
+    channel: rec.channel,
   };
   set({
-    rows: s.rows.map((r) => proj.next.get(r.id) ?? r),
+    ...splitOf(allOf(s).map((r) => proj.next.get(r.id) ?? r)),
     changes: [u, ...s.changes.map((c) => (c.id === id ? { ...c, status: "undone" as const, undoneBy: uid } : c))],
     tick: s.tick + 1,
   });
@@ -213,10 +223,10 @@ export function retryChange(id: string) {
   if (!rec) return;
   const failedRows = new Set(rec.lines.filter((l) => l.outcome === "failed").map((l) => l.rowId));
   const edits = rec.edits.map((e) => ({ ...e, rowIds: e.rowIds.filter((r) => failedRows.has(r)) }));
-  const proj = project(s.rows, edits, entityMapOf(s));
+  const proj = project(allOf(s), edits, entityMapOf(s));
   const now = nowOf(s);
   set({
-    rows: s.rows.map((r) => proj.next.get(r.id) ?? r),
+    ...splitOf(allOf(s).map((r) => proj.next.get(r.id) ?? r)),
     changes: s.changes.map((c) =>
       c.id === id
         ? {
@@ -269,20 +279,34 @@ export function savePricing(opts: {
   configure?: boolean;
   /** A customer's own record — written when no ship-to inherits it. */
   customer?: { id: string; before: ConfigRow | null; after: ConfigRow };
+  /** First party (default) or 3PL. */
+  channel?: Channel;
+  /** VENDOR PRICING — the vendor-specific margin rows these records now hold,
+   *  and how the change says it when nothing else moved. */
+  vendorMargins?: { rows: ConfigRow["vendorMargins"]; passThrough?: ConfigRow["passThrough"]; note: string | null };
 }): string | null {
   const s = state;
   const ents = entityMapOf(s);
+  const tpl = opts.channel === "3pl";
   const base = new Map(opts.baseline.map((r) => [r.id, r]));
-  const rows0 = s.rows.map((r) => base.get(r.id) ?? r);
+  const vm = opts.vendorMargins;
+  const vmIds = new Set(opts.baseline.map((r) => r.id));
+  /* Vendor-specific rows ride on the records, outside the projected settings. */
+  const rows0 = allOf(s).map((r) => {
+    const b = base.get(r.id) ?? r;
+    return vm && vmIds.has(r.id) ? { ...b, vendorMargins: vm.rows, passThrough: vm.passThrough } : b;
+  });
   const proj = project(rows0, opts.edits, ents);
   const own = { ...s.customerOwn };
+  const ownKey = opts.customer ? ownKeyOf(opts.customer.id, tpl ? "3pl" : "first") : "";
   if (opts.customer) {
-    if (opts.customer.before) own[opts.customer.id] = opts.customer.after;
-    else if (opts.configure) own[opts.customer.id] = opts.customer.after;
+    if (opts.customer.before) own[ownKey] = opts.customer.after;
+    else if (opts.configure) own[ownKey] = opts.customer.after;
   }
   const ownMoved = !!opts.customer && JSON.stringify(opts.customer.before) !== JSON.stringify(opts.customer.after);
+  const vmMoved = !!vm?.note;
   const without = s.changes.filter((c) => c.id !== opts.changeId);
-  if (proj.lines.length === 0 && !ownMoved) {
+  if (proj.lines.length === 0 && !ownMoved && !vmMoved) {
     /* Picked back to where it started: a nearest market is the lookup's again. */
     const via = { ...s.marketVia };
     if (opts.source === "shiptoInline")
@@ -291,14 +315,15 @@ export function savePricing(opts: {
         const near = row && modeOf(row.customerId, s) === "nearest" ? nearestFrom(shiptoPoint(row.shiptoId, s), s) : [];
         if (via[r.id]?.by === "manual" && near[0]?.id === row!.market) via[r.id] = { by: "system", miles: near[0].miles, next: near[1] };
       }
-    set({ rows: rows0, changes: without, customerOwn: own, marketVia: via });
+    set({ ...splitOf(rows0), changes: without, customerOwn: own, marketVia: via });
     return null;
   }
   const id = opts.changeId ?? nextId(s);
   const prev = s.changes.find((c) => c.id === opts.changeId);
   const t = prev?.madeAt ?? nowOf(s) + 60_000;
   const rows = rows0.map((r) => {
-    const n = proj.next.get(r.id);
+    /* A record whose vendor rows moved is edited too, though no setting moved. */
+    const n = proj.next.get(r.id) ?? (vmMoved && vmIds.has(r.id) ? r : undefined);
     if (!n) return r;
     return {
       ...n,
@@ -309,7 +334,7 @@ export function savePricing(opts: {
   });
   const rec: ChangeRecord = {
     id,
-    title: recordTitle(opts.edits, ents),
+    title: opts.edits.length || !vm?.note ? recordTitle(opts.edits, ents) : vm.note,
     edits: opts.edits,
     source: opts.source,
     by: CURRENT_USER,
@@ -320,7 +345,11 @@ export function savePricing(opts: {
     lines: proj.lines,
     orders: ordersFor(proj.lines, new Map(rows.map((r) => [r.id, r])), t, id),
     configures: opts.configure || undefined,
-    customerId: opts.customer?.id,
+    /* A customer change that moves only its vendor rows or pass-through has no
+       line naming the customer — the record does, so its History lists it. */
+    customerId: opts.customer?.id ?? (opts.source === "customer" && vmMoved ? opts.baseline[0]?.customerId : undefined),
+    note: vm?.note ?? undefined,
+    channel: tpl ? "3pl" : undefined,
   };
   /* A MARKET PICKED BY HAND WINS (Yash, 2026-12-02) — the lookup never
      overwrites it; only Reset to default hands it back. */
@@ -336,7 +365,7 @@ export function savePricing(opts: {
       if (near[0] && near[0].id === row!.market) marketVia[l.rowId] = { by: "system", miles: near[0].miles, next: near[1] };
       else if (l.setting !== "baseline") marketVia[l.rowId] = { by: "manual", who: CURRENT_USER };
     }
-  set({ rows, changes: [rec, ...without], customerOwn: own, marketVia, tick: prev ? s.tick : s.tick + 1 });
+  set({ ...splitOf(rows), changes: [rec, ...without], customerOwn: own, marketVia, tick: prev ? s.tick : s.tick + 1 });
   return id;
 }
 
@@ -347,7 +376,7 @@ function writeStates(
 ): string | null {
   const s = state;
   const ents = entityMapOf(s);
-  const proj = stateProjection(s.rows, targets, ents);
+  const proj = stateProjection(allOf(s), targets, ents);
   if (!proj.next.size) return null;
   const id = nextId(s);
   const t = nowOf(s) + 60_000;
@@ -364,7 +393,7 @@ function writeStates(
   });
   /* A reset that moves no price still names its rows, so their history shows it. */
   if (!edits.length) edits.push({ setting: "margin", operation: "replace", entityIds: [], rowIds: [...proj.next.keys()], reset: meta.resets || undefined });
-  const rows = s.rows.map((r) => proj.next.get(r.id) ?? r);
+  const rows = allOf(s).map((r) => proj.next.get(r.id) ?? r);
   const rec: ChangeRecord = {
     id,
     title: meta.note ?? (meta.resets ? "Reset to customer pricing" : `Rollback of ${meta.rollbackOf}`),
@@ -382,26 +411,48 @@ function writeStates(
     customerId: meta.customerId,
     note: meta.note,
     configures: meta.configures,
+    channel: [...targets.values()].some((r) => r.channel === "3pl") ? "3pl" : undefined,
   };
-  set({ rows, changes: [rec, ...s.changes], marketVia: meta.marketVia ?? s.marketVia, tick: s.tick + 1 });
+  set({ ...splitOf(rows), changes: [rec, ...s.changes], marketVia: meta.marketVia ?? s.marketVia, tick: s.tick + 1 });
   return id;
 }
 
 /** The customer pricing a ship-to row would take back. */
 export function customerRecordFor(rows: ConfigRow[], own: Record<string, ConfigRow>, row: ConfigRow): ConfigRow | null {
-  return own[row.customerId] ?? rows.find((r) => r.customerId === row.customerId && r.applied === "customer" && r.id !== row.id) ?? null;
+  const ch = row.channel === "3pl" ? "3pl" : "first";
+  return (
+    own[ownKeyOf(row.customerId, ch)] ??
+    rows.find((r) => r.customerId === row.customerId && r.applied === "customer" && r.id !== row.id && (r.channel === "3pl") === (ch === "3pl")) ??
+    null
+  );
 }
 
 /** Put a ship-to row back on its customer's pricing. */
 export function resetToCustomer(rowId: string): string | null {
   const s = state;
-  const row = s.rows.find((r) => r.id === rowId);
-  const rec = row && customerRecordFor(s.rows, s.customerOwn, row);
+  const row = allOf(s).find((r) => r.id === rowId);
+  const rec = row && customerRecordFor(allOf(s), s.customerOwn, row);
   if (!row || !rec) return null;
-  const target: ConfigRow = { ...row, rateType: rec.rateType, market: rec.market, margins: rec.margins, fees: rec.fees, taxes: rec.taxes, adders: rec.adders, applied: "customer", configured: true };
+  const target: ConfigRow = { ...row, rateType: rec.rateType, market: rec.market, margins: rec.margins, fees: rec.fees, taxes: rec.taxes, adders: rec.adders, vendorMargins: rec.vendorMargins, passThrough: rec.passThrough, applied: "customer", configured: true };
   const marketVia = { ...s.marketVia };
   delete marketVia[row.id];
   return writeStates(new Map([[row.id, target]]), { source: "shiptoInline", resets: true, marketVia });
+}
+
+/** A CUSTOMER'S 3PL PRICING REACHES ITS UNPRICED 3PL SHIP-TOS (Vendor
+ *  pricing, 2026-12-16) — at once, logged as one change; no market job (the
+ *  nearest-market update is first party's). */
+export function configureTplShiptos(customerId: string): string | null {
+  const s = state;
+  const rec = s.customerOwn[ownKeyOf(customerId, "3pl")];
+  if (!rec) return null;
+  const targets = new Map(
+    s.tplRows
+      .filter((r) => r.customerId === customerId && !r.configured)
+      .map((r): [string, ConfigRow] => [r.id, { ...r, rateType: rec.rateType, market: rec.market, margins: rec.margins, fees: rec.fees, taxes: rec.taxes, adders: rec.adders, vendorMargins: rec.vendorMargins, passThrough: rec.passThrough, applied: "customer", configured: true }])
+  );
+  if (!targets.size) return null;
+  return writeStates(targets, { source: "customer", configures: true, customerId, note: "3PL customer pricing reached its ship-tos" });
 }
 
 /** The changes on these rows that can be rolled back, newest first. */
@@ -414,7 +465,7 @@ export function rollbackPlan(rowIds: string[], changeId: string) {
   const s = state;
   const rec = s.changes.find((c) => c.id === changeId);
   if (!rec) return null;
-  return stateProjection(s.rows, revertRows(s.rows, rec, rowIds), entityMapOf(s));
+  return stateProjection(allOf(s), revertRows(allOf(s), rec, rowIds), entityMapOf(s));
 }
 
 export function rollbackChange(rowIds: string[], changeId: string, source: Source, customerId?: string): string | null {
@@ -597,7 +648,7 @@ export function saveSetupChange(opts: {
     set({ entities, changes: without });
     return null;
   }
-  const proj = project(s.rows, edits, after, before);
+  const proj = project(allOf(s), edits, after, before);
   const id = opts.changeId ?? nextId(s);
   const prev = s.changes.find((c) => c.id === opts.changeId);
   const t = prev?.madeAt ?? nowOf(s) + 60_000;
@@ -612,7 +663,7 @@ export function saveSetupChange(opts: {
     status: "applied",
     noChange: proj.noChange,
     lines: proj.lines,
-    orders: ordersFor(proj.lines, new Map(s.rows.map((r) => [r.id, r])), t, id),
+    orders: ordersFor(proj.lines, rowMapOf(s), t, id),
   };
   set({ entities, changes: [rec, ...without], tick: prev ? s.tick : s.tick + 1 });
   return id;
@@ -1159,6 +1210,7 @@ export function useChangeLog() {
   /* THE TENANT'S PRICES (2026-12-07) — All shows every price; a tenant its own customers'. */
   const tenant = useTenant();
   const rows = React.useMemo(() => (tenant === "all" ? s.rows : s.rows.filter((r) => customerIn(r.customerId, tenant))), [s.rows, tenant]);
+  const tplRows = React.useMemo(() => (tenant === "all" ? s.tplRows : s.tplRows.filter((r) => customerIn(r.customerId, tenant))), [s.tplRows, tenant]);
   const entityMap = React.useMemo(() => entityMapOf(s), [s.entities, s.feeEnts]); // eslint-disable-line react-hooks/exhaustive-deps
   const latestId = React.useMemo(() => latestIdOf(s.changes), [s.changes]);
   const changes = React.useMemo(
@@ -1168,6 +1220,8 @@ export function useChangeLog() {
   return {
     changes,
     rows,
+    /** The 3PL records (Vendor pricing, 2026-12-16). */
+    tplRows,
     tenant,
     customerOwn: s.customerOwn,
     entities: s.entities,

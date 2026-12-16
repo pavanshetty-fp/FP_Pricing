@@ -19,7 +19,6 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Pill } from "@/components/ui/pill";
-import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { RecordSheet } from "../RecordSheet";
 import {
@@ -140,41 +139,8 @@ export function useFeeLines(target: FeeTarget | null): Line[] {
   }));
 }
 
-/* TWO VERSIONS TO COMPARE (Yash, 2026-11-24) — the groups as underline tabs,
-   or as a segment filter; either way the control sits above the table, not
-   inside it. A switch picks one, kept for every sheet. */
-export type GroupsView = "tabs" | "filter";
-const VIEW_LABEL: Record<GroupsView, string> = { tabs: "Tabs", filter: "Filter" };
-const VIEW_KEY = "fp-fee-groups-view";
-let view: GroupsView = (() => {
-  try {
-    const v = window.localStorage.getItem(VIEW_KEY) as GroupsView | null;
-    return v && v in VIEW_LABEL ? v : "tabs";
-  } catch {
-    return "tabs";
-  }
-})();
-const viewListeners = new Set<() => void>();
-function useGroupsView() {
-  const v = React.useSyncExternalStore(
-    (l) => {
-      viewListeners.add(l);
-      return () => viewListeners.delete(l);
-    },
-    () => view
-  );
-  const set = (next: GroupsView) => {
-    view = next;
-    try {
-      window.localStorage.setItem(VIEW_KEY, next);
-    } catch {
-      /* this tab keeps it */
-    }
-    viewListeners.forEach((l) => l());
-  };
-  return [v, set] as const;
-}
-
+/* TABS, EVERYWHERE (Yash, 2026-12-16) — the groups are underline tabs above
+   the table; the Filter version and its switch are gone. */
 const TH = "px-3 py-2.5 text-left font-medium";
 const TAB_LINE = "flex-none px-2 after:bg-foreground group-data-[variant=line]/tabs-list:data-[state=active]:text-foreground";
 
@@ -192,7 +158,6 @@ export function FeeGroups({
 }) {
   const log = useChangeLog();
   const hubOf = useHubMap(log.rows, log.entityMap);
-  const [mode, setMode] = useGroupsView();
   const [asking, setAsking] = React.useState<Fee | null>(null);
   const row = target.kind === "row" ? (log.rows.find((r) => r.id === target.rowId) ?? null) : null;
   const where = row ? `${shiptoOf(row.shiptoId).name} · ${productOf(row.productId).name}` : customerOf((target as { customerId: string }).customerId).name;
@@ -209,31 +174,20 @@ export function FeeGroups({
   const showReach = target.kind === "customer";
   const showApplied = g.key === "removed";
 
-  const control =
-    mode === "tabs" ? (
-      <Tabs value={tab} onValueChange={setTab} className="gap-0">
-        <div className="overflow-x-auto border-b border-border">
-          <TabsList variant="line" className="h-10 w-max justify-start">
-            {groups.map((x) => (
-              <TabsTrigger key={x.key} value={x.key} className={TAB_LINE}>
-                {x.title}
-                <span className="text-muted-foreground tabular-nums">{x.lines.length}</span>
-              </TabsTrigger>
-            ))}
-          </TabsList>
-        </div>
-      </Tabs>
-    ) : (
-      /* THE DS SEGMENT CONTROL (atom.toggle-group) — greyscale, one always on. */
-      <ToggleGroup type="single" size="sm" variant="outline" value={tab} onValueChange={(v) => v && setTab(v)} aria-label="Fees by application">
-        {groups.map((x) => (
-          <ToggleGroupItem key={x.key} value={x.key} className="px-3">
-            {x.title}
-            <span className="text-muted-foreground tabular-nums">{x.lines.length}</span>
-          </ToggleGroupItem>
-        ))}
-      </ToggleGroup>
-    );
+  const control = (
+    <Tabs value={tab} onValueChange={setTab} className="gap-0">
+      <div className="overflow-x-auto border-b border-border">
+        <TabsList variant="line" className="h-10 w-max justify-start">
+          {groups.map((x) => (
+            <TabsTrigger key={x.key} value={x.key} className={TAB_LINE}>
+              {x.title}
+              <span className="text-muted-foreground tabular-nums">{x.lines.length}</span>
+            </TabsTrigger>
+          ))}
+        </TabsList>
+      </div>
+    </Tabs>
+  );
 
   const table = !g.lines.length ? (
     <p className="px-3 py-6 text-center text-sm text-muted-foreground">No fees</p>
@@ -332,23 +286,9 @@ export function FeeGroups({
     </table>
   );
 
-  const switcher = (
-    <span className="flex items-center gap-2 text-sm text-muted-foreground">
-      Version
-      <ToggleGroup type="single" size="sm" variant="outline" value={mode} onValueChange={(v) => v && setMode(v as GroupsView)} aria-label="Version">
-        {(Object.keys(VIEW_LABEL) as GroupsView[]).map((v) => (
-          <ToggleGroupItem key={v} value={v} className="px-3">
-            {VIEW_LABEL[v]}
-          </ToggleGroupItem>
-        ))}
-      </ToggleGroup>
-    </span>
-  );
-
   if (!lines.length) return <p className="text-sm text-muted-foreground">No fees reach {where}.</p>;
   const block = (
     <div className="flex flex-col gap-3">
-      {!title && <div className="flex justify-end">{switcher}</div>}
       {control}
       {/* THE TABLE IS ITS OWN UNIT — the groups' control sits above it. */}
       <div data-table-variant="T2" className="overflow-hidden rounded-lg border border-border">
@@ -362,7 +302,6 @@ export function FeeGroups({
         <section className="flex flex-col gap-4">
           <div className="flex items-center justify-between gap-3">
             <h3 className="text-base font-medium text-muted-foreground">{title}</h3>
-            {switcher}
           </div>
           {block}
         </section>

@@ -33,6 +33,9 @@ export interface SelectionTabsMultiSelectProps {
   unitLabel?: string;
   /** "All …" — every option, now and later; ticked alone (as the DS cell). */
   allOption?: string;
+  /** Taken on another row (UX-103): listed under All, ticked, not selectable,
+   *  and left out of the counts. Vendor pricing's vendors (2026-12-16). */
+  unavailable?: string[];
   onChange: (next: string[]) => void;
   autoFocus?: boolean;
   "aria-label"?: string;
@@ -58,10 +61,13 @@ export function SelectionTabsMultiSelect({
   disabled,
   unitLabel = "option",
   allOption,
+  unavailable,
   onChange,
   autoFocus,
   "aria-label": ariaLabel,
 }: SelectionTabsMultiSelectProps) {
+  const taken = new Set(unavailable ?? []);
+  const free = taken.size ? options.filter((o) => !taken.has(o)) : options;
   const [open, setOpen] = React.useState(false);
   const [draft, setDraft] = React.useState<string[]>(values);
   const [tab, setTab] = React.useState<Tab>("all");
@@ -73,23 +79,26 @@ export function SelectionTabsMultiSelect({
   const isOn = (d: string[], o: string) => d.includes(o);
   /** The rows a tab holds, fixed at the moment it opens. */
   /* With "All …" ticked, Selected holds that one row and Unselected is empty. */
-  const freeze = (t: Tab, d: string[]) => (t === "all" ? null : allPicked(d) ? [] : options.filter((o) => isOn(d, o) === (t === "sel")));
+  const freeze = (t: Tab, d: string[]) => (t === "all" ? null : allPicked(d) ? [] : free.filter((o) => isOn(d, o) === (t === "sel")));
   const go = (t: Tab, d = draft) => {
     setTab(t);
     setView(freeze(t, d));
     setQ("");
   };
 
-  const selN = allPicked(draft) ? options.length : options.filter((o) => draft.includes(o)).length;
+  const selN = allPicked(draft) ? free.length : free.filter((o) => draft.includes(o)).length;
   const tabs: [Tab, string, number][] = [
-    ["all", "All", options.length],
+    ["all", "All", free.length],
     ["sel", "Selected", selN],
-    ["not", "Unselected", options.length - selN],
+    ["not", "Unselected", free.length - selN],
   ];
   /* TABS IN EVERY STATE (Yash, 2026-12-09). */
   const cur: Tab = tab;
   const base = view ?? options;
-  const shown = q ? base.filter((o) => o.toLowerCase().includes(q.toLowerCase())) : base;
+  const listed = q ? base.filter((o) => o.toLowerCase().includes(q.toLowerCase())) : base;
+  /* The bulk row and the ticks act on what can be picked; taken rows sit last. */
+  const shown = listed.filter((o) => !taken.has(o));
+  const shownTaken = listed.filter((o) => taken.has(o));
   const allShownOn = shown.length > 0 && shown.every((o) => isOn(draft, o));
   const withAllRow = !!allOption && !q && (cur === "all" || (cur === "sel" && allPicked(draft)));
   /* SELECT / UNSELECT ALL SHOWN is the list's first row wherever "All …" is not. */
@@ -176,7 +185,7 @@ export function SelectionTabsMultiSelect({
           </div>
           )}
           <CommandList className="max-h-none min-h-0 flex-1 px-1 py-1">
-            {shown.length === 0 && !withAllRow ? (
+            {listed.length === 0 && !withAllRow ? (
               /* An empty list names its cause (IX-68). */
               <p className="py-6 text-center text-sm text-muted-foreground">
                 {q ? "No matches." : cur === "sel" ? "Nothing selected." : cur === "not" ? "Everything is selected." : "No options."}
@@ -217,18 +226,29 @@ export function SelectionTabsMultiSelect({
                     <span className="flex-1 truncate">{opt}</span>
                   </CommandItem>
                 ))}
+                {shownTaken.map((opt) => (
+                  <CommandItem
+                    key={opt}
+                    value={opt}
+                    disabled
+                    aria-checked
+                    icon={<Checkbox checked className="pointer-events-none" tabIndex={-1} />}
+                  >
+                    <span className="flex-1 truncate">{opt}</span>
+                  </CommandItem>
+                ))}
               </CommandGroup>
             )}
           </CommandList>
         </Command>
         <div className="flex items-center justify-between gap-2 border-t border-border px-4 py-2.5">
           <span className="text-xs text-muted-foreground">
-            {selN} of {options.length} selected
+            {selN} of {free.length} selected
           </span>
           <Button
             size="sm"
             onClick={() => {
-              onChange(allPicked(draft) ? [allOption!] : options.filter((o) => draft.includes(o)));
+              onChange(allPicked(draft) ? [allOption!] : free.filter((o) => draft.includes(o)));
               setOpen(false);
             }}
           >

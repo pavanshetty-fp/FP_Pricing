@@ -99,6 +99,8 @@ const FACET_VALUES: Record<string, (c: ChangeRecord) => string[]> = {
   customer: customersOf,
   shipto: shiptosOf,
   product: productsOf,
+  /* CHANNEL (Yash, 2026-12-17) — first party or 3PL. */
+  channel: (c) => [c.channel === "3pl" ? "3PL" : "First party"],
 };
 
 interface ViewState {
@@ -276,6 +278,7 @@ export function ActivityFeedScreen() {
       { key: "customer", label: "Customer", options: opts("customer"), searchable: true },
       { key: "shipto", label: "Ship-to", options: opts("shipto"), searchable: true },
       { key: "product", label: "Product", options: opts("product"), searchable: true },
+      { key: "channel", label: "Channel", options: ["First party", "3PL"] },
       { key: "action", label: "Action", options: ACTIONS },
       { key: "entity", label: "Artifact", options: SETTINGS.map((s) => SETTING_LABEL[s]) },
       { key: "source", label: "Change via", options: Object.values(SOURCE_LABEL) },

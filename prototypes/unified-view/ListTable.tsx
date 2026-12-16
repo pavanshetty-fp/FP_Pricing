@@ -178,6 +178,13 @@ export interface ListTableProps<Row, K extends string> {
   renderExpanded?: (row: Row) => React.ReactNode;
   /** The chevron's label, e.g. `Show tanks for REQ-1115`. */
   expandLabel?: (row: Row, open: boolean) => string;
+  /**
+   * MERGED CELLS (Pricing, Yash 2026-12-16) — rows that are one record shown
+   * twice (Pricing's Both mode) print their shared cells once. Returns how
+   * many rows a cell spans: 0 leaves it out (the row above spans it), 1 or
+   * undefined is an ordinary cell. A spanning cell is centred and ruled off.
+   */
+  cellSpan?: (row: Row, key: K) => number | undefined;
 }
 
 export function ListTable<Row, K extends string>({
@@ -212,6 +219,7 @@ export function ListTable<Row, K extends string>({
   showColumnFilters = false,
   renderExpanded,
   expandLabel,
+  cellSpan,
   alignTop = false,
   topBar,
 }: ListTableProps<Row, K>) {
@@ -585,11 +593,16 @@ export function ListTable<Row, K extends string>({
                   />
                 </TableCell>
               )}
-              {visible.map((col, ci) => (
+              {visible.map((col, ci) => {
+                const rows = cellSpan?.(node.row, col.key);
+                if (rows === 0) return null;
+                return (
                 <TableCell
                   key={col.key}
+                  rowSpan={rows && rows > 1 ? rows : undefined}
                   className={cn(
                     "px-3",
+                    rows && rows > 1 && "border-r border-border align-middle",
                     alignTop && "align-top py-3",
                     /* THE RAIL STARTS ON THE OPEN PARENT'S FIRST CELL. */
                     ci === 0 && !selectable && expanded.has(node.id) && "relative before:pointer-events-none before:absolute before:inset-y-0 before:left-0 before:w-0.5 before:bg-status-success/70",
@@ -639,7 +652,8 @@ export function ListTable<Row, K extends string>({
                     )}
                   </span>
                 </TableCell>
-              ))}
+                );
+              })}
               
             </TableRow>
             {expandable && expanded.has(node.id) && (

@@ -95,8 +95,8 @@ export function BulkRulesScreen() {
   const [rerun, setRerun] = React.useState<Rule | null>(null);
   const lock = runningRule(bulk.rules);
   const next = React.useMemo(
-    () => (rerun ? previewRule(rerun, bulk.rows, bulk.entityMap, adjustedBy(rerun)) : null),
-    [rerun, bulk.rows, bulk.entityMap]
+    () => (rerun ? previewRule(rerun, bulk.rowsOf(rerun.source), bulk.entityMap, adjustedBy(rerun)) : null),
+    [rerun, bulk.rowsOf, bulk.entityMap]
   );
   const text = (r: Rule, key: RKey): string => {
     const run = lastRun(r);
@@ -227,7 +227,7 @@ export function BulkRulesScreen() {
             <AlertDialogAction
               onClick={() => {
                 if (!rerun) return;
-                runAgain(rerun.id, bulk.rows, bulk.entityMap);
+                runAgain(rerun.id, bulk.rowsOf(rerun.source), bulk.entityMap);
                 toast.success(`${rerun.name} running`);
               }}
             >

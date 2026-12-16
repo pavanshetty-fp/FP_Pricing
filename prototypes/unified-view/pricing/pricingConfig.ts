@@ -17,8 +17,8 @@ import { CUSTOMERS, categoryOf, cityOf, stateOf, type ShipTo } from "./seed";
   PRICING CONFIGURATION — SHIP-TO AND CUSTOMER (Yash, 2026-11-17). The
   production Configuration table's columns (screenshots, 2026-11-17), read
   off the change log's rows so an edit here shows in the log and the log's
-  undo shows here. First party only for now; the Mode switch (first party ·
-  third party) comes later.
+  undo shows here. The Mode switch (First party · 3PL · Both) came with
+  Vendor pricing (2026-12-16) — see vendorPricing.ts.
 */
 
 /** The hubs a customer can price from — markets' hubs and the terminals. */
@@ -151,6 +151,8 @@ export function customerPricing(rows: ConfigRow[], own: Record<string, ConfigRow
 export function historyOf(changes: ChangeRecord[], target: PricingTarget): ChangeRecord[] {
   return changes
     .filter((c) => c.status !== "canceled")
+    /* A 3PL record's history is its own channel's (Vendor pricing, 2026-12-16). */
+    .filter((c) => (c.channel === "3pl") === (target.channel === "3pl") || c.source === "setup" || !!c.external)
     .filter((c) =>
       target.kind === "row"
         ? c.lines.some((l) => l.shiptoId === target.shiptoId) || c.edits.some((e) => e.rowIds.some((id) => id.startsWith(`${target.shiptoId}~`)))
@@ -161,8 +163,8 @@ export function historyOf(changes: ChangeRecord[], target: PricingTarget): Chang
 
 /** What a pricing sheet is open on. */
 export type PricingTarget =
-  | { kind: "row"; rowId: string; shiptoId: string }
-  | { kind: "customer"; customerId: string };
+  | { kind: "row"; rowId: string; shiptoId: string; channel?: "3pl" }
+  | { kind: "customer"; customerId: string; channel?: "3pl" };
 
 export const targetName = (t: PricingTarget, rowOf: (id: string) => ConfigRow | undefined) => {
   if (t.kind === "customer") return customerOf(t.customerId).name;

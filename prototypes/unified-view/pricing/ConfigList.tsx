@@ -65,7 +65,7 @@ export interface ConfigListProps<T, K extends string> {
   /** Alerts shown before the unconfigured one — a bulk rule's run, a
    *  deactivated market still in use. `facet` narrows the list to it. */
   leadAlerts?: (BannerAlert & { facet?: string })[];
-  /** Saved views the list opens with — Ship-to: Nearest market (Yash, 2026-12-02). */
+  /** Saved views the list opens with. The Ship-to Nearest market view was removed (Yash, 2026-12-16). */
   views?: { id: string; name: string; facets: string[] }[];
   /** The list's create act — Ship-to: Add ship-to (Yash, 2026-12-02). */
   cta?: { label: string; onCreate: () => void };

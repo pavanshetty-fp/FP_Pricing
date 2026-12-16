@@ -393,7 +393,6 @@ export function ShiptoPricingScreen() {
             facet: `market:${name}`,
           })),
         ]}
-        views={[{ id: "nearest-market", name: "Nearest market", facets: [`marketVia:${VIA_FACET.system}`] }]}
         cta={{ label: "Add ship-to", onCreate: () => (bulkLock ? toast.warning(lockMessage(bulkLock.name)) : setAdding(true)) }}
         configured={(r) => r.configured}
         nameOf={(r) => `${productOf(r.productId).name} at ${shiptoOf(r.shiptoId).name}`}

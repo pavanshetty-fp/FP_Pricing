@@ -191,6 +191,7 @@ _Record each decision with its date and who made it._
 - Open (Pavan) — Price notices: do FPDS rules govern the email itself? (The preview stays in the 340px right column with an expand — Yash, 2026-12-15: no need to widen it.)
 - 2026-12-15 · Yash — **Date and time fields.** A date is the simple date picker (presets, calendar, typed date). A time beside it is a list of the half hours that also takes a time typed in ("4:10 PM"). First used on Tax holidays. Pricing's own decision — to raise with Pavan as a DS rule (it is not in FPDS).
 - 2026-12-15 · Yash — **Tax holidays (Phase 1).** Built from the Tax holidays PRD on the tax sheet after Rate calculation, also while a tax is being created (held until it is created). Added and edited in a dialog, not a nested sheet: the save waits on the date and overlap checks. Several states picked at once make one row each. No time zone on screen.
+- 2026-12-16 · Yash — **No Nearest market view on Ship-to.** The Ship-to list opens on Table view only; the saved "Nearest market" view is removed. Market source stays as a filter.
 - Open (Yash) — Customer & ship-to still counts Pricing setup changes as inherited (`customerShipto.ts`, the 2026-11-16 decision above); the Activity feed counts them as assigned. Pick one.
 - Open (PM) — Which Insights version to keep.
 - Open (Yash) — v2's "Reset to customer pricing" on a ship-to's pricing is not built yet.

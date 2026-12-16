@@ -1,867 +1,896 @@
 {
- "about": "The misses log — every time Pavan has to point out something that should already have been right (or Claude breaks something). Claude adds an entry the moment it happens. `npm run eval` reads this file: it counts misses per week, shows how many are guarded by a script, and lists the guards still to build. Goal: the weekly count falls to 0. `npm run misses` regenerates misses.md from this file.",
- "patterns": {
-  "stale-rule": "A written rule or old note won over Pavan's newer instruction",
-  "by-block": "Applied to the code block being edited, not to everything the user sees on that screen/stage",
-  "one-case": "Verified one case only (one row, one order, one stage, one theme)",
-  "partial-unify": "Unified some parts of a unit (position, colour) but not all (anatomy, spacing)",
-  "edges": "Didn't look at the edges — last rows, card rims, repeated values, empty states",
-  "unsafe-edit": "A scripted edit or tool run that damaged files",
-  "unchecked-output": "A sweep or generated output assumed correct without checking the result",
-  "generic-over-existing": "Reached for a generic component instead of the closest pattern already in the app",
-  "no-guard": "No guard against an impossible value or state"
- },
- "checkStatus": {
-  "built": "A script in `npm run eval` guards it — the id is a check name",
-  "proposed": "A script could guard it; not built yet (shows as open in the eval)",
-  "manual": "Needs eyes — the Level 5 rubric / screenshots",
-  "process": "Not a product defect; guarded by a working rule in memory"
- },
- "misses": [
-  {
-   "id": "M-001",
-   "date": "2026-10-25",
-   "title": "Alert banner placed above the toolbar in every module",
-   "where": "All lists",
-   "foundBy": "pavan",
-   "pattern": "stale-rule",
-   "why": "Asked to match 3PL, I followed the 2026-10-11 written rule (above the toolbar) instead of the screen he pointed to.",
-   "check": {
-    "id": "banner-position",
-    "status": "built"
-   }
-  },
-  {
-   "id": "M-002",
-   "date": "2026-10-25",
-   "title": "Banner and its pills used opacity fills; banner too blue",
-   "where": "AlertBanner",
-   "foundBy": "pavan",
-   "pattern": "partial-unify",
-   "why": "Reused the soft /10 alpha recipe without checking it against his solid-fill rule from the board lanes.",
-   "check": {
-    "id": "alpha-fill",
-    "status": "built"
-   }
-  },
-  {
-   "id": "M-003",
-   "date": "2026-10-26",
-   "title": "\"Needs action\" alert had a different structure from the other alerts",
-   "where": "CP Orders banner",
-   "foundBy": "pavan",
-   "pattern": "partial-unify",
-   "why": "Unified the banner's position and colour, not each alert's anatomy.",
-   "check": {
-    "id": "banner-anatomy",
-    "status": "built"
-   }
-  },
-  {
-   "id": "M-004",
-   "date": "2026-10-26",
-   "title": "US English sweep missed \"fulfilment\"",
-   "where": "3PL + CP order sheets, docs",
-   "foundBy": "pavan",
-   "pattern": "unchecked-output",
-   "why": "The replace list matched `fulfil` with word boundaries, not `fulfilment`; the result was never grepped for leftovers.",
-   "check": {
-    "id": "us-spelling",
-    "status": "built"
-   }
-  },
-  {
-   "id": "M-005",
-   "date": "2026-10-26",
-   "title": "Left-align sweep left the Qty and Top off headers centred",
-   "where": "3PL DO lines table + 36 headers elsewhere",
-   "foundBy": "pavan",
-   "pattern": "by-block",
-   "why": "Removed text-right but added no text-left; a bare <th> centres. Checked cells, not headers.",
-   "check": {
-    "id": "th-align",
-    "status": "built"
-   }
-  },
-  {
-   "id": "M-006",
-   "date": "2026-10-23",
-   "title": "Text size widened boxes",
-   "where": "Accessibility panel",
-   "foundBy": "pavan",
-   "pattern": "stale-rule",
-   "why": "Kept the earlier 'widen only if cut' behaviour instead of confirming 'only the text grows'.",
-   "check": {
-    "id": "a11y-text-only",
-    "status": "manual"
-   }
-  },
-  {
-   "id": "M-007",
-   "date": "2026-10-23",
-   "title": "Stage-track jump failed on saved orders",
-   "where": "3PL order sheet",
-   "foundBy": "claude",
-   "pattern": "one-case",
-   "why": "Wired only the create view's section names; saved orders name them differently. Caught in verification.",
-   "check": {
-    "id": "stage-jump",
-    "status": "manual"
-   }
-  },
-  {
-   "id": "M-008",
-   "date": "2026-10-24",
-   "title": "Registry committed (22 MB) with install links that never worked",
-   "where": "public/r, docs/fpds/README.md",
-   "foundBy": "claude",
-   "pattern": "unchecked-output",
-   "why": "Generated install URLs without checking the real remote or whether the repo is public.",
-   "check": {
-    "id": "registry-links",
-    "status": "built"
-   }
-  },
-  {
-   "id": "M-009",
-   "date": "2026-10-25",
-   "title": "1,100 lines of src/index.css deleted by a cleanup script",
-   "where": "src/index.css",
-   "foundBy": "claude",
-   "pattern": "unsafe-edit",
-   "why": "A re.S pattern ending in .* ran to the end of the file; the dev server kept old CSS so the preview looked fine; no git diff --stat.",
-   "check": {
-    "id": "css-tokens",
-    "status": "built"
-   }
-  },
-  {
-   "id": "M-010",
-   "date": "2026-10-25",
-   "title": "Whole board file reformatted by Prettier",
-   "where": "BrokerBoard.tsx",
-   "foundBy": "claude",
-   "pattern": "unsafe-edit",
-   "why": "Ran a formatter the repo doesn't use.",
-   "check": {
-    "id": "no-formatter",
-    "status": "process"
-   }
-  },
-  {
-   "id": "M-011",
-   "date": "2026-10-25",
-   "title": "Board view bar detached while the table's was attached",
-   "where": "Every board",
-   "foundBy": "pavan",
-   "pattern": "partial-unify",
-   "why": "Never compared the two units of one family side by side.",
-   "check": {
-    "id": "view-bar-attached",
-    "status": "manual"
-   }
-  },
-  {
-   "id": "M-012",
-   "date": "2026-10-25",
-   "title": "Toolbar spacing 20px between date and view switch vs 12px elsewhere",
-   "where": "Every list toolbar",
-   "foundBy": "pavan",
-   "pattern": "partial-unify",
-   "why": "Never measured the toolbar's gaps as one set.",
-   "check": {
-    "id": "toolbar-gaps",
-    "status": "built"
-   }
-  },
-  {
-   "id": "M-013",
-   "date": "2026-10-26",
-   "title": "On fulfillment could show 1052%",
-   "where": "3PL + CP lines tables",
-   "foundBy": "pavan",
-   "pattern": "no-guard",
-   "why": "The 2026-10-22 'not capped' decision was built without asking whether an impossible order should be enterable.",
-   "check": {
-    "id": "capGal",
-    "status": "process"
-   }
-  },
-  {
-   "id": "M-014",
-   "date": "2026-10-26",
-   "title": "Qty column cramped, 'gal' suffix floating mid-cell",
-   "where": "3PL DO lines table",
-   "foundBy": "pavan",
-   "pattern": "edges",
-   "why": "Adding the readings columns didn't trigger a re-check of widths.",
-   "check": {
-    "id": "column-widths",
-    "status": "manual"
-   }
-  },
-  {
-   "id": "M-015",
-   "date": "2026-10-26",
-   "title": "Multi-select of assets lost on filled rows",
-   "where": "3PL DO asset picker (and 6 other row pickers)",
-   "foundBy": "pavan",
-   "pattern": "one-case",
-   "why": "The multi-pick rule was applied only to blank rows; my test used a blank row.",
-   "check": {
-    "id": "multipick-any-row",
-    "status": "built"
-   }
-  },
-  {
-   "id": "M-016",
-   "date": "2026-10-26",
-   "title": "Duplicate asset names in the picker",
-   "where": "Sample data, Bray North Yard",
-   "foundBy": "claude",
-   "pattern": "edges",
-   "why": "Data issue surfaced only when the list was filtered.",
-   "check": {
-    "id": "unique-options",
-    "status": "built"
-   }
-  },
-  {
-   "id": "M-017",
-   "date": "2026-10-26",
-   "title": "Pricing Total row drew a double stroke",
-   "where": "3PL pricing card",
-   "foundBy": "pavan",
-   "pattern": "edges",
-   "why": "border-y on the last row stacked on the card rim; never inspected the bottom edge.",
-   "check": {
-    "id": "double-stroke",
-    "status": "built"
-   }
-  },
-  {
-   "id": "M-018",
-   "date": "2026-10-26",
-   "title": "\"Delivered\" shown twice (input + its own figure)",
-   "where": "3PL pricing",
-   "foundBy": "pavan",
-   "pattern": "edges",
-   "why": "Older pattern never read critically while working on the same unit.",
-   "check": {
-    "id": "repeated-value",
-    "status": "manual"
-   }
-  },
-  {
-   "id": "M-019",
-   "date": "2026-10-26",
-   "title": "Two highlighted cards on one sheet",
-   "where": "CP order sheet, CP action sheet",
-   "foundBy": "pavan",
-   "pattern": "generic-over-existing",
-   "why": "No rule existed; the highlighted card was reused for any rail card.",
-   "check": {
-    "id": "sheets",
-    "status": "built"
-   }
-  },
-  {
-   "id": "M-020",
-   "date": "2026-10-26",
-   "title": "Read-view heading applied to some units only (Vendor stayed 16px)",
-   "where": "3PL order sheet, Assigned",
-   "foundBy": "pavan",
-   "pattern": "by-block",
-   "why": "Changed headings inside the read-only block; Vendor lives outside it.",
-   "check": {
-    "id": "read-head",
-    "status": "built"
-   }
-  },
-  {
-   "id": "M-021",
-   "date": "2026-10-26",
-   "title": "Gap between Load order and Pricing — three rounds",
-   "where": "3PL order sheet",
-   "foundBy": "pavan",
-   "pattern": "one-case",
-   "why": "The gap comes from the rail's height, which changes by stage; tested one stage each time, and the first fix changed something not asked for.",
-   "check": {
-    "id": "rail-form-align",
-    "status": "manual"
-   }
-  },
-  {
-   "id": "M-022",
-   "date": "2026-10-26",
-   "title": "Vendor picker built as segmented tabs, not the saved-views tabs",
-   "where": "3PL pricing",
-   "foundBy": "pavan",
-   "pattern": "generic-over-existing",
-   "why": "Picked a generic component over the closest existing pattern.",
-   "check": {
-    "id": "closest-pattern",
-    "status": "process"
-   }
-  },
-  {
-   "id": "M-023",
-   "date": "2026-10-26",
-   "title": "Read-only card headers too loud",
-   "where": "All rail cards",
-   "foundBy": "pavan",
-   "pattern": "partial-unify",
-   "why": "Visual weight never compared against the one card that should lead.",
-   "check": {
-    "id": "rail-weight",
-    "status": "manual"
-   }
-  },
-  {
-   "id": "M-024",
-   "date": "2026-10-26",
-   "title": "Stray draft autosaved while testing the CP create form",
-   "where": "CP Orders",
-   "foundBy": "claude",
-   "pattern": "unsafe-edit",
-   "why": "Opened a create form to inspect it; autosave made a draft.",
-   "check": {
-    "id": "test-hygiene",
-    "status": "process"
-   }
-  },
-  {
-   "id": "M-025",
-   "date": "2026-10-27",
-   "title": "\"Pending: Vendor not selected\" truncated on the narrower cards",
-   "where": "3PL board, Orders lane",
-   "foundBy": "pavan",
-   "pattern": "edges",
-   "why": "Narrowed the lanes to 340px without re-checking the longest footer text on every lane.",
-   "check": {
-    "id": "card-footer-fit",
-    "status": "manual"
-   }
-  },
-  {
-   "id": "M-026",
-   "date": "2026-10-28",
-   "title": "V4 Completed date styled unlike the Orders schedule line, truncated; Assigned had no date",
-   "where": "3PL board, Version 4",
-   "foundBy": "pavan",
-   "pattern": "partial-unify",
-   "why": "Restyled the schedule unit only, not the Completed on unit that plays the same role in later lanes; never checked every lane for a date.",
-   "check": {
-    "id": "card-date-every-lane",
-    "status": "manual"
-   }
-  },
-  {
-   "id": "M-027",
-   "date": "2026-10-28",
-   "title": "Fill contrast slider skipped board fills: lane titles, count bubbles, code discs, dark buttons/fields",
-   "where": "Accessibility panel → every board and toolbar",
-   "foundBy": "pavan",
-   "pattern": "partial-unify",
-   "why": "New fill tokens (lane soft/vivid titles, lane count, pastels, field fill) were added without WCAG/max values or a place in a11y.ts BACKGROUND; never swept the page for fills that stay put at 100%.",
-   "check": {
-    "id": "fill-contrast-sweep",
-    "status": "manual"
-   }
-  },
-  {
-   "id": "M-028",
-   "date": "2026-10-28",
-   "title": "V1/V1.1 vendor kept the building icon after the handshake change",
-   "where": "3PL board, Versions 1 and 1.1",
-   "foundBy": "pavan",
-   "pattern": "partial-unify",
-   "why": "Swapped the vendor icon to a handshake on V2–V4 only; the V1 label helper kept the old icon.",
-   "check": {
-    "id": "vendor-icon-every-version",
-    "status": "manual"
-   }
-  },
-  {
-   "id": "M-029",
-   "date": "2026-10-29",
-   "title": "Tabbed asset dropdown resized and jumped when switching tabs",
-   "where": "3PL order sheet → Delivery Order → Asset picker",
-   "foundBy": "pavan",
-   "pattern": "edges",
-   "why": "Added tabs without fixing the popover height; a list that grows and shrinks per tab moves the dropdown (and can flip it).",
-   "check": {
-    "id": "tabbed-dropdown-fixed-height",
-    "status": "manual"
-   }
-  },
-  {
-   "id": "M-030",
-   "date": "2026-10-29",
-   "title": "Load Order Terminal said \"No options\" for lubes and propane — sample data ran out again",
-   "where": "3PL order sheet → Load Order",
-   "foundBy": "pavan",
-   "pattern": "edges",
-   "why": "Seeded loading accounts for fuel only; never checked every product (or every picker) had something to pick. Second time in a day after the empty asset tabs.",
-   "check": {
-    "id": "no-empty-options",
-    "status": "built"
-   }
-  },
-  {
-   "id": "M-031",
-   "date": "2026-10-29",
-   "title": "Asked to move the Tags tick next to the text; changed the fee Type (\"tax\") picker instead",
-   "where": "3PL order sheet → Basic Details → Tags",
-   "foundBy": "pavan",
-   "pattern": "one-case",
-   "why": "Read \"tag\" as \"tax\" and never found a tax picker with a tick to confirm the guess; fixed only the table picker, not the shared dropdown row (CommandItem) every picker uses.",
-   "check": {
-    "id": "tick-after-name",
-    "status": "manual"
-   }
-  },
-  {
-   "id": "M-032",
-   "date": "2026-10-29",
-   "title": "Preferred-time labels stayed stuck to the thicker bar",
-   "where": "Order sheet → Delivery window & preferred time",
-   "foundBy": "pavan",
-   "pattern": "partial-unify",
-   "why": "Thickened the bar and moved the read-only label's offset, but not the pressable label (the one every editable sheet shows); never measured the gap after.",
-   "check": {
-    "id": "preferred-label-gap",
-    "status": "manual"
-   }
-  },
-  {
-   "id": "M-033",
-   "date": "2026-10-29",
-   "title": "Said every dropdown had the tick column; Customer/ShipTo/Order Type/POC (Combobox) still had the tick on the left",
-   "where": "Order sheet → every Combobox",
-   "foundBy": "claude",
-   "pattern": "partial-unify",
-   "why": "Changed CommandItem and the table pickers, then claimed Combobox matched without opening one — it draws its own rows.",
-   "check": {
-    "id": "tick-column-every-picker",
-    "status": "manual"
-   }
-  },
-  {
-   "id": "M-034",
-   "date": "2026-10-29",
-   "title": "List view picked row used the brand-orange selection tint; the board's cards never use it",
-   "where": "3PL V3 → List view → left pane",
-   "foundBy": "pavan",
-   "pattern": "generic-over-existing",
-   "why": "Reached for --fp-row-selected (a ticked table row) instead of the card's own states; a picked card is the card pressed, not a ticked row.",
-   "check": {
-    "id": "picked-card-uses-card-states",
-    "status": "manual"
-   }
-  },
-  {
-   "id": "M-035",
-   "date": "2026-10-29",
-   "title": "List view drew the order type as a word pill; the board card shows the coloured initial (CodeDisc)",
-   "where": "List view rows (3PL, Sales, Service)",
-   "foundBy": "pavan",
-   "pattern": "generic-over-existing",
-   "why": "Took the table's Type pill instead of the card the rows were built from; the rows are the card's content, so its parts come with them.",
-   "check": {
-    "id": "one-fact-one-form",
-    "status": "manual"
-   }
-  },
-  {
-   "id": "M-036",
-   "date": "2026-10-29",
-   "title": "Quoting orders with quotes in said \"Vendor not selected\"; the step depends on invites sent / quotes in",
-   "where": "3PL board cards + List view rows (Orders lane)",
-   "foundBy": "pavan",
-   "pattern": "one-case",
-   "why": "One label for every vendor-less order; only the Draft-with-no-invites case was ever looked at.",
-   "check": {
-    "id": "pending-step-per-state",
-    "status": "manual"
-   }
-  },
-  {
-   "id": "M-037",
-   "date": "2026-10-29",
-   "title": "List view kept the Pricing totals bar while the rail's summary card was already on screen",
-   "where": "3PL List view (docked order sheet)",
-   "foundBy": "pavan",
-   "pattern": "one-case",
-   "why": "The bar was tuned for the slide-in sheet only; docking changed what is on screen and the bar was not re-checked against the 'never both summaries' rule.",
-   "check": {
-    "id": "one-summary-on-screen",
-    "status": "manual"
-   }
-  },
-  {
-   "id": "M-038",
-   "date": "2026-11-02",
-   "title": "Archiving board V2 brought the view bar back; the tools-beside-the-switch layout had been decided",
-   "where": "Every list with a table or board (3PL first)",
-   "foundBy": "pavan",
-   "pattern": "stale-rule",
-   "why": "Treated the tools-beside layout as part of the archived V2 trial instead of a separate decision; the decision was never written down as a rule, so the default (bar) came back.",
-   "check": {
-    "id": "view-tools-beside",
-    "status": "manual"
-   }
-  },
-  {
-   "id": "M-039",
-   "date": "2026-11-02",
-   "title": "Asset 360's three views used the small SheetTable under a search/filter bar — no sorting, moving, resizing, column search, row open; rows capped at 25",
-   "where": "Master Data › Assets › Asset 360",
-   "foundBy": "claude",
-   "pattern": "generic-over-existing",
-   "why": "Reached for the record sheet's related-records table instead of the list's full table unit, though the views had become filterable lists.",
-   "check": {
-    "id": "filterable-table-unit",
-    "status": "built"
-   }
-  },
-  {
-   "id": "M-040",
-   "date": "2026-11-02",
-   "title": "Table unit shrank to its three rows — the frame must stay full height with pagination at its foot",
-   "where": "Master Data › Assets › Asset 360",
-   "foundBy": "pavan",
-   "pattern": "edges",
-   "why": "Sized the table to its rows; the full-unit rule (frame fills, pagination below) was only true of list pages, not written for tables inside sheets.",
-   "check": {
-    "id": "full-table-unit",
-    "status": "built"
-   }
-  },
-  {
-   "id": "M-041",
-   "date": "2026-11-02",
-   "title": "Read-only Asset 360 sheet kept the footer rule and a Confirm button with nothing to confirm",
-   "where": "Master Data › Assets › Asset 360",
-   "foundBy": "pavan",
-   "pattern": "stale-rule",
-   "why": "RecordSheet always drew its footer; the sheet's submit only closed it.",
-   "check": {
-    "id": "read-sheet-footer",
-    "status": "built"
-   }
-  },
-  {
-   "id": "M-042",
-   "date": "2026-11-02",
-   "title": "Documents drawn as an Attached/Pending status pill instead of the documents cell",
-   "where": "Master Data › Assets › Asset 360 movement orders",
-   "foundBy": "claude",
-   "pattern": "generic-over-existing",
-   "why": "Copied the reference's wording instead of the documents unit the app already has (icon + count + breakdown).",
-   "check": {
-    "id": "documents-as-status",
-    "status": "built"
-   }
-  },
-  {
-   "id": "M-043",
-   "date": "2026-11-02",
-   "title": "Asset 360 tables: a Status filter on a value with no column (journey), a blank Status on half the log, a Type filter emptying tabs it does not apply to, and a second date-time format",
-   "where": "Master Data › Assets › Asset 360",
-   "foundBy": "claude",
-   "pattern": "partial-unify",
-   "why": "Built the global filter and the log from the data, not from what each table shows; did not copy the board card's date-time format.",
-   "check": {
-    "id": "manual",
-    "status": "manual"
-   }
-  },
-  {
-   "id": "M-044",
-   "date": "2026-11-03",
-   "title": "Asset journey said the same thing twice (\"Received into the fleet at Irving Hub · New unit received\"), and the lifeline bars had outlines",
-   "where": "Master Data › Assets › Asset 360 › Asset journey",
-   "foundBy": "pavan",
-   "pattern": "generic-over-existing",
-   "why": "Printed the data's note next to a title built from the same fact, without reading the line as a whole; the log also added audit rows for invoices and moves that already had their own rows.",
-   "check": {
-    "id": "repeated-copy",
-    "status": "built"
-   }
-  },
-  {
-   "id": "M-045",
-   "date": "2026-11-10",
-   "title": "Dark theme swimlanes invisible — the darker lane colour landed on the board's own ground (#1e222a on #1d222a); the lane hover (#232831) then darkened it back onto the board",
-   "where": "Every board (BoardV2) and the list view's lane, dark theme",
-   "foundBy": "pavan",
-   "pattern": "one-case",
-   "why": "Derived the new lane colour from two tokens and checked dark only against the cards, not against the board ground it sits on; reported dark as fine.",
-   "check": {
-    "id": "review",
-    "status": "manual"
-   }
-  },
-  {
-   "id": "M-046",
-   "date": "2026-11-10",
-   "title": "List Settings sheet: no line under the tabs, and 40px between the tabs and their content",
-   "where": "3PL Delivery Orders › Settings sheet",
-   "foundBy": "pavan",
-   "pattern": "generic-over-existing",
-   "why": "Built the tabs from the bare TabsList instead of copying the tabbed view already in the system (Master Data 360: tabs on a border-b row, content mt-4), and placed tabs and content as two sheet-body children so the 40px section gap fell between them.",
-   "check": {
-    "id": "review",
-    "status": "manual"
-   }
-  },
-  {
-   "id": "M-047",
-   "date": "2026-11-10",
-   "title": "Top of Create Order and the ends of the views row's rule cut off on 3PL Delivery Orders",
-   "where": "3PL Delivery Orders › views row (after the collapse-header fold)",
-   "foundBy": "pavan",
-   "pattern": "edges",
-   "why": "Wrapped the views bar in an overflow-hidden box for the fold without noticing the bar bleeds 16px past the body inset (-mx-4 -mt-4); verified the fold opened and closed, not that the open state still matched the page before.",
-   "check": {
-    "id": "clip-check",
-    "status": "process"
-   }
-  },
-  {
-   "id": "M-048",
-   "date": "2026-11-10",
-   "title": "Collapsed header left a 16px strip of the views row (tabs, top of Create Order) showing above the search row",
-   "where": "3PL Delivery Orders › collapse-header fold",
-   "foundBy": "pavan",
-   "pattern": "one-case",
-   "why": "The M-047 fix padded the fold's clip box to take the bar's bleed; the pad stayed when folded, so 16px of the bar still showed. Verified the open state after the fix but not the folded one, and the clip check skipped hidden content instead of checking it showed nothing.",
-   "check": {
-    "id": "clip-check",
-    "status": "process"
-   }
-  },
-  {
-   "id": "M-049",
-   "date": "2026-11-12",
-   "title": "Accessibility panel: Fill contrast didn't reach the swimlanes, Component width didn't widen board lanes, Text size skipped titles and px-sized labels",
-   "where": "Accessibility panel › every board and list",
-   "foundBy": "pavan",
-   "pattern": "no-guard",
-   "why": "The new lane colour (--fp-lane-ground) wasn't added to a11y.ts's lists (the rule was in memory); BoardV2's fitted lane width ignored --fp-lane-k; the text scale covered xs–lg tokens only, not text-xl+ or text-[Npx].",
-   "check": {
-    "id": "a11y-token-reach",
-    "status": "built"
-   }
-  },
-  {
-   "id": "M-050",
-   "date": "2026-11-13",
-   "title": "3PL list head (views as tabs on top, Settings + collapse chevron, head fold) never reached the other lists",
-   "where": "Every list › Sales, Service, 3PL Recurring + Directory, Master Data, Customer Portal",
-   "foundBy": "pavan",
-   "pattern": "partial-unify",
-   "why": "Built inside BrokerOrdersScreen as a trial (layout '2', inline fold markup) instead of as a shared part; nothing told the other lists it existed. Now one shared HeadFold.tsx (useHeadFold, HeadFold, displayViewsFor) used by every list.",
-   "check": {
-    "id": "list-head-reach",
-    "status": "manual"
-   }
-  },
-  {
-   "id": "M-051",
-   "date": "2026-11-13",
-   "title": "Directory record sheets (Vendor, Customer, Product, Rental Asset) have no right rail: history is a header icon, not the shared Activity card",
-   "where": "3PL › Directory › every record sheet",
-   "foundBy": "pavan",
-   "pattern": "partial-unify",
-   "why": "Built 2026-09-07, before the one-summary-one-activity rule (2026-10-07); never moved onto the rail when the rule came in.",
-   "check": {
-    "id": "sheet-rail-activity",
-    "status": "manual"
-   }
-  },
-  {
-   "id": "M-052",
-   "date": "2026-11-13",
-   "title": "Archive / Restore actions built on Directory and Master Data records without being asked",
-   "where": "3PL › Directory sheets + bulk bar; Master Data Customer, Ship-to, Asset 360",
-   "foundBy": "pavan",
-   "pattern": "no-guard",
-   "why": "Added 2026-09-07 with the Directory module as an assumed record action; never requested. Removed 2026-11-13.",
-   "check": {
-    "id": "no-unrequested-actions",
-    "status": "manual"
-   }
-  },
-  {
-   "id": "M-053",
-   "date": "2026-11-13",
-   "title": "Banner V1 reported as 8px/8px while its top 4px was clipped by the content layer",
-   "where": "Sales › Orders › banner trial V1",
-   "foundBy": "pavan",
-   "pattern": "edges",
-   "why": "A negative top margin (20px) pulled the banner past the content layer's 16px padding into its overflow-hidden; I measured gaps but ran no clip check before reporting. Fixed with -mt-4 and a tighter header bottom pad.",
-   "check": {
-    "id": "clip-check",
-    "status": "process"
-   }
-  },
-  {
-   "id": "M-054",
-   "date": "2026-11-23",
-   "title": "Browser pane left on the archived V1 planner after a push run",
-   "where": "Shift planner V2 · FP_Prototype",
-   "foundBy": "pavan",
-   "pattern": "unchecked-output",
-   "why": "The push drill runs the suites on the merged bundle and the archived V1, and I reported without putting the pane back on shift-planner-ui2.html. Second time he has had to say it. Navigating the pane back is now the last step of the drill.",
-   "check": {
-    "id": "pane-ends-on-working-screen",
-    "status": "process"
-   }
-  },
-  {
-   "id": "M-055",
-   "date": "2026-11-24",
-   "title": "\\u2713 written as a raw escape in markup, overflowing the sort menu's tick box",
-   "where": "Shift planner V2 · sort dropdown",
-   "foundBy": "pavan",
-   "pattern": "unchecked-output",
-   "why": "I wrote the sort popup's static HTML through a Python heredoc and kept the \\\\u escapes. HTML has no \\\\u escape, so the tick rendered as six characters in a 14px box and ran into the label; a title attribute showed \\\\u2019 too. I never opened the menu after writing it. Guard added to the smoke sweep: any \\\\uXXXX left in rendered text or in a title / aria-label / placeholder now fails.",
-   "check": {
-    "id": "raw-escape-in-markup",
-    "status": "built"
-   }
-  },
-  {
-   "id": "M-056",
-   "date": "2026-11-25",
-   "title": "A new dropdown never shut, and laid its choices out in a row",
-   "where": "Shift planner V2 · the rig's three-dot menu on the readings bar",
-   "foundBy": "pavan",
-   "pattern": "unchecked-output",
-   "why": "I put the menu inside the readings bar, which carries .sp2-rig-foot span{display:inline-flex} for its reading pairs. That selector is more specific than the menu's own .sp2-rig-menu{display:none}, so the menu was never hidden and was laid out as an inline flex ROW — two symptoms from one selector. My own smoke step passed because it only read class names and element boxes, never the computed display. A control dropped into an existing container inherits that container's rules: read getComputedStyle on the new element, and assert display/visibility in the step, not just the class.",
-   "check": {
-    "id": "menu-shut-until-pressed",
-    "status": "built"
-   }
-  },
-  {
-   "id": "M-057",
-   "date": "2026-11-25",
-   "title": "Built a search box instead of using the design system's search field",
-   "where": "Shift planner V2 · the filter panel's search over the whole menu",
-   "foundBy": "pavan",
-   "pattern": "generic-over-existing",
-   "why": "Asked for a search bar in the filter panel, I wrote one from scratch — my own wrapper, my own borderless input, my own round clear button — while molecule.search-field already defines it and the same screen's head already draws it: Search glyph inside on the left, type=\"search\", the clear X only with a value, 320px, not stretched. The DS is the master file; a control that already exists is not a thing to design again. Before writing any control, look for the component in docs/fpds and for the nearest instance already in the file, and reuse its markup and classes. The same look showed the panel's own per-facet boxes had been shipped without their glyph.",
-   "check": {
-    "id": "ds-search-field-reused",
-    "status": "built"
-   }
-  },
-  {
-   "id": "M-058",
-   "date": "2026-12-02",
-   "title": "A dead CSS rule had been beating the live one, and I added to the live one",
-   "where": "Shift planner V2 · the order chips under the open rig",
-   "foundBy": "pavan",
-   "pattern": "unchecked-output",
-   "why": "I gave the chips unit a heading and set its spacing on .sp2-ln-stops, where the rule I was reading lived. The class was declared a second time further down the sheet — a leftover from a design with a label pushed to the end of the row — and being later it won: no wrapping, 12px gaps. My own measurement said 12px where I had written 6 and I read it as a flexbox quirk instead of asking who else was setting it. When a measured value disagrees with the rule you just wrote, grep the class across the whole file before explaining the difference away; a second declaration is the first thing to rule out.",
-   "check": {
-    "id": "unit-spacing-measured",
-    "status": "built"
-   }
-  },
-  {
-   "id": "M-059",
-   "date": "2026-12-02",
-   "title": "I reported a defect three times that was my own test harness run at the wrong window size",
-   "where": "Shift planner · the merged bundle's smoke run",
-   "foundBy": "claude",
-   "pattern": "unchecked-output",
-   "why": "The planner's suite has to run at 1512x950 — it is the first thing the suite says, and I set it faithfully for the single screen. For the merged bundle I navigated and ran without setting it, at whatever width the pane had reset to, and read the eight failures that came back as a property of the bundle. I reported them as a real defect at three pushes running, and once \"fixed\" them by crediting an unrelated bug I had just found. A failure that appears only in one of two ways of running the same code is a difference in how it was run until proven otherwise: make the two runs identical before describing the difference, and never attribute a fix without re-running the exact case that failed.",
-   "check": {
-    "id": "suite-window-size",
-    "status": "none"
-   }
-  },
-  {
-   "id": "M-060",
-   "date": "2026-12-02",
-   "title": "I changed what the column sorts by and silently took the driver grouping with it",
-   "where": "Shift planner V2 · the orders column",
-   "foundBy": "pavan",
-   "pattern": "by-block",
-   "why": "Choosing a rig now ranks the orders by match. The chosen rig's orders lead the column as a block with a head card, and that block was drawn only while the column was in the day's own order — a condition inside a function I never opened. From the first rig chosen, the grouping was gone for the rest of the session and Pavan had to ask twice what had happened to it. Before changing a mode the screen runs in (a sort, a view, a preset), grep for what reads that mode and look at every one; a feature gated on the old value disappears without an error.",
-   "check": {
-    "id": "driver-block-under-ranking",
-    "status": "built"
-   }
-  },
-  {
-   "id": "M-061",
-   "date": "2026-12-02",
-   "title": "I dressed the selected card in the brand wash instead of what the DS's own card does",
-   "where": "Shift planner V2 · the chosen rig card, the selected order card, the chosen group head",
-   "foundBy": "pavan",
-   "pattern": "generic-over-existing",
-   "why": "Selected meant --fp-selected and --fp-selected-border to me, and the token table does say \"you chose this\" — so every selected card in the planner was orange. The DS's own board card answers the narrower question: a card you have open is bg-fp-table-header with a border-fp-outline-2 rim, and the brand wash is for a ticked row or a chosen preset. The token table is the vocabulary, not the pattern: read how the DS's own component in that role is dressed before reaching for the token whose name matches.",
-   "check": {
-    "id": "selected-card-fill",
-    "status": "built"
-   }
-  },
-  {
-   "id": "M-062",
-   "date": "2026-12-03",
-   "title": "I invented an uppercase section heading and told Pavan it was the design system's",
-   "where": "Shift planner V2 · the order sheet and the crew sheet",
-   "foundBy": "pavan",
-   "pattern": "generic-over-existing",
-   "why": "Every read unit in the planner's sheets was headed in 11px letterspaced capitals, and I had said that was the DS's convention. It is not: nothing in the unified view is uppercase anywhere. A read unit's heading is `text-sm font-medium text-muted-foreground` — 14px, weight 500, muted, sentence case (UV RecordSheet READ_HEAD, BrokerOrderSheet 2026-10-26), a field label is 14/500 at full ink, a fact's label is 12/500 muted, and an editable table's column heading is 14/500 at full ink. Pavan had to open the unified view himself and tell me it was nowhere like that. Before claiming a type convention is the DS's, open the component that owns it in FP-DS-2026/src or prototypes/unified-view and read the class list; a convention remembered rather than read is a convention invented.",
-   "check": {
-    "id": "no-uppercase-headings",
-    "status": "built"
-   }
-  },
-  {
-   "id": "M-063",
-   "date": "2026-12-03",
-   "title": "I built lookalikes of the DS's sheet rail instead of copying the component",
-   "where": "Shift planner V2 · the order sheet's rail",
-   "foundBy": "pavan",
-   "pattern": "generic-over-existing",
-   "why": "Pavan: \"The designs for Shift Planner V2 are not as per the design system at all.\" Every part of the sheet's right column was something that LOOKED like the DS part and shared none of its values. SheetRail is `sticky top-0 max-h-(--rail-max) overflow-y-auto overscroll-contain`, capped at the scroller's height less its padding and never past the form beside it, with a wheel handler that stops the scroll chaining — mine was sticky and nothing else. SummaryCard's wash is `.bg-fp-highlight` (170deg, pastel-violet 55% → pastel-rose 30% at 28% → surface-1a at 60%) — mine was a 135deg gradient I mixed myself. ActivityCard's entry is a 28px ring carrying an icon for the kind of change, joined by a line down the marks — mine was a 9px dot. RailCard's band is px-4 py-2.5 with a 14px icon — mine was 9px 14px with no icon. RailRow is 14px both sides — mine was 13px. A card's rim is --fp-outline-1 and --border is a structural divider (DS side-sheet/parts.tsx says so in a comment) — I drew the divider weight round the card. And --accent-violet was never declared on the screen, so every accent ran on a #7c5cff fallback instead of the DS's #8b5cf6. When a screen reuses a DS part, open that component's file and copy its class list value by value before writing any CSS; eyeballing the shape reproduces the silhouette and none of the system.",
-   "check": {
-    "id": "sheet-rail-matches-ds",
-    "status": "built"
-   }
-  },
-  {
-   "id": "M-064",
-   "date": "2026-12-03",
-   "title": "The driver record was a 460px column of loose blocks, and the DS says 1200",
-   "where": "Shift planner V2 · the driver / HOS sheet",
-   "foundBy": "pavan",
-   "pattern": "generic-over-existing",
-   "why": "I had treated the driver sheet as \"not a record detail page\" and left it out of the DS pass; Pavan sent it straight back. It is a record — and DirectoryRecordSheet states the rule in its own comment: \"AN EXISTING RECORD IS DATA-INTENSIVE (Pavan, 2026-10-15 — 'cramped'): 1200 at least, fields three across\", with a rail carrying ActivityCard. Mine was 460px wide, its blocks headed by a bare label instead of a read unit, its duty log a stack of 11px divs, its compartments and its route hand-rolled row lists where the DS has a read-only table, and its day graph a fixed 392px SVG with 7px type. I also had not built SheetRail's `fill` path — Activity alone runs the rail's full height and scrolls inside its own card. Before deciding a sheet is not a record sheet, check whether the thing it shows is a record the system stores; if it is, it takes the record-sheet shell whatever its content looks like.",
-   "check": {
-    "id": "driver-is-a-record-sheet",
-    "status": "built"
-   }
-  },
-  {
-   "id": "M-065",
-   "date": "2026-12-03",
-   "title": "Three sheets kept their act in the scroll, so the one on a long sheet was 3,360px down",
-   "where": "Shift planner V2 · the recommendations, compartments and fleet-recommendations sheets",
-   "foundBy": "pavan",
-   "pattern": "generic-over-existing",
-   "why": "Pavan: \"the Apply CTA is on top. It ideally should be at the bottom in a separate bar altogether.\" Each of the three acting sheets ended its body with a `div` holding the button, so the act sat wherever the content happened to stop: 336px down a 950px sheet with 700px of white beneath it, and on the fleet sheet 3,360px down — the counter saying \"13 left to apply\" was unreachable while you were applying them. The DS's RecordSheet has a footer for this and states its classes: `flex shrink-0 flex-wrap items-center justify-between gap-3 border-t border-border py-4 fp-page-pad`, outside the scroller, with `footerAside` on the left and the acts on the right, and `noFooter` for a sheet with nothing to commit. I had built the sheet shell with a header and a body and no footer slot at all, so there was nowhere for an act to dock. When a sheet shell is built, build all three of the DS's parts — header, body, footer — even if the first sheet on it has nothing to put in the footer; the second one will.",
-   "check": {
-    "id": "sheet-act-is-a-docked-bar",
-    "status": "built"
-   }
-  }
- ]
+  "about": "The misses log — every time Pavan has to point out something that should already have been right (or Claude breaks something). Claude adds an entry the moment it happens. `npm run eval` reads this file: it counts misses per week, shows how many are guarded by a script, and lists the guards still to build. Goal: the weekly count falls to 0. `npm run misses` regenerates misses.md from this file.",
+  "patterns": {
+    "stale-rule": "A written rule or old note won over Pavan's newer instruction",
+    "by-block": "Applied to the code block being edited, not to everything the user sees on that screen/stage",
+    "one-case": "Verified one case only (one row, one order, one stage, one theme)",
+    "partial-unify": "Unified some parts of a unit (position, colour) but not all (anatomy, spacing)",
+    "edges": "Didn't look at the edges — last rows, card rims, repeated values, empty states",
+    "unsafe-edit": "A scripted edit or tool run that damaged files",
+    "unchecked-output": "A sweep or generated output assumed correct without checking the result",
+    "generic-over-existing": "Reached for a generic component instead of the closest pattern already in the app",
+    "no-guard": "No guard against an impossible value or state"
+  },
+  "checkStatus": {
+    "built": "A script in `npm run eval` guards it — the id is a check name",
+    "proposed": "A script could guard it; not built yet (shows as open in the eval)",
+    "manual": "Needs eyes — the Level 5 rubric / screenshots",
+    "process": "Not a product defect; guarded by a working rule in memory"
+  },
+  "misses": [
+    {
+      "id": "M-001",
+      "date": "2026-10-25",
+      "title": "Alert banner placed above the toolbar in every module",
+      "where": "All lists",
+      "foundBy": "pavan",
+      "pattern": "stale-rule",
+      "why": "Asked to match 3PL, I followed the 2026-10-11 written rule (above the toolbar) instead of the screen he pointed to.",
+      "check": {
+        "id": "banner-position",
+        "status": "built"
+      }
+    },
+    {
+      "id": "M-002",
+      "date": "2026-10-25",
+      "title": "Banner and its pills used opacity fills; banner too blue",
+      "where": "AlertBanner",
+      "foundBy": "pavan",
+      "pattern": "partial-unify",
+      "why": "Reused the soft /10 alpha recipe without checking it against his solid-fill rule from the board lanes.",
+      "check": {
+        "id": "alpha-fill",
+        "status": "built"
+      }
+    },
+    {
+      "id": "M-003",
+      "date": "2026-10-26",
+      "title": "\"Needs action\" alert had a different structure from the other alerts",
+      "where": "CP Orders banner",
+      "foundBy": "pavan",
+      "pattern": "partial-unify",
+      "why": "Unified the banner's position and colour, not each alert's anatomy.",
+      "check": {
+        "id": "banner-anatomy",
+        "status": "built"
+      }
+    },
+    {
+      "id": "M-004",
+      "date": "2026-10-26",
+      "title": "US English sweep missed \"fulfilment\"",
+      "where": "3PL + CP order sheets, docs",
+      "foundBy": "pavan",
+      "pattern": "unchecked-output",
+      "why": "The replace list matched `fulfil` with word boundaries, not `fulfilment`; the result was never grepped for leftovers.",
+      "check": {
+        "id": "us-spelling",
+        "status": "built"
+      }
+    },
+    {
+      "id": "M-005",
+      "date": "2026-10-26",
+      "title": "Left-align sweep left the Qty and Top off headers centred",
+      "where": "3PL DO lines table + 36 headers elsewhere",
+      "foundBy": "pavan",
+      "pattern": "by-block",
+      "why": "Removed text-right but added no text-left; a bare <th> centres. Checked cells, not headers.",
+      "check": {
+        "id": "th-align",
+        "status": "built"
+      }
+    },
+    {
+      "id": "M-006",
+      "date": "2026-10-23",
+      "title": "Text size widened boxes",
+      "where": "Accessibility panel",
+      "foundBy": "pavan",
+      "pattern": "stale-rule",
+      "why": "Kept the earlier 'widen only if cut' behaviour instead of confirming 'only the text grows'.",
+      "check": {
+        "id": "a11y-text-only",
+        "status": "manual"
+      }
+    },
+    {
+      "id": "M-007",
+      "date": "2026-10-23",
+      "title": "Stage-track jump failed on saved orders",
+      "where": "3PL order sheet",
+      "foundBy": "claude",
+      "pattern": "one-case",
+      "why": "Wired only the create view's section names; saved orders name them differently. Caught in verification.",
+      "check": {
+        "id": "stage-jump",
+        "status": "manual"
+      }
+    },
+    {
+      "id": "M-008",
+      "date": "2026-10-24",
+      "title": "Registry committed (22 MB) with install links that never worked",
+      "where": "public/r, docs/fpds/README.md",
+      "foundBy": "claude",
+      "pattern": "unchecked-output",
+      "why": "Generated install URLs without checking the real remote or whether the repo is public.",
+      "check": {
+        "id": "registry-links",
+        "status": "built"
+      }
+    },
+    {
+      "id": "M-009",
+      "date": "2026-10-25",
+      "title": "1,100 lines of src/index.css deleted by a cleanup script",
+      "where": "src/index.css",
+      "foundBy": "claude",
+      "pattern": "unsafe-edit",
+      "why": "A re.S pattern ending in .* ran to the end of the file; the dev server kept old CSS so the preview looked fine; no git diff --stat.",
+      "check": {
+        "id": "css-tokens",
+        "status": "built"
+      }
+    },
+    {
+      "id": "M-010",
+      "date": "2026-10-25",
+      "title": "Whole board file reformatted by Prettier",
+      "where": "BrokerBoard.tsx",
+      "foundBy": "claude",
+      "pattern": "unsafe-edit",
+      "why": "Ran a formatter the repo doesn't use.",
+      "check": {
+        "id": "no-formatter",
+        "status": "process"
+      }
+    },
+    {
+      "id": "M-011",
+      "date": "2026-10-25",
+      "title": "Board view bar detached while the table's was attached",
+      "where": "Every board",
+      "foundBy": "pavan",
+      "pattern": "partial-unify",
+      "why": "Never compared the two units of one family side by side.",
+      "check": {
+        "id": "view-bar-attached",
+        "status": "manual"
+      }
+    },
+    {
+      "id": "M-012",
+      "date": "2026-10-25",
+      "title": "Toolbar spacing 20px between date and view switch vs 12px elsewhere",
+      "where": "Every list toolbar",
+      "foundBy": "pavan",
+      "pattern": "partial-unify",
+      "why": "Never measured the toolbar's gaps as one set.",
+      "check": {
+        "id": "toolbar-gaps",
+        "status": "built"
+      }
+    },
+    {
+      "id": "M-013",
+      "date": "2026-10-26",
+      "title": "On fulfillment could show 1052%",
+      "where": "3PL + CP lines tables",
+      "foundBy": "pavan",
+      "pattern": "no-guard",
+      "why": "The 2026-10-22 'not capped' decision was built without asking whether an impossible order should be enterable.",
+      "check": {
+        "id": "capGal",
+        "status": "process"
+      }
+    },
+    {
+      "id": "M-014",
+      "date": "2026-10-26",
+      "title": "Qty column cramped, 'gal' suffix floating mid-cell",
+      "where": "3PL DO lines table",
+      "foundBy": "pavan",
+      "pattern": "edges",
+      "why": "Adding the readings columns didn't trigger a re-check of widths.",
+      "check": {
+        "id": "column-widths",
+        "status": "manual"
+      }
+    },
+    {
+      "id": "M-015",
+      "date": "2026-10-26",
+      "title": "Multi-select of assets lost on filled rows",
+      "where": "3PL DO asset picker (and 6 other row pickers)",
+      "foundBy": "pavan",
+      "pattern": "one-case",
+      "why": "The multi-pick rule was applied only to blank rows; my test used a blank row.",
+      "check": {
+        "id": "multipick-any-row",
+        "status": "built"
+      }
+    },
+    {
+      "id": "M-016",
+      "date": "2026-10-26",
+      "title": "Duplicate asset names in the picker",
+      "where": "Sample data, Bray North Yard",
+      "foundBy": "claude",
+      "pattern": "edges",
+      "why": "Data issue surfaced only when the list was filtered.",
+      "check": {
+        "id": "unique-options",
+        "status": "built"
+      }
+    },
+    {
+      "id": "M-017",
+      "date": "2026-10-26",
+      "title": "Pricing Total row drew a double stroke",
+      "where": "3PL pricing card",
+      "foundBy": "pavan",
+      "pattern": "edges",
+      "why": "border-y on the last row stacked on the card rim; never inspected the bottom edge.",
+      "check": {
+        "id": "double-stroke",
+        "status": "built"
+      }
+    },
+    {
+      "id": "M-018",
+      "date": "2026-10-26",
+      "title": "\"Delivered\" shown twice (input + its own figure)",
+      "where": "3PL pricing",
+      "foundBy": "pavan",
+      "pattern": "edges",
+      "why": "Older pattern never read critically while working on the same unit.",
+      "check": {
+        "id": "repeated-value",
+        "status": "manual"
+      }
+    },
+    {
+      "id": "M-019",
+      "date": "2026-10-26",
+      "title": "Two highlighted cards on one sheet",
+      "where": "CP order sheet, CP action sheet",
+      "foundBy": "pavan",
+      "pattern": "generic-over-existing",
+      "why": "No rule existed; the highlighted card was reused for any rail card.",
+      "check": {
+        "id": "sheets",
+        "status": "built"
+      }
+    },
+    {
+      "id": "M-020",
+      "date": "2026-10-26",
+      "title": "Read-view heading applied to some units only (Vendor stayed 16px)",
+      "where": "3PL order sheet, Assigned",
+      "foundBy": "pavan",
+      "pattern": "by-block",
+      "why": "Changed headings inside the read-only block; Vendor lives outside it.",
+      "check": {
+        "id": "read-head",
+        "status": "built"
+      }
+    },
+    {
+      "id": "M-021",
+      "date": "2026-10-26",
+      "title": "Gap between Load order and Pricing — three rounds",
+      "where": "3PL order sheet",
+      "foundBy": "pavan",
+      "pattern": "one-case",
+      "why": "The gap comes from the rail's height, which changes by stage; tested one stage each time, and the first fix changed something not asked for.",
+      "check": {
+        "id": "rail-form-align",
+        "status": "manual"
+      }
+    },
+    {
+      "id": "M-022",
+      "date": "2026-10-26",
+      "title": "Vendor picker built as segmented tabs, not the saved-views tabs",
+      "where": "3PL pricing",
+      "foundBy": "pavan",
+      "pattern": "generic-over-existing",
+      "why": "Picked a generic component over the closest existing pattern.",
+      "check": {
+        "id": "closest-pattern",
+        "status": "process"
+      }
+    },
+    {
+      "id": "M-023",
+      "date": "2026-10-26",
+      "title": "Read-only card headers too loud",
+      "where": "All rail cards",
+      "foundBy": "pavan",
+      "pattern": "partial-unify",
+      "why": "Visual weight never compared against the one card that should lead.",
+      "check": {
+        "id": "rail-weight",
+        "status": "manual"
+      }
+    },
+    {
+      "id": "M-024",
+      "date": "2026-10-26",
+      "title": "Stray draft autosaved while testing the CP create form",
+      "where": "CP Orders",
+      "foundBy": "claude",
+      "pattern": "unsafe-edit",
+      "why": "Opened a create form to inspect it; autosave made a draft.",
+      "check": {
+        "id": "test-hygiene",
+        "status": "process"
+      }
+    },
+    {
+      "id": "M-025",
+      "date": "2026-10-27",
+      "title": "\"Pending: Vendor not selected\" truncated on the narrower cards",
+      "where": "3PL board, Orders lane",
+      "foundBy": "pavan",
+      "pattern": "edges",
+      "why": "Narrowed the lanes to 340px without re-checking the longest footer text on every lane.",
+      "check": {
+        "id": "card-footer-fit",
+        "status": "manual"
+      }
+    },
+    {
+      "id": "M-026",
+      "date": "2026-10-28",
+      "title": "V4 Completed date styled unlike the Orders schedule line, truncated; Assigned had no date",
+      "where": "3PL board, Version 4",
+      "foundBy": "pavan",
+      "pattern": "partial-unify",
+      "why": "Restyled the schedule unit only, not the Completed on unit that plays the same role in later lanes; never checked every lane for a date.",
+      "check": {
+        "id": "card-date-every-lane",
+        "status": "manual"
+      }
+    },
+    {
+      "id": "M-027",
+      "date": "2026-10-28",
+      "title": "Fill contrast slider skipped board fills: lane titles, count bubbles, code discs, dark buttons/fields",
+      "where": "Accessibility panel → every board and toolbar",
+      "foundBy": "pavan",
+      "pattern": "partial-unify",
+      "why": "New fill tokens (lane soft/vivid titles, lane count, pastels, field fill) were added without WCAG/max values or a place in a11y.ts BACKGROUND; never swept the page for fills that stay put at 100%.",
+      "check": {
+        "id": "fill-contrast-sweep",
+        "status": "manual"
+      }
+    },
+    {
+      "id": "M-028",
+      "date": "2026-10-28",
+      "title": "V1/V1.1 vendor kept the building icon after the handshake change",
+      "where": "3PL board, Versions 1 and 1.1",
+      "foundBy": "pavan",
+      "pattern": "partial-unify",
+      "why": "Swapped the vendor icon to a handshake on V2–V4 only; the V1 label helper kept the old icon.",
+      "check": {
+        "id": "vendor-icon-every-version",
+        "status": "manual"
+      }
+    },
+    {
+      "id": "M-029",
+      "date": "2026-10-29",
+      "title": "Tabbed asset dropdown resized and jumped when switching tabs",
+      "where": "3PL order sheet → Delivery Order → Asset picker",
+      "foundBy": "pavan",
+      "pattern": "edges",
+      "why": "Added tabs without fixing the popover height; a list that grows and shrinks per tab moves the dropdown (and can flip it).",
+      "check": {
+        "id": "tabbed-dropdown-fixed-height",
+        "status": "manual"
+      }
+    },
+    {
+      "id": "M-030",
+      "date": "2026-10-29",
+      "title": "Load Order Terminal said \"No options\" for lubes and propane — sample data ran out again",
+      "where": "3PL order sheet → Load Order",
+      "foundBy": "pavan",
+      "pattern": "edges",
+      "why": "Seeded loading accounts for fuel only; never checked every product (or every picker) had something to pick. Second time in a day after the empty asset tabs.",
+      "check": {
+        "id": "no-empty-options",
+        "status": "built"
+      }
+    },
+    {
+      "id": "M-031",
+      "date": "2026-10-29",
+      "title": "Asked to move the Tags tick next to the text; changed the fee Type (\"tax\") picker instead",
+      "where": "3PL order sheet → Basic Details → Tags",
+      "foundBy": "pavan",
+      "pattern": "one-case",
+      "why": "Read \"tag\" as \"tax\" and never found a tax picker with a tick to confirm the guess; fixed only the table picker, not the shared dropdown row (CommandItem) every picker uses.",
+      "check": {
+        "id": "tick-after-name",
+        "status": "manual"
+      }
+    },
+    {
+      "id": "M-032",
+      "date": "2026-10-29",
+      "title": "Preferred-time labels stayed stuck to the thicker bar",
+      "where": "Order sheet → Delivery window & preferred time",
+      "foundBy": "pavan",
+      "pattern": "partial-unify",
+      "why": "Thickened the bar and moved the read-only label's offset, but not the pressable label (the one every editable sheet shows); never measured the gap after.",
+      "check": {
+        "id": "preferred-label-gap",
+        "status": "manual"
+      }
+    },
+    {
+      "id": "M-033",
+      "date": "2026-10-29",
+      "title": "Said every dropdown had the tick column; Customer/ShipTo/Order Type/POC (Combobox) still had the tick on the left",
+      "where": "Order sheet → every Combobox",
+      "foundBy": "claude",
+      "pattern": "partial-unify",
+      "why": "Changed CommandItem and the table pickers, then claimed Combobox matched without opening one — it draws its own rows.",
+      "check": {
+        "id": "tick-column-every-picker",
+        "status": "manual"
+      }
+    },
+    {
+      "id": "M-034",
+      "date": "2026-10-29",
+      "title": "List view picked row used the brand-orange selection tint; the board's cards never use it",
+      "where": "3PL V3 → List view → left pane",
+      "foundBy": "pavan",
+      "pattern": "generic-over-existing",
+      "why": "Reached for --fp-row-selected (a ticked table row) instead of the card's own states; a picked card is the card pressed, not a ticked row.",
+      "check": {
+        "id": "picked-card-uses-card-states",
+        "status": "manual"
+      }
+    },
+    {
+      "id": "M-035",
+      "date": "2026-10-29",
+      "title": "List view drew the order type as a word pill; the board card shows the coloured initial (CodeDisc)",
+      "where": "List view rows (3PL, Sales, Service)",
+      "foundBy": "pavan",
+      "pattern": "generic-over-existing",
+      "why": "Took the table's Type pill instead of the card the rows were built from; the rows are the card's content, so its parts come with them.",
+      "check": {
+        "id": "one-fact-one-form",
+        "status": "manual"
+      }
+    },
+    {
+      "id": "M-036",
+      "date": "2026-10-29",
+      "title": "Quoting orders with quotes in said \"Vendor not selected\"; the step depends on invites sent / quotes in",
+      "where": "3PL board cards + List view rows (Orders lane)",
+      "foundBy": "pavan",
+      "pattern": "one-case",
+      "why": "One label for every vendor-less order; only the Draft-with-no-invites case was ever looked at.",
+      "check": {
+        "id": "pending-step-per-state",
+        "status": "manual"
+      }
+    },
+    {
+      "id": "M-037",
+      "date": "2026-10-29",
+      "title": "List view kept the Pricing totals bar while the rail's summary card was already on screen",
+      "where": "3PL List view (docked order sheet)",
+      "foundBy": "pavan",
+      "pattern": "one-case",
+      "why": "The bar was tuned for the slide-in sheet only; docking changed what is on screen and the bar was not re-checked against the 'never both summaries' rule.",
+      "check": {
+        "id": "one-summary-on-screen",
+        "status": "manual"
+      }
+    },
+    {
+      "id": "M-038",
+      "date": "2026-11-02",
+      "title": "Archiving board V2 brought the view bar back; the tools-beside-the-switch layout had been decided",
+      "where": "Every list with a table or board (3PL first)",
+      "foundBy": "pavan",
+      "pattern": "stale-rule",
+      "why": "Treated the tools-beside layout as part of the archived V2 trial instead of a separate decision; the decision was never written down as a rule, so the default (bar) came back.",
+      "check": {
+        "id": "view-tools-beside",
+        "status": "manual"
+      }
+    },
+    {
+      "id": "M-039",
+      "date": "2026-11-02",
+      "title": "Asset 360's three views used the small SheetTable under a search/filter bar — no sorting, moving, resizing, column search, row open; rows capped at 25",
+      "where": "Master Data › Assets › Asset 360",
+      "foundBy": "claude",
+      "pattern": "generic-over-existing",
+      "why": "Reached for the record sheet's related-records table instead of the list's full table unit, though the views had become filterable lists.",
+      "check": {
+        "id": "filterable-table-unit",
+        "status": "built"
+      }
+    },
+    {
+      "id": "M-040",
+      "date": "2026-11-02",
+      "title": "Table unit shrank to its three rows — the frame must stay full height with pagination at its foot",
+      "where": "Master Data › Assets › Asset 360",
+      "foundBy": "pavan",
+      "pattern": "edges",
+      "why": "Sized the table to its rows; the full-unit rule (frame fills, pagination below) was only true of list pages, not written for tables inside sheets.",
+      "check": {
+        "id": "full-table-unit",
+        "status": "built"
+      }
+    },
+    {
+      "id": "M-041",
+      "date": "2026-11-02",
+      "title": "Read-only Asset 360 sheet kept the footer rule and a Confirm button with nothing to confirm",
+      "where": "Master Data › Assets › Asset 360",
+      "foundBy": "pavan",
+      "pattern": "stale-rule",
+      "why": "RecordSheet always drew its footer; the sheet's submit only closed it.",
+      "check": {
+        "id": "read-sheet-footer",
+        "status": "built"
+      }
+    },
+    {
+      "id": "M-042",
+      "date": "2026-11-02",
+      "title": "Documents drawn as an Attached/Pending status pill instead of the documents cell",
+      "where": "Master Data › Assets › Asset 360 movement orders",
+      "foundBy": "claude",
+      "pattern": "generic-over-existing",
+      "why": "Copied the reference's wording instead of the documents unit the app already has (icon + count + breakdown).",
+      "check": {
+        "id": "documents-as-status",
+        "status": "built"
+      }
+    },
+    {
+      "id": "M-043",
+      "date": "2026-11-02",
+      "title": "Asset 360 tables: a Status filter on a value with no column (journey), a blank Status on half the log, a Type filter emptying tabs it does not apply to, and a second date-time format",
+      "where": "Master Data › Assets › Asset 360",
+      "foundBy": "claude",
+      "pattern": "partial-unify",
+      "why": "Built the global filter and the log from the data, not from what each table shows; did not copy the board card's date-time format.",
+      "check": {
+        "id": "manual",
+        "status": "manual"
+      }
+    },
+    {
+      "id": "M-044",
+      "date": "2026-11-03",
+      "title": "Asset journey said the same thing twice (\"Received into the fleet at Irving Hub · New unit received\"), and the lifeline bars had outlines",
+      "where": "Master Data › Assets › Asset 360 › Asset journey",
+      "foundBy": "pavan",
+      "pattern": "generic-over-existing",
+      "why": "Printed the data's note next to a title built from the same fact, without reading the line as a whole; the log also added audit rows for invoices and moves that already had their own rows.",
+      "check": {
+        "id": "repeated-copy",
+        "status": "built"
+      }
+    },
+    {
+      "id": "M-045",
+      "date": "2026-11-10",
+      "title": "Dark theme swimlanes invisible — the darker lane colour landed on the board's own ground (#1e222a on #1d222a); the lane hover (#232831) then darkened it back onto the board",
+      "where": "Every board (BoardV2) and the list view's lane, dark theme",
+      "foundBy": "pavan",
+      "pattern": "one-case",
+      "why": "Derived the new lane colour from two tokens and checked dark only against the cards, not against the board ground it sits on; reported dark as fine.",
+      "check": {
+        "id": "review",
+        "status": "manual"
+      }
+    },
+    {
+      "id": "M-046",
+      "date": "2026-11-10",
+      "title": "List Settings sheet: no line under the tabs, and 40px between the tabs and their content",
+      "where": "3PL Delivery Orders › Settings sheet",
+      "foundBy": "pavan",
+      "pattern": "generic-over-existing",
+      "why": "Built the tabs from the bare TabsList instead of copying the tabbed view already in the system (Master Data 360: tabs on a border-b row, content mt-4), and placed tabs and content as two sheet-body children so the 40px section gap fell between them.",
+      "check": {
+        "id": "review",
+        "status": "manual"
+      }
+    },
+    {
+      "id": "M-047",
+      "date": "2026-11-10",
+      "title": "Top of Create Order and the ends of the views row's rule cut off on 3PL Delivery Orders",
+      "where": "3PL Delivery Orders › views row (after the collapse-header fold)",
+      "foundBy": "pavan",
+      "pattern": "edges",
+      "why": "Wrapped the views bar in an overflow-hidden box for the fold without noticing the bar bleeds 16px past the body inset (-mx-4 -mt-4); verified the fold opened and closed, not that the open state still matched the page before.",
+      "check": {
+        "id": "clip-check",
+        "status": "process"
+      }
+    },
+    {
+      "id": "M-048",
+      "date": "2026-11-10",
+      "title": "Collapsed header left a 16px strip of the views row (tabs, top of Create Order) showing above the search row",
+      "where": "3PL Delivery Orders › collapse-header fold",
+      "foundBy": "pavan",
+      "pattern": "one-case",
+      "why": "The M-047 fix padded the fold's clip box to take the bar's bleed; the pad stayed when folded, so 16px of the bar still showed. Verified the open state after the fix but not the folded one, and the clip check skipped hidden content instead of checking it showed nothing.",
+      "check": {
+        "id": "clip-check",
+        "status": "process"
+      }
+    },
+    {
+      "id": "M-049",
+      "date": "2026-11-12",
+      "title": "Accessibility panel: Fill contrast didn't reach the swimlanes, Component width didn't widen board lanes, Text size skipped titles and px-sized labels",
+      "where": "Accessibility panel › every board and list",
+      "foundBy": "pavan",
+      "pattern": "no-guard",
+      "why": "The new lane colour (--fp-lane-ground) wasn't added to a11y.ts's lists (the rule was in memory); BoardV2's fitted lane width ignored --fp-lane-k; the text scale covered xs–lg tokens only, not text-xl+ or text-[Npx].",
+      "check": {
+        "id": "a11y-token-reach",
+        "status": "built"
+      }
+    },
+    {
+      "id": "M-050",
+      "date": "2026-11-13",
+      "title": "3PL list head (views as tabs on top, Settings + collapse chevron, head fold) never reached the other lists",
+      "where": "Every list › Sales, Service, 3PL Recurring + Directory, Master Data, Customer Portal",
+      "foundBy": "pavan",
+      "pattern": "partial-unify",
+      "why": "Built inside BrokerOrdersScreen as a trial (layout '2', inline fold markup) instead of as a shared part; nothing told the other lists it existed. Now one shared HeadFold.tsx (useHeadFold, HeadFold, displayViewsFor) used by every list.",
+      "check": {
+        "id": "list-head-reach",
+        "status": "manual"
+      }
+    },
+    {
+      "id": "M-051",
+      "date": "2026-11-13",
+      "title": "Directory record sheets (Vendor, Customer, Product, Rental Asset) have no right rail: history is a header icon, not the shared Activity card",
+      "where": "3PL › Directory › every record sheet",
+      "foundBy": "pavan",
+      "pattern": "partial-unify",
+      "why": "Built 2026-09-07, before the one-summary-one-activity rule (2026-10-07); never moved onto the rail when the rule came in.",
+      "check": {
+        "id": "sheet-rail-activity",
+        "status": "manual"
+      }
+    },
+    {
+      "id": "M-052",
+      "date": "2026-11-13",
+      "title": "Archive / Restore actions built on Directory and Master Data records without being asked",
+      "where": "3PL › Directory sheets + bulk bar; Master Data Customer, Ship-to, Asset 360",
+      "foundBy": "pavan",
+      "pattern": "no-guard",
+      "why": "Added 2026-09-07 with the Directory module as an assumed record action; never requested. Removed 2026-11-13.",
+      "check": {
+        "id": "no-unrequested-actions",
+        "status": "manual"
+      }
+    },
+    {
+      "id": "M-053",
+      "date": "2026-11-13",
+      "title": "Banner V1 reported as 8px/8px while its top 4px was clipped by the content layer",
+      "where": "Sales › Orders › banner trial V1",
+      "foundBy": "pavan",
+      "pattern": "edges",
+      "why": "A negative top margin (20px) pulled the banner past the content layer's 16px padding into its overflow-hidden; I measured gaps but ran no clip check before reporting. Fixed with -mt-4 and a tighter header bottom pad.",
+      "check": {
+        "id": "clip-check",
+        "status": "process"
+      }
+    },
+    {
+      "id": "M-054",
+      "date": "2026-11-23",
+      "title": "Browser pane left on the archived V1 planner after a push run",
+      "where": "Shift planner V2 · FP_Prototype",
+      "foundBy": "pavan",
+      "pattern": "unchecked-output",
+      "why": "The push drill runs the suites on the merged bundle and the archived V1, and I reported without putting the pane back on shift-planner-ui2.html. Second time he has had to say it. Navigating the pane back is now the last step of the drill.",
+      "check": {
+        "id": "pane-ends-on-working-screen",
+        "status": "process"
+      }
+    },
+    {
+      "id": "M-055",
+      "date": "2026-11-24",
+      "title": "\\u2713 written as a raw escape in markup, overflowing the sort menu's tick box",
+      "where": "Shift planner V2 · sort dropdown",
+      "foundBy": "pavan",
+      "pattern": "unchecked-output",
+      "why": "I wrote the sort popup's static HTML through a Python heredoc and kept the \\\\u escapes. HTML has no \\\\u escape, so the tick rendered as six characters in a 14px box and ran into the label; a title attribute showed \\\\u2019 too. I never opened the menu after writing it. Guard added to the smoke sweep: any \\\\uXXXX left in rendered text or in a title / aria-label / placeholder now fails.",
+      "check": {
+        "id": "raw-escape-in-markup",
+        "status": "built"
+      }
+    },
+    {
+      "id": "M-056",
+      "date": "2026-11-25",
+      "title": "A new dropdown never shut, and laid its choices out in a row",
+      "where": "Shift planner V2 · the rig's three-dot menu on the readings bar",
+      "foundBy": "pavan",
+      "pattern": "unchecked-output",
+      "why": "I put the menu inside the readings bar, which carries .sp2-rig-foot span{display:inline-flex} for its reading pairs. That selector is more specific than the menu's own .sp2-rig-menu{display:none}, so the menu was never hidden and was laid out as an inline flex ROW — two symptoms from one selector. My own smoke step passed because it only read class names and element boxes, never the computed display. A control dropped into an existing container inherits that container's rules: read getComputedStyle on the new element, and assert display/visibility in the step, not just the class.",
+      "check": {
+        "id": "menu-shut-until-pressed",
+        "status": "built"
+      }
+    },
+    {
+      "id": "M-057",
+      "date": "2026-11-25",
+      "title": "Built a search box instead of using the design system's search field",
+      "where": "Shift planner V2 · the filter panel's search over the whole menu",
+      "foundBy": "pavan",
+      "pattern": "generic-over-existing",
+      "why": "Asked for a search bar in the filter panel, I wrote one from scratch — my own wrapper, my own borderless input, my own round clear button — while molecule.search-field already defines it and the same screen's head already draws it: Search glyph inside on the left, type=\"search\", the clear X only with a value, 320px, not stretched. The DS is the master file; a control that already exists is not a thing to design again. Before writing any control, look for the component in docs/fpds and for the nearest instance already in the file, and reuse its markup and classes. The same look showed the panel's own per-facet boxes had been shipped without their glyph.",
+      "check": {
+        "id": "ds-search-field-reused",
+        "status": "built"
+      }
+    },
+    {
+      "id": "M-058",
+      "date": "2026-12-02",
+      "title": "A dead CSS rule had been beating the live one, and I added to the live one",
+      "where": "Shift planner V2 · the order chips under the open rig",
+      "foundBy": "pavan",
+      "pattern": "unchecked-output",
+      "why": "I gave the chips unit a heading and set its spacing on .sp2-ln-stops, where the rule I was reading lived. The class was declared a second time further down the sheet — a leftover from a design with a label pushed to the end of the row — and being later it won: no wrapping, 12px gaps. My own measurement said 12px where I had written 6 and I read it as a flexbox quirk instead of asking who else was setting it. When a measured value disagrees with the rule you just wrote, grep the class across the whole file before explaining the difference away; a second declaration is the first thing to rule out.",
+      "check": {
+        "id": "unit-spacing-measured",
+        "status": "built"
+      }
+    },
+    {
+      "id": "M-059",
+      "date": "2026-12-02",
+      "title": "I reported a defect three times that was my own test harness run at the wrong window size",
+      "where": "Shift planner · the merged bundle's smoke run",
+      "foundBy": "claude",
+      "pattern": "unchecked-output",
+      "why": "The planner's suite has to run at 1512x950 — it is the first thing the suite says, and I set it faithfully for the single screen. For the merged bundle I navigated and ran without setting it, at whatever width the pane had reset to, and read the eight failures that came back as a property of the bundle. I reported them as a real defect at three pushes running, and once \"fixed\" them by crediting an unrelated bug I had just found. A failure that appears only in one of two ways of running the same code is a difference in how it was run until proven otherwise: make the two runs identical before describing the difference, and never attribute a fix without re-running the exact case that failed.",
+      "check": {
+        "id": "suite-window-size",
+        "status": "none"
+      }
+    },
+    {
+      "id": "M-060",
+      "date": "2026-12-02",
+      "title": "I changed what the column sorts by and silently took the driver grouping with it",
+      "where": "Shift planner V2 · the orders column",
+      "foundBy": "pavan",
+      "pattern": "by-block",
+      "why": "Choosing a rig now ranks the orders by match. The chosen rig's orders lead the column as a block with a head card, and that block was drawn only while the column was in the day's own order — a condition inside a function I never opened. From the first rig chosen, the grouping was gone for the rest of the session and Pavan had to ask twice what had happened to it. Before changing a mode the screen runs in (a sort, a view, a preset), grep for what reads that mode and look at every one; a feature gated on the old value disappears without an error.",
+      "check": {
+        "id": "driver-block-under-ranking",
+        "status": "built"
+      }
+    },
+    {
+      "id": "M-061",
+      "date": "2026-12-02",
+      "title": "I dressed the selected card in the brand wash instead of what the DS's own card does",
+      "where": "Shift planner V2 · the chosen rig card, the selected order card, the chosen group head",
+      "foundBy": "pavan",
+      "pattern": "generic-over-existing",
+      "why": "Selected meant --fp-selected and --fp-selected-border to me, and the token table does say \"you chose this\" — so every selected card in the planner was orange. The DS's own board card answers the narrower question: a card you have open is bg-fp-table-header with a border-fp-outline-2 rim, and the brand wash is for a ticked row or a chosen preset. The token table is the vocabulary, not the pattern: read how the DS's own component in that role is dressed before reaching for the token whose name matches.",
+      "check": {
+        "id": "selected-card-fill",
+        "status": "built"
+      }
+    },
+    {
+      "id": "M-062",
+      "date": "2026-12-03",
+      "title": "I invented an uppercase section heading and told Pavan it was the design system's",
+      "where": "Shift planner V2 · the order sheet and the crew sheet",
+      "foundBy": "pavan",
+      "pattern": "generic-over-existing",
+      "why": "Every read unit in the planner's sheets was headed in 11px letterspaced capitals, and I had said that was the DS's convention. It is not: nothing in the unified view is uppercase anywhere. A read unit's heading is `text-sm font-medium text-muted-foreground` — 14px, weight 500, muted, sentence case (UV RecordSheet READ_HEAD, BrokerOrderSheet 2026-10-26), a field label is 14/500 at full ink, a fact's label is 12/500 muted, and an editable table's column heading is 14/500 at full ink. Pavan had to open the unified view himself and tell me it was nowhere like that. Before claiming a type convention is the DS's, open the component that owns it in FP-DS-2026/src or prototypes/unified-view and read the class list; a convention remembered rather than read is a convention invented.",
+      "check": {
+        "id": "no-uppercase-headings",
+        "status": "built"
+      }
+    },
+    {
+      "id": "M-063",
+      "date": "2026-12-03",
+      "title": "I built lookalikes of the DS's sheet rail instead of copying the component",
+      "where": "Shift planner V2 · the order sheet's rail",
+      "foundBy": "pavan",
+      "pattern": "generic-over-existing",
+      "why": "Pavan: \"The designs for Shift Planner V2 are not as per the design system at all.\" Every part of the sheet's right column was something that LOOKED like the DS part and shared none of its values. SheetRail is `sticky top-0 max-h-(--rail-max) overflow-y-auto overscroll-contain`, capped at the scroller's height less its padding and never past the form beside it, with a wheel handler that stops the scroll chaining — mine was sticky and nothing else. SummaryCard's wash is `.bg-fp-highlight` (170deg, pastel-violet 55% → pastel-rose 30% at 28% → surface-1a at 60%) — mine was a 135deg gradient I mixed myself. ActivityCard's entry is a 28px ring carrying an icon for the kind of change, joined by a line down the marks — mine was a 9px dot. RailCard's band is px-4 py-2.5 with a 14px icon — mine was 9px 14px with no icon. RailRow is 14px both sides — mine was 13px. A card's rim is --fp-outline-1 and --border is a structural divider (DS side-sheet/parts.tsx says so in a comment) — I drew the divider weight round the card. And --accent-violet was never declared on the screen, so every accent ran on a #7c5cff fallback instead of the DS's #8b5cf6. When a screen reuses a DS part, open that component's file and copy its class list value by value before writing any CSS; eyeballing the shape reproduces the silhouette and none of the system.",
+      "check": {
+        "id": "sheet-rail-matches-ds",
+        "status": "built"
+      }
+    },
+    {
+      "id": "M-064",
+      "date": "2026-12-03",
+      "title": "The driver record was a 460px column of loose blocks, and the DS says 1200",
+      "where": "Shift planner V2 · the driver / HOS sheet",
+      "foundBy": "pavan",
+      "pattern": "generic-over-existing",
+      "why": "I had treated the driver sheet as \"not a record detail page\" and left it out of the DS pass; Pavan sent it straight back. It is a record — and DirectoryRecordSheet states the rule in its own comment: \"AN EXISTING RECORD IS DATA-INTENSIVE (Pavan, 2026-10-15 — 'cramped'): 1200 at least, fields three across\", with a rail carrying ActivityCard. Mine was 460px wide, its blocks headed by a bare label instead of a read unit, its duty log a stack of 11px divs, its compartments and its route hand-rolled row lists where the DS has a read-only table, and its day graph a fixed 392px SVG with 7px type. I also had not built SheetRail's `fill` path — Activity alone runs the rail's full height and scrolls inside its own card. Before deciding a sheet is not a record sheet, check whether the thing it shows is a record the system stores; if it is, it takes the record-sheet shell whatever its content looks like.",
+      "check": {
+        "id": "driver-is-a-record-sheet",
+        "status": "built"
+      }
+    },
+    {
+      "id": "M-065",
+      "date": "2026-12-03",
+      "title": "Three sheets kept their act in the scroll, so the one on a long sheet was 3,360px down",
+      "where": "Shift planner V2 · the recommendations, compartments and fleet-recommendations sheets",
+      "foundBy": "pavan",
+      "pattern": "generic-over-existing",
+      "why": "Pavan: \"the Apply CTA is on top. It ideally should be at the bottom in a separate bar altogether.\" Each of the three acting sheets ended its body with a `div` holding the button, so the act sat wherever the content happened to stop: 336px down a 950px sheet with 700px of white beneath it, and on the fleet sheet 3,360px down — the counter saying \"13 left to apply\" was unreachable while you were applying them. The DS's RecordSheet has a footer for this and states its classes: `flex shrink-0 flex-wrap items-center justify-between gap-3 border-t border-border py-4 fp-page-pad`, outside the scroller, with `footerAside` on the left and the acts on the right, and `noFooter` for a sheet with nothing to commit. I had built the sheet shell with a header and a body and no footer slot at all, so there was nowhere for an act to dock. When a sheet shell is built, build all three of the DS's parts — header, body, footer — even if the first sheet on it has nothing to put in the footer; the second one will.",
+      "check": {
+        "id": "sheet-act-is-a-docked-bar",
+        "status": "built"
+      }
+    },
+    {
+      "id": "M-066",
+      "date": "2026-12-10",
+      "title": "I hand-styled the “Loading source” CTA instead of reading atom.button first",
+      "where": "Load planning · fuel and lubes · the day bar at the foot",
+      "foundBy": "pavan",
+      "pattern": "generic-over-existing",
+      "why": "Pavan asked for a prominent CTA, “like a pill city with probably even the accent colour”. I wrote a bespoke rule — border-radius 999px and a violet fill mixed by hand — without opening atom.button, and only flagged the colour. Two written rules say otherwise: foundations § radius, “Controls rounded-md, cards rounded-lg, pills rounded-full” — a button is a control, and atom.button's Look line is rounded-md with no pill variant; and UX-154, “The primary CTA is neutral bg-primary. One violet only.” The DS has seven Button variants and none of them is violet or pilled, so what I built is a new variant, invented at a call site, that no eval covers and that will not follow the WCAG modes the way a real variant would. The right move was to read the atom's spec first, say in one line which two rules his request crossed, and then do what he asked — he overrides the DS, but only when he knows he is. When a request names a shape or a colour for a control, open that control's atom spec before writing any CSS. Settled the same day: Pavan made it a rule — load planning (fuel and lubes) and terminal loading never go beyond the DS — and the CTA went back to the default Button variant.",
+      "check": {
+        "id": "ds-only-on-the-planners",
+        "status": "process"
+      }
+    },
+    {
+      "id": "M-067",
+      "date": "2026-12-15",
+      "screen": "load-planning-fuel.html",
+      "miss": "Defined .sp2-cmp and .sp2-cell for a new sheet without grepping; both names were already taken lower in the same file (truck compartment, editable table cell), so the cascade overrode the new rules and the comparison rows stacked on top of each other.",
+      "rule": "In a single-file prototype, grep for a class name before defining it. A later definition of the same name wins, and the clip check does not catch text overlapping inside its own box."
+    },
+    {
+      "id": "M-068",
+      "date": "2026-12-16",
+      "screen": "load-planning-fuel.html",
+      "miss": "The Compartments sheet's product <select> was hand-styled with padding:0 8px and the browser's NATIVE arrow, so the arrow sat on the end of the product name. The file already holds the right pattern (select.sp2-dt-c: appearance:none, a drawn chevron at right 8px, 26px of padding kept clear) and I did not reuse it.",
+      "foundBy": "pavan",
+      "pattern": "generic-over-existing",
+      "rule": "A <select> is never styled from scratch. Copy select.sp2-dt-c: appearance:none, the DS chevron as a background-image at right 8px, and padding-right >= 26px. CLIP-CHECK CANNOT SEE THIS — a native arrow is painted by the browser inside the control's own padding box, so nothing overflows and the check reports 0. Before reporting work on any form, grep the screen for '<select' and confirm each one carries appearance:none and a padding-right that clears its chevron."
+    }
+  ]
 }

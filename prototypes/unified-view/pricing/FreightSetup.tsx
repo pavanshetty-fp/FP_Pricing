@@ -22,7 +22,7 @@ import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { cn } from "@/lib/utils";
 import { Combobox } from "@/components/ui/combobox";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
 import { InputGroup, InputGroupAddon, InputGroupInput, InputGroupText } from "@/components/ui/input-group";
 import { Label } from "@/components/ui/label";
@@ -71,6 +71,7 @@ import {
   createOrigin,
   freightEdits,
   fuelOf,
+  galText,
   headerText,
   matchesFor,
   plantType,
@@ -87,6 +88,7 @@ import {
   type Freight,
   type FreightKind,
   type FreightStart,
+  type GallonRange,
   type HeaderFee,
   type HeaderLevel,
   type Lane,
@@ -635,7 +637,7 @@ function FreightSheet({ kind, id, from, onClose }: { kind: FreightKind; id: stri
     !!f.name.trim() &&
     (contract
       ? !!f.customer && f.lanes.length > 0 && f.lanes.every((l) => l.origin && (l.rateType === "flat" ? l.flat > 0 : l.ranges.length > 0))
-      : applyText(f) !== "Not set" && (!f.carrierOn || !!f.carrier) && (f.start !== "benchmark" || !!f.benchmark) && (f.rateMode === "one" ? f.bands.length > 0 : f.groups.some((g) => g.categories.length)));
+      : applyText(f) !== "Not set" && (!f.carrierOn || !!f.carrier) && (f.start !== "benchmark" || !!f.benchmark) && (f.rateMode === "one" ? f.bands.length > 0 : f.rateMode === "gallons" ? f.groups.some((g) => g.bands.length) && gallonsRise(f.groups) : f.groups.some((g) => g.categories.length)));
 
   /* AUTOSAVE — an existing freight, 600ms after an edit settles, when whole.
      History keeps one entry for this visit: what changed since it opened. */
@@ -657,7 +659,7 @@ function FreightSheet({ kind, id, from, onClose }: { kind: FreightKind; id: stri
     !contract && d.carrierOn && !d.carrier && { key: "carrier", label: "Choose a carrier", target: "fr-details" },
     !contract && d.start === "benchmark" && !d.benchmark && { key: "bench", label: "Choose a benchmark terminal", target: "fr-distance" },
     !contract && d.rateMode === "category" && !d.groups.some((g) => g.categories.length) && { key: "groups", label: "Choose categories", target: "fr-rates" },
-    !contract && (d.rateMode === "one" ? d.bands : d.groups.flatMap((g) => g.bands)).some((b) => !(b.base > 0)) && { key: "base", label: "Enter base rates", target: "fr-rates" },
+    !contract && (d.rateMode === "one" ? d.bands : d.groups.flatMap((g) => g.bands)).some((b) => !b.quoted && !(b.base > 0)) && { key: "base", label: "Enter base rates", target: "fr-rates" },
     d.header.on && (d.header.level === "order" ? !(d.header.minGal > 0 && d.header.fee > 0) : !d.header.rows.length || d.header.rows.some((r) => !r.category || !(r.minGal > 0 && r.fee > 0))) && {
       key: "header",
       label: "Finish the header fee",
@@ -833,7 +835,7 @@ function NumField({ value, unit, label, onChange }: { value: number; unit: strin
 }
 
 /** A number cell — the table's own input, the text kept while typing. */
-function NumCell({ value, prefix, suffix, label, placeholder, blank, autoFocus, onChange }: { value: number | null; prefix?: string; suffix?: string; label: string; placeholder?: string; blank?: boolean; autoFocus?: boolean; onChange: (v: number | null) => void }) {
+function NumCell({ value, prefix, suffix, label, placeholder, blank, autoFocus, unit, onChange }: { value: number | null; prefix?: string; suffix?: string; label: string; placeholder?: string; blank?: boolean; autoFocus?: boolean; unit?: { value: string; options: readonly string[]; onChange: (u: string) => void }; onChange: (v: number | null) => void }) {
   const show = (v: number | null) => (v === null || (blank && v === 0) ? "" : String(v));
   const [t, setT] = React.useState(show(value));
   React.useEffect(() => {
@@ -848,6 +850,7 @@ function NumCell({ value, prefix, suffix, label, placeholder, blank, autoFocus, 
       placeholder={placeholder}
       autoFocus={autoFocus}
       aria-label={label}
+      unit={unit}
       onChange={(v) => {
         setT(v);
         onChange(v.trim() === "" ? null : num(v));
@@ -1070,7 +1073,7 @@ const tip = (label: string, text: string) => (
 type Opt<T> = { value: T; title: string; text?: string; disabled?: boolean };
 
 /** THE OPTIONS — radio row, or DS radio cards when each option has a line. */
-function OptionCards<T extends string>({ id, value, options, onChange }: { id: string; value: T; options: Opt<T>[]; onChange: (v: T) => void }) {
+function OptionCards<T extends string>({ id, value, options, onChange, oneLine }: { id: string; value: T; options: Opt<T>[]; onChange: (v: T) => void; oneLine?: boolean }) {
   /* A TITLE ALONE IS A PLAIN RADIO ROW (DS radio group); the card is the
      DS's Radio card, for an option that carries a line. */
   if (!options.some((o) => o.text))
@@ -1088,7 +1091,7 @@ function OptionCards<T extends string>({ id, value, options, onChange }: { id: s
     );
   /* NO BOXES — the DS radio, its title and the line under it. */
   return (
-    <RadioGroup value={value} onValueChange={(v) => onChange(v as T)} className="flex flex-wrap gap-x-10 gap-y-3">
+    <RadioGroup value={value} onValueChange={(v) => onChange(v as T)} className={cn("flex gap-y-3", oneLine ? "flex-nowrap gap-x-8" : "flex-wrap gap-x-10")}>
       {options.map((o) => (
         <div key={o.value} className={cn("flex items-start gap-2", o.disabled && "opacity-50")}>
           <RadioGroupItem id={`${id}-${o.value}`} value={o.value} disabled={o.disabled} className="mt-0.5" />
@@ -1569,40 +1572,168 @@ function HeaderFee({ d, patch }: { d: Freight; patch: Patch }) {
 
 const blankBand = (): Band => ({ start: 0, end: null, base: 0, fuel: 0, pump: 0 });
 
-/** PRICING — dev's two cards, then the mileage ranges: one table, or a tab
- *  per rate group (rename, delete, add), each with its categories. */
+/** GALLON RANGES CHAIN like mileage ranges — each starts past the last end. */
+/** GALLON RANGES RUN BACK TO BACK AND ONLY RISE (Yash, 2026-12-18) — each
+ *  starts the gallon after the last one ends and ends past its own start; only
+ *  the last may run on. Out of the list counts as fine. */
+const gallonRangeOk = (gs: RateGroup[], i: number) => {
+  const r = gs[i]?.gallons;
+  if (i < 0 || i >= gs.length || !r) return true;
+  const prev = gs[i - 1]?.gallons;
+  return (r.end === null ? i === gs.length - 1 : r.end > r.start) && (!prev || (prev.end !== null && r.start === prev.end + 1));
+};
+const gallonsRise = (gs: RateGroup[]) => gs.every((_, i) => gallonRangeOk(gs, i));
+const gallonGroupOf = (end: number | null, bands: Band[]): RateGroup => ({ name: "", categories: [], gallons: { start: 0, end }, bands: bands.map((b) => ({ ...b })) });
+
+/** PRICING — dev's two cards and by gallons (Yash, 2026-12-17), then the
+ *  mileage ranges: one table, or a tab per rate group (rename, delete, add)
+ *  with its categories, or a tab per gallon range with its gallons. */
 function RateSection({ d, patch, tab, setTab }: { d: Freight; patch: Patch; tab: number; setTab: (n: number) => void }) {
   const byCategory = d.rateMode === "category";
+  const byGallons = d.rateMode === "gallons";
+  const grouped = byCategory || byGallons;
   const [renaming, setRenaming] = React.useState<number | null>(null);
   const [gen, setGen] = React.useState(false);
+  const [genGal, setGenGal] = React.useState(false);
+  /* A GALLON RANGE IS PUT IN ON ITS OWN TAB (Yash, 2026-12-17), as a rate group is renamed. */
+  const [editingGal, setEditingGal] = React.useState<number | null>(null);
+  /* THE TABS RUN OVER when they and the full add button don't fit the row. */
+  const galRow = React.useRef<HTMLDivElement>(null);
+  const galList = React.useRef<HTMLDivElement>(null);
+  const [galCrowded, setGalCrowded] = React.useState(false);
+  const galTools = React.useRef<HTMLSpanElement>(null);
+  /* THE OPEN RANGE'S EDIT AND DELETE STAY IN VIEW. */
+  React.useEffect(() => {
+    galTools.current?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }, [tab, editingGal, d.groups.length]);
+  React.useLayoutEffect(() => {
+    const row = galRow.current;
+    const list = galList.current;
+    if (!row || !list) return;
+    const check = () => setGalCrowded(list.scrollWidth + 170 > row.clientWidth);
+    check();
+    const ro = new ResizeObserver(check);
+    ro.observe(row);
+    return () => ro.disconnect();
+  });
   const ti = Math.max(0, Math.min(tab, d.groups.length - 1));
-  const cur = byCategory ? d.groups[ti] : undefined;
+  const cur = grouped ? d.groups[ti] : undefined;
   const claimed = d.groups.flatMap((g, k) => (k === ti ? [] : g.categories));
   const setGroup = (i: number, p: Partial<RateGroup>) => patch({ groups: d.groups.map((g, k) => (k === i ? { ...g, ...p } : g)) });
-  const bands = byCategory ? (cur?.bands ?? []) : d.bands;
-  const setBands = (b: Band[]) => (byCategory ? setGroup(ti, { bands: b }) : patch({ bands: b }));
+  const bands = grouped ? (cur?.bands ?? []) : d.bands;
+  const setBands = (b: Band[]) => (grouped ? setGroup(ti, { bands: b }) : patch({ bands: b }));
   const last = bands[bands.length - 1];
+  const lastGal = d.groups[d.groups.length - 1]?.gallons;
   const addGroup = () => {
-    patch({ groups: [...d.groups, { name: `Rate group ${d.groups.length + 1}`, categories: [], bands: [] }] });
+    /* A NEW GALLON RANGE COPIES THE FIRST ONE'S MILEAGE RANGES. */
+    /* A NEW GALLON RANGE OPENS FOR ITS START AND END (Yash, 2026-12-17). */
+    const from = lastGal ? (lastGal.end ?? lastGal.start) + 1 : 0;
+    const next = byGallons ? [...d.groups, { ...gallonGroupOf(null, d.groups[0]?.bands ?? []), gallons: { start: from, end: null } }] : [...d.groups, { name: `Rate group ${d.groups.length + 1}`, categories: [], bands: [] }];
+    patch({ groups: next });
     setTab(d.groups.length);
+    if (byGallons) setEditingGal(d.groups.length);
   };
+  const groupLabel = (g: RateGroup, i: number) => (byGallons && g.gallons ? galText(g.gallons) : g.name || `Rate group ${i + 1}`);
+  /* START AND END ARE BOTH PUT IN (Yash, 2026-12-17); THEY RUN BACK TO BACK
+     AND ONLY RISE, as the miles do (2026-12-18) — no gaps, no overlaps: a new
+     end moves the next range's start, a new start the last range's end. */
+  const setGal = (i: number, p: Partial<GallonRange>) =>
+    patch({
+      groups: d.groups.map((g, k) => {
+        const cur = { start: g.gallons?.start ?? 0, end: g.gallons?.end ?? null };
+        if (k === i) return { ...g, gallons: { ...cur, ...p } };
+        if (k === i + 1 && p.end != null) return { ...g, gallons: { ...cur, start: p.end + 1 } };
+        if (k === i - 1 && p.start != null) return { ...g, gallons: { ...cur, end: Math.max(0, p.start - 1) } };
+        return g;
+      }),
+    });
+  const galBad = (i: number) => !gallonRangeOk(d.groups, i) || !gallonRangeOk(d.groups, i - 1) || !gallonRangeOk(d.groups, i + 1);
+  const removeGal = (i: number) => {
+    /* THE NEXT RANGE TAKES OVER THE GALLONS LEFT — no gap. */
+    const gone = d.groups[i].gallons;
+    patch({
+      groups: d.groups.flatMap((g, k) =>
+        k === i ? [] : k === i + 1 && g.gallons && gone ? [{ ...g, gallons: { ...g.gallons, start: gone.start } }] : [g],
+      ),
+    });
+    setTab(Math.max(0, Math.min(ti, d.groups.length - 2)));
+  };
+  const galTabs = () => (
+    <div ref={galRow} className="flex items-center gap-1 border-b border-border px-2">
+      <Tabs value={String(ti)} onValueChange={(v) => setTab(Number(v))} className="min-w-0">
+        <TabsList ref={galList} variant="line" aria-label="Gallon ranges" className="h-11 max-w-full overflow-x-auto">
+          {d.groups.map((g, i) => (
+            <React.Fragment key={i}>
+            {editingGal === i && g.gallons ? (
+              <span
+                key={i}
+                className="flex shrink-0 items-center gap-1.5 px-2 text-sm"
+                onBlur={(e) => !e.currentTarget.contains(e.relatedTarget as Node | null) && !galBad(i) && setEditingGal(null)}
+                onKeyDown={(e) => e.key === "Enter" && !galBad(i) && setEditingGal(null)}
+              >
+                {/* ONE SMALL FIELD (Yash, 2026-12-17) — start – end gal, the tab's own size. */}
+                <InputGroup className="h-7 w-auto shrink-0" aria-invalid={galBad(i) || undefined}>
+                  <GallonInput value={g.gallons.start} label="Start gallons" placeholder="0" invalid={galBad(i)} onChange={(start) => setGal(i, { start: start ?? 0 })} />
+                  <span aria-hidden className="text-sm text-muted-foreground">–</span>
+                  <GallonInput value={g.gallons.end} label="End gallons" placeholder={i === d.groups.length - 1 ? "No limit" : "0"} invalid={galBad(i)} autoFocus onChange={(end) => setGal(i, { end: i === d.groups.length - 1 ? end : (end ?? 0) })} />
+                  <InputGroupAddon align="inline-end">
+                    <InputGroupText>gal</InputGroupText>
+                  </InputGroupAddon>
+                </InputGroup>
+              </span>
+            ) : (
+              <TabsTrigger value={String(i)}>{groupLabel(g, i)}</TabsTrigger>
+            )}
+            {/* EDIT AND DELETE SIT ON THE OPEN RANGE (Yash, 2026-12-18). */}
+            {i === ti && (
+              <span ref={galTools} className="flex shrink-0 items-center">
+                {editingGal === null && (
+                  <Button variant="ghost" size="icon-sm" className="text-muted-foreground" aria-label={`Edit ${groupLabel(g, i)}`} onClick={() => setEditingGal(i)}>
+                    <Pencil />
+                  </Button>
+                )}
+                {d.groups.length > 1 && (
+                  <Button variant="ghost" size="icon-sm" className="text-muted-foreground" aria-label={`Delete ${groupLabel(g, i)}`} onClick={() => removeGal(i)}>
+                    <Trash2 />
+                  </Button>
+                )}
+              </span>
+            )}
+            </React.Fragment>
+          ))}
+        </TabsList>
+      </Tabs>
+      {/* JUST + WHEN THE TABS RUN OVER (Yash, 2026-12-18) — the label opens on hover. */}
+      <Button variant="ghost" size="sm" className={cn("group/add ml-auto shrink-0", galCrowded && "gap-0")} aria-label="Add gallon range" disabled={!lastGal || lastGal.end === null} onClick={addGroup}>
+        <Plus />
+        <span className={cn(galCrowded && "max-w-0 overflow-hidden whitespace-nowrap opacity-0 transition-all duration-200 group-hover/add:ml-1.5 group-hover/add:max-w-40 group-hover/add:opacity-100 group-focus-visible/add:ml-1.5 group-focus-visible/add:max-w-40 group-focus-visible/add:opacity-100")}>Add gallon range</span>
+      </Button>
+    </div>
+  );
   return (
     <>
       <SheetSection title="Pricing" id="fr-rates">
+        {/* ALL THREE ON ONE LINE (Yash, 2026-12-17) — short lines under each. */}
         <OptionCards<RateMode>
           id="fr-rate-mode"
+          oneLine
           value={d.rateMode}
           options={[
-            { value: "one", title: "One rate for everything", text: "Every product category is priced on one table." },
-            { value: "category", title: "Different rates by product category", text: "Each rate group prices the categories it covers." },
+            { value: "one", title: "One rate for everything", text: "One table for every category." },
+            { value: "category", title: "Different rates by product category", text: "A table per group of categories." },
+            { value: "gallons", title: "Different rates by gallons", text: "A table per gallon range." },
           ]}
-          onChange={(rateMode) =>
-            patch({
-              rateMode,
-              /* A FIRST GROUP COPIES THE ONE TABLE'S MILES AND RATES. */
-              groups: rateMode === "category" && !d.groups.length ? [{ name: "Rate group 1", categories: [], bands: d.bands.map((b) => ({ ...b })) }] : d.groups,
-            })
-          }
+          onChange={(rateMode) => {
+            /* A GROUP IS OF ITS MODE — rate groups and gallon ranges never mix;
+               a first one copies the one table's miles and rates. */
+            const kept = rateMode === "one" ? d.groups : d.groups.filter((g) => !!g.gallons === (rateMode === "gallons"));
+            const first =
+              rateMode === "category"
+                ? { name: "Rate group 1", categories: [], bands: d.bands.map((b) => ({ ...b })) }
+                : gallonGroupOf(1000, d.bands);
+            patch({ rateMode, groups: rateMode !== "one" && !kept.length ? [first] : kept });
+            setTab(0);
+          }}
         />
       </SheetSection>
       <SheetSection
@@ -1612,18 +1743,36 @@ function RateSection({ d, patch, tab, setTab }: { d: Freight; patch: Patch; tab:
         action={
           bands.length ? (
             <span className="flex items-center gap-2">
-              <Button variant="outline" size="sm" onClick={() => setGen(true)}>
-                <Sparkles />
-                Generate ranges
-              </Button>
-              <Button variant="ghost" size="sm" onClick={() => setBands([])}>
-                Reset
-              </Button>
+              {byGallons ? (
+                /* ONE GENERATE (Yash, 2026-12-17) — gallon ranges or this tab's mileage ranges. */
+                <DropdownMenu>
+                  <DropdownMenuTrigger asChild>
+                    <Button variant="outline" size="sm">
+                      <Sparkles />
+                      Generate ranges
+                      <ChevronDown />
+                    </Button>
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent align="end">
+                    <DropdownMenuItem onSelect={() => setGenGal(true)}>Gallon ranges</DropdownMenuItem>
+                    <DropdownMenuItem onSelect={() => setGen(true)}>Mileage ranges</DropdownMenuItem>
+                  </DropdownMenuContent>
+                </DropdownMenu>
+              ) : (
+                <Button variant="outline" size="sm" onClick={() => setGen(true)}>
+                  <Sparkles />
+                  Generate ranges
+                </Button>
+              )}
             </span>
           ) : undefined
         }
-        hanging={bands.length ? <HangingAdd label="Add range" disabled={!last || last.end === null} onClick={() => setBands(chainBands([...bands, blankBand()]))} /> : undefined}
+        hanging={
+          /* A QUOTED RANGE IS THE LAST — nothing is added after it. */
+          bands.length ? <HangingAdd label="Add range" disabled={!last || last.end === null || !!last.quoted} onClick={() => setBands(chainBands([...bands, blankBand()]))} /> : undefined
+        }
       >
+        {byGallons && galTabs()}
         {byCategory && (
           <>
             <div className="flex items-center gap-1 border-b border-border px-2">
@@ -1690,7 +1839,7 @@ function RateSection({ d, patch, tab, setTab }: { d: Freight; patch: Patch; tab:
           </>
         )}
         {bands.length ? (
-          <BandTable d={d} bands={bands} onChange={setBands} label={cur?.name ?? "Ranges"} />
+          <BandTable d={d} bands={bands} onChange={setBands} label={cur ? groupLabel(cur, ti) : "Ranges"} />
         ) : (
           <Empty className="border-0 py-10">
             <EmptyHeader>
@@ -1710,6 +1859,18 @@ function RateSection({ d, patch, tab, setTab }: { d: Freight; patch: Patch; tab:
           </Empty>
         )}
       </SheetSection>
+      {genGal && (
+        <GenerateGallonsDialog
+          onClose={() => setGenGal(false)}
+          onGenerate={(rs) => {
+            /* EACH NEW GALLON RANGE TAKES THE FIRST ONE'S MILEAGE RANGES. */
+            patch({ groups: rs.map((r) => ({ ...gallonGroupOf(r.end, d.groups[0]?.bands ?? d.bands), gallons: r })) });
+            setTab(0);
+            setGenGal(false);
+            toast.success(`${rs.length} gallon ranges generated`);
+          }}
+        />
+      )}
       {gen && (
         <GenerateDialog
           d={d}
@@ -1758,8 +1919,18 @@ function BandTable({ d, bands, onChange, label }: { d: Freight; bands: Band[]; o
             <td className="relative p-0">
               <NumCell value={b.end} placeholder="No limit" label={`End, ${label} range ${i + 1}`} onChange={(v) => setBand(i, { end: v })} />
             </td>
-            <td className="relative p-0">
+            {b.quoted ? (
+              /* A QUOTED RANGE HAS NO RATES (Yash, 2026-12-17) — one cell across
+                 every rate column says so; fuel and pump on it are open with Akshay. */
+              <td className="relative p-0" colSpan={2 + (d.fuelOn ? 1 : 0) + (d.pumpOn ? 1 : 0)}>
+                <RateKind quoted onChange={(quoted) => setBand(i, { quoted, base: 0, fuel: 0, pump: 0 })} />
+              </td>
+            ) : (
+            <>
+            <td className={cn("relative p-0", i === bands.length - 1 && "[&>label]:right-[72px]")}>
+              {/* QUOTED IS PICKED IN THE LAST RANGE'S RATE — its unit reads /gal. */}
               <NumCell value={b.base} blank prefix="$" placeholder="0.000" label={`Base rate, ${label} range ${i + 1}`} onChange={(v) => setBand(i, { base: v ?? 0 })} />
+              {i === bands.length - 1 && <RateKind quoted={false} onChange={(quoted) => setBand(i, { quoted, base: 0, fuel: 0, pump: 0 })} />}
             </td>
             {d.fuelOn && (
               <td className="relative p-0">
@@ -1780,11 +1951,142 @@ function BandTable({ d, bands, onChange, label }: { d: Freight; bands: Band[]; o
               </td>
             )}
             <td className="px-3 tabular-nums">{rateOf(bandTotal(d, b))}</td>
+            </>
+            )}
             <td className={BIN_TD}>{bands.length > 1 && <TableRowRemove aria-label={`Remove ${rangeText(b)}`} onRemove={() => onChange(chainBands(bands.filter((_, k) => k !== i)))} />}</td>
           </tr>
         ))}
       </tbody>
     </table>
+  );
+}
+
+/** RATE OR QUOTED — on a rate, the unit after the figure ("/gal"); on a
+ *  quoted range, the whole rate cell ("Quoted"). Both open the same choice. */
+function RateKind({ quoted, onChange }: { quoted: boolean; onChange: (quoted: boolean) => void }) {
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <button
+          type="button"
+          aria-label={quoted ? "Rate, Quoted. Change" : "Rate per gallon. Change"}
+          className={cn(
+            "flex items-center gap-1 outline-none transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50",
+            quoted ? "h-11 w-full px-3 text-sm" : "absolute inset-y-0 right-0 w-[72px] justify-end px-3 text-sm text-muted-foreground",
+          )}
+        >
+          <span>{quoted ? "Quoted" : "/gal"}</span>
+          <ChevronDown className="size-3.5 shrink-0 text-muted-foreground" />
+        </button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align={quoted ? "start" : "end"} className="w-44">
+        <DropdownMenuRadioGroup value={quoted ? "quoted" : "rate"} onValueChange={(v) => onChange(v === "quoted")}>
+          <DropdownMenuRadioItem value="rate">Rate per gallon</DropdownMenuRadioItem>
+          <DropdownMenuRadioItem value="quoted">Quoted</DropdownMenuRadioItem>
+        </DropdownMenuRadioGroup>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
+
+/** A GALLON RANGE'S START OR END — inside the tab's one field; blank is No
+ *  limit on the last end. */
+function GallonInput({ value, label, placeholder, invalid, autoFocus, onChange }: { value: number | null; label: string; placeholder: string; invalid?: boolean; autoFocus?: boolean; onChange: (v: number | null) => void }) {
+  const [t, setT] = React.useState(value === null ? "" : String(value));
+  React.useEffect(() => setT(value === null ? "" : String(value)), [value]);
+  return (
+    <InputGroupInput
+      inputMode="numeric"
+      value={t}
+      autoFocus={autoFocus}
+      placeholder={placeholder}
+      aria-label={label}
+      aria-invalid={invalid || undefined}
+      className="w-16 flex-none px-2 text-center tabular-nums"
+      onChange={(e) => {
+        const v = e.target.value.replace(/[^0-9]/g, "");
+        setT(v);
+        onChange(v === "" ? null : Number(v));
+      }}
+    />
+  );
+}
+
+/** GENERATE GALLON RANGES — 0 to the end gallons in steps of the interval
+ *  (0–1,000, 1,001–2,000 …), an optional No limit range last. */
+export function generateGallons(end: number, every: number, open: boolean): GallonRange[] {
+  if (!(end > 0 && every > 0)) return [];
+  const out: GallonRange[] = [];
+  let s = 0;
+  for (let i = 0; s < end && i < 100; i++) {
+    const e = Math.min(i === 0 ? every : s + every - 1, end);
+    out.push({ start: s, end: e });
+    s = e + 1;
+  }
+  if (open) out.push({ start: s, end: null });
+  return out;
+}
+
+function GenerateGallonsDialog({ onClose, onGenerate }: { onClose: () => void; onGenerate: (r: GallonRange[]) => void }) {
+  const [end, setEnd] = React.useState(4000);
+  const [every, setEvery] = React.useState(1000);
+  const [open, setOpen] = React.useState(false);
+  const ranges = generateGallons(end, every, open);
+  return (
+    <Dialog open onOpenChange={(v) => !v && onClose()}>
+      <DialogContent className="flex max-h-[90vh] flex-col sm:max-w-xl" onOpenAutoFocus={(e) => e.preventDefault()}>
+        <DialogHeader>
+          <DialogTitle>Generate gallon ranges</DialogTitle>
+        </DialogHeader>
+        <div className="-mx-1 flex min-h-0 flex-1 flex-col gap-6 overflow-y-auto px-1">
+          <div className="flex flex-col gap-4">
+            <div className="grid grid-cols-3 gap-4">
+              <SheetField label="Start (gal)">
+                <Input value="0" disabled aria-label="Start gallons" />
+              </SheetField>
+              <SheetField label="End (gal)" required>
+                <NumField value={end} unit="gal" label="End gallons" onChange={setEnd} />
+              </SheetField>
+              <SheetField label="Interval (gal)" required>
+                <NumField value={every} unit="gal" label="Interval" onChange={setEvery} />
+              </SheetField>
+            </div>
+            <div className="flex items-center justify-between">
+              <Label htmlFor="fr-gen-gal-open" className="font-normal">
+                Add a No limit range
+              </Label>
+              <Switch id="fr-gen-gal-open" checked={open} onCheckedChange={setOpen} />
+            </div>
+          </div>
+          {ranges.length > 0 && (
+            <div data-table-variant="T2" className="shrink-0 overflow-hidden rounded-lg border border-border">
+              <table className="w-full table-fixed border-collapse text-sm">
+                <thead>
+                  <tr className="border-b border-border bg-fp-table-header">
+                    <th className={TH}>Gallon range</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {ranges.map((r, i) => (
+                    <tr key={i} className="h-9 border-b border-border last:border-b-0">
+                      <td className="px-3 tabular-nums">{galText(r)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+        <DialogFooter>
+          <Button variant="outline" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button disabled={!ranges.length} onClick={() => onGenerate(ranges)}>
+            Generate {ranges.length} gallon ranges
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   );
 }
 
@@ -1935,22 +2237,23 @@ const money = (n: number) => `$${n.toLocaleString("en-US", { minimumFractionDigi
  *  sheet says now: the range it lands in, the per-gallon parts, each category
  *  on its own volume, the total. Only the open rate group's categories. */
 function FreightPreview({ d, group }: { d: Freight; group: number }) {
-  const g = d.rateMode === "category" ? d.groups[Math.max(0, Math.min(group, d.groups.length - 1))] : undefined;
+  const g = d.rateMode !== "one" ? d.groups[Math.max(0, Math.min(group, d.groups.length - 1))] : undefined;
   const bands = g ? g.bands : d.bands;
   const miles = d.miles === "round" ? SAMPLE_MILES * 2 : SAMPLE_MILES;
   const band = bands.find((b) => miles >= b.start && (b.end === null || miles <= b.end));
-  const cats = g ? g.categories : CATEGORIES.slice(0, 2).map((c) => c.id);
+  const cats = g && d.rateMode === "category" ? g.categories : CATEGORIES.slice(0, 2).map((c) => c.id);
   const per = band ? bandTotal(d, band) : 0;
   const lines = cats.map((c) => ({ c, gal: SAMPLE_GAL[CATEGORIES.findIndex((x) => x.id === c)] ?? 500 }));
   const gal = lines.reduce((n, l) => n + l.gal, 0);
   const short = d.header.on && d.header.level === "order" && gal < d.header.minGal ? (d.header.minGal - gal) * d.header.fee : 0;
   const total = lines.reduce((n, l) => n + l.gal * per, 0) + short;
   return (
-    <SummaryCard title={g ? `Freight preview · ${g.name}` : "Freight preview"}>
+    <SummaryCard title={g ? `Freight preview · ${g.gallons ? galText(g.gallons) : g.name}` : "Freight preview"}>
       <dl className="flex flex-col">
         <RailRow variant="line" label="Distance" value={`${miles} mi${d.miles === "round" ? " · round trip" : ""}`} />
         <RailRow variant="line" label="Range" value={band ? rangeText(band) : "None"} />
-        {band && (
+        {band?.quoted && <RailRow variant="line" label="Rate per gallon" value="Quoted" />}
+        {band && !band.quoted && (
           <>
             <RailRow variant="line" label="Base rate" value={rateOf(band.base)} />
             {d.fuelOn && <RailRow variant="line" label="Fuel surcharge" value={rateOf(fuelOf(d, band))} />}

@@ -39,11 +39,21 @@ export interface Band {
   /** $/gal, when the fee is fixed per band. */
   fuel: number;
   pump: number;
+  /** QUOTED (Yash, 2026-12-17) — the last range only: no rate here, the
+   *  freight is quoted on the order. */
+  quoted?: boolean;
+}
+/** A gallon range — the order's gallons it prices. `end` null = no limit. */
+export interface GallonRange {
+  start: number;
+  end: number | null;
 }
 export interface RateGroup {
   name: string;
   /** Category ids it prices — each category in one group only. */
   categories: string[];
+  /** BY GALLONS — the order's gallons the group prices (rateMode "gallons"). */
+  gallons?: GallonRange;
   bands: Band[];
 }
 /** A contract range — miles to $/gal. */
@@ -88,7 +98,7 @@ export const MULTI_LABEL: Record<MultiDrop, string> = { each: "Treat each delive
 export type Scope = "none" | "market" | "hub" | "geo";
 export const SCOPE_LABEL: Record<Scope, string> = { none: "No scope", market: "Market", hub: "Hub", geo: "State and county" };
 export type FeeType = "fixed" | "percent";
-export type RateMode = "one" | "category";
+export type RateMode = "one" | "category" | "gallons";
 
 export interface Freight {
   id: string;
@@ -201,6 +211,10 @@ function steps(step: number, n: number, from: number, rise: number, fuel = 0, pu
     pump,
   }));
 }
+/** The last range quoted — the freight is put in on the order (Yash, 2026-12-17). */
+const quoteLast = (bs: Band[], end: number): Band[] => bs.map((b, i) => (i === bs.length - 1 ? { ...b, end, base: 0, fuel: 0, pump: 0, quoted: true } : b));
+/** Ranges that stop at the last one's end — past it, the freight is quoted. */
+const upTo = (bs: Band[], end: number): Band[] => bs.map((b, i) => (i === bs.length - 1 ? { ...b, end } : b));
 const shiptosOf = (customer: string, n: number) =>
   SHIPTOS.filter((s) => s.customerId === customer)
     .slice(0, n)
@@ -220,14 +234,14 @@ const SEED_ITEMS: (Partial<Freight> & Pick<Freight, "id" | "name" | "kind">)[] =
       { state: "MS", counties: [] },
       { state: "AL", counties: [] },
     ],
-    bands: steps(25, 6, 0.045, 0.015),
+    bands: quoteLast(steps(25, 6, 0.045, 0.015), 150),
   },
   {
     id: "fr-texas",
     name: "Texas intrastate",
     kind: "standard",
     jurisdiction: [{ state: "TX", counties: [] }],
-    bands: steps(30, 6, 0.05, 0.014),
+    bands: upTo(steps(30, 4, 0.05, 0.014), 120),
   },
   {
     id: "fr-austin-hub",
@@ -263,7 +277,14 @@ const SEED_ITEMS: (Partial<Freight> & Pick<Freight, "id" | "name" | "kind">)[] =
     name: "Houston market",
     kind: "standard",
     markets: ["Houston"],
-    bands: steps(35, 5, 0.052, 0.016),
+    /* BY GALLONS (Yash, 2026-12-17) — the order's gallons pick the range,
+       each with its own mileage ranges; past 8,000 gal it is quoted. */
+    rateMode: "gallons",
+    groups: [
+      { name: "", categories: [], gallons: { start: 0, end: 2000 }, bands: steps(35, 5, 0.062, 0.016) },
+      { name: "", categories: [], gallons: { start: 2001, end: 5000 }, bands: steps(35, 5, 0.052, 0.016) },
+      { name: "", categories: [], gallons: { start: 5001, end: 8000 }, bands: steps(35, 5, 0.044, 0.014) },
+    ],
   },
   {
     id: "fr-houston-hub",
@@ -330,7 +351,7 @@ const SEED_ITEMS: (Partial<Freight> & Pick<Freight, "id" | "name" | "kind">)[] =
     hubs: ["Baton Rouge hub"],
     bands: [
       { start: 0, end: 30, base: 0.035, fuel: 0, pump: 0 },
-      { start: 31, end: 60, base: 0.05, fuel: 0, pump: 0 },
+      { start: 31, end: null, base: 0.05, fuel: 0, pump: 0 },
     ],
   },
   {
@@ -476,6 +497,9 @@ interface State {
   onOrder: Record<string, string | null>;
   /** Order › the origin picked on it, in place of the freight's own. */
   originOnOrder: Record<string, string>;
+  /** "order:product" › a freight rate put in on the order — a quote, or a
+   *  rate adjusted by hand; per gallon or the line's total. */
+  rateOnOrder: Record<string, RateEntry>;
   audit: Record<string, FreightAudit[]>;
   tick: number;
 }
@@ -488,6 +512,7 @@ let state: State = {
   noFreight: {},
   onOrder: {},
   originOnOrder: {},
+  rateOnOrder: {},
   audit: Object.fromEntries(
     [...SEED.map((f) => [f.id, f.savedAt] as const), ...ORIGIN_SEED.map((o, i) => [o.id, NOW - (70 - i) * DAY] as const)].map(([id, at], i) => [
       id,
@@ -590,16 +615,43 @@ export function setOrderOrigin(orderId: string, origin: string | undefined, from
   const originOnOrder = { ...state.originOnOrder };
   if (origin === undefined) delete originOnOrder[orderId];
   else originOnOrder[orderId] = origin;
-  log(`order:${orderId}`, origin === undefined ? `Origin reset to ${from} on order ${orderId}` : `Origin: ${from} → ${origin} on order ${orderId}`, "Updated", { originOnOrder });
+  /* A NEW ORIGIN REPLACES ANY RATE PUT IN (Yash, 2026-12-17), as a new freight group does. */
+  const rateOnOrder = Object.fromEntries(Object.entries(state.rateOnOrder).filter(([k]) => !k.startsWith(`${orderId}:`)));
+  log(`order:${orderId}`, origin === undefined ? `Origin reset to ${from} on order ${orderId}` : `Origin: ${from} → ${origin} on order ${orderId}`, "Updated", { originOnOrder, rateOnOrder });
 }
-/** ON THE ORDER — another freight picked, taken off (null), or back to the system's (undefined). */
+/** ON THE ORDER — another freight picked, taken off (null), or back to the
+ *  system's (undefined). A new freight group replaces any rate put in. */
 export function setOrderFreight(orderId: string, freightId: string | null | undefined) {
   const onOrder = { ...state.onOrder };
   if (freightId === undefined) delete onOrder[orderId];
   else onOrder[orderId] = freightId;
+  const rateOnOrder = Object.fromEntries(Object.entries(state.rateOnOrder).filter(([k]) => !k.startsWith(`${orderId}:`)));
   const change = freightId === null ? `Freight taken off order ${orderId}` : `Freight ${freightById(freightId ?? "")?.name ?? "reset"} applied on order ${orderId}`;
-  log(`order:${orderId}`, change, "Updated", { onOrder });
+  log(`order:${orderId}`, change, "Updated", { onOrder, rateOnOrder });
 }
+
+/** A FREIGHT RATE PUT IN ON THE ORDER — per gallon, or the line's total. */
+export interface RateEntry {
+  per: "gal" | "total";
+  value: number;
+}
+export const entryKey = (orderId: string, productId: string) => `${orderId}:${productId}`;
+export const entryOf = (orderId: string, productId: string, s: State = state): RateEntry | undefined => s.rateOnOrder[entryKey(orderId, productId)];
+/** The entry as $/gal and as the line's amount. */
+export const entryAmounts = (e: RateEntry, gallons: number) => (e.per === "gal" ? { rate: e.value, amount: e.value * gallons } : { rate: gallons ? e.value / gallons : 0, amount: e.value });
+/** ON THE ORDER — quote a product's freight, adjust its rate by hand, or
+ *  undo it (null). `what` names the product in History. */
+export function setOrderFreightRate(orderId: string, productId: string, e: RateEntry | null, what: string, quoted: boolean) {
+  const rateOnOrder = { ...state.rateOnOrder };
+  const k = entryKey(orderId, productId);
+  if (e === null) delete rateOnOrder[k];
+  else rateOnOrder[k] = e;
+  const val = e === null ? "" : e.per === "gal" ? rateOf(e.value) : `$${e.value.toFixed(2)}`;
+  const change = e === null ? `${what} freight rate reset on order ${orderId}` : `${what} freight ${quoted ? "quoted" : "rate adjusted"}: ${val} on order ${orderId}`;
+  log(`order:${orderId}`, change, "Updated", { rateOnOrder });
+}
+/** Any freight rate put in on this order — the origin can no longer change. */
+export const orderHasEntries = (orderId: string, s: State = state) => Object.keys(s.rateOnOrder).some((k) => k.startsWith(`${orderId}:`));
 
 // ------------------------------------------------------------- resolution --
 
@@ -740,12 +792,16 @@ export const bandTotal = (f: Freight, b: Band) =>
 export const fuelOf = (f: Freight, b: Band) => (f.fuelOn ? (f.fuelType === "percent" ? (b.base * f.fuelPct) / 100 : b.fuel) : 0);
 export const pumpOf = (f: Freight, b: Band) => (f.pumpOn ? (f.pumpType === "percent" ? (b.base * f.pumpPct) / 100 : b.pump) : 0);
 
-/** The bands that price a category — the one table, or its rate group's. */
-export function bandsFor(f: Freight, categoryId: string): Band[] {
+const covers = (r: { start: number; end: number | null }, mi: number) => mi >= r.start && (r.end === null || mi <= r.end);
+/** The gallon range an order's gallons fall in (rateMode "gallons"). */
+export const gallonGroup = (f: Freight, gallons: number) => f.groups.find((g) => g.gallons && covers(g.gallons, gallons));
+/** The bands that price a category — the one table, its rate group's, or
+ *  the gallon range the order's gallons fall in. */
+export function bandsFor(f: Freight, categoryId: string, gallons = 0): Band[] {
   if (f.rateMode === "one") return f.bands;
+  if (f.rateMode === "gallons") return gallonGroup(f, gallons)?.bands ?? [];
   return f.groups.find((g) => g.categories.includes(categoryId))?.bands ?? [];
 }
-const covers = (r: { start: number; end: number | null }, mi: number) => mi >= r.start && (r.end === null || mi <= r.end);
 
 /** A freight's rate for a delivery — the band or range its miles fall in. */
 export interface FreightRate {
@@ -755,10 +811,14 @@ export interface FreightRate {
   /** Miles it was priced on (doubled for round trip). */
   miles: number;
   why?: "distance" | "category";
+  /** QUOTED (Yash, 2026-12-17) — the last range is quoted, or the miles or
+   *  the order's gallons fall past every range: the rate is put in on the order. */
+  quoted?: boolean;
 }
 export const rangeText = (r: { start: number; end: number | null }) => (r.end === null ? `${r.start}+ mi` : `${r.start}–${r.end} mi`);
+export const galText = (r: GallonRange) => (r.end === null ? `${r.start.toLocaleString()}+ gal` : `${r.start.toLocaleString()}–${r.end.toLocaleString()} gal`);
 
-export function rateFor(m: Match | Freight, miles: number, productId: string): FreightRate {
+export function rateFor(m: Match | Freight, miles: number, productId: string, gallons = 0): FreightRate {
   const f = "freight" in m ? m.freight : m;
   const cat = PRODUCTS.find((p) => p.id === productId)?.categoryId ?? "";
   if (f.kind === "contract") {
@@ -769,10 +829,13 @@ export function rateFor(m: Match | Freight, miles: number, productId: string): F
     return r ? { rate: r.rate, band: rangeText(r), miles } : { rate: 0, band: null, miles, why: "distance" };
   }
   const mi = f.miles === "round" ? miles * 2 : miles;
-  const bands = bandsFor(f, cat);
+  /* PAST THE LAST GALLON RANGE — quoted, as past the last mileage range. */
+  if (f.rateMode === "gallons" && !gallonGroup(f, gallons)) return { rate: 0, band: null, miles: mi, quoted: true };
+  const bands = bandsFor(f, cat, gallons);
   if (!bands.length) return { rate: 0, band: null, miles: mi, why: "category" };
   const b = bands.find((x) => covers(x, mi));
-  return b ? { rate: bandTotal(f, b), band: rangeText(b), miles: mi } : { rate: 0, band: null, miles: mi, why: "distance" };
+  if (!b) return { rate: 0, band: null, miles: mi, quoted: true };
+  return b.quoted ? { rate: 0, band: rangeText(b), miles: mi, quoted: true } : { rate: bandTotal(f, b), band: rangeText(b), miles: mi };
 }
 
 /** Gallons short of the header fee's minimum, and what they cost. */
@@ -817,7 +880,7 @@ export function rateSpan(f: Freight): string {
   const vals =
     f.kind === "contract"
       ? f.lanes.flatMap((l) => (l.rateType === "flat" ? [l.flat] : l.ranges.map((r) => r.rate)))
-      : (f.rateMode === "one" ? f.bands : f.groups.flatMap((g) => g.bands)).map((b) => bandTotal(f, b));
+      : (f.rateMode === "one" ? f.bands : f.groups.flatMap((g) => g.bands)).filter((b) => !b.quoted).map((b) => bandTotal(f, b));
   if (!vals.length) return "—";
   const lo = Math.min(...vals);
   const hi = Math.max(...vals);
@@ -847,7 +910,7 @@ export function applyText(f: Freight): string {
 }
 
 export function categoriesText(f: Freight, catName: (id: string) => string): string {
-  if (f.rateMode === "one") return "All categories";
+  if (f.rateMode !== "category") return "All categories";
   const cats = f.groups.flatMap((g) => g.categories);
   return cats.length === 1 ? catName(cats[0]) : `${cats.length} categories`;
 }
@@ -936,13 +999,13 @@ export function orderOrigin(orderId: string, m: Match, p: Place, miles: number, 
   return { configured, options, origin: opt?.origin ?? configured, miles: opt?.miles ?? miles, changed: !!opt };
 }
 /** A band's parts per gallon, for showing how a rate is built. */
-export function rateParts(m: Match, miles: number, productId: string): { label: string; rate: number }[] {
+export function rateParts(m: Match, miles: number, productId: string, gallons = 0): { label: string; rate: number }[] {
   const f = m.freight;
   if (f.kind === "contract") return [];
   const cat = PRODUCTS.find((x) => x.id === productId)?.categoryId ?? "";
   const mi = f.miles === "round" ? miles * 2 : miles;
-  const b = bandsFor(f, cat).find((x) => covers(x, mi));
-  if (!b) return [];
+  const b = bandsFor(f, cat, gallons).find((x) => covers(x, mi));
+  if (!b || b.quoted) return [];
   return [
     { label: "Base", rate: b.base },
     ...(f.fuelOn ? [{ label: "Fuel", rate: fuelOf(f, b) }] : []),

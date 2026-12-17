@@ -23,7 +23,10 @@ import { ALL_STATES, useTaxes, type Tax } from "./taxes";
 import { customerTenant } from "./tenant";
 import { exemptionFor, orderCharged, reaches, reasonText, setOrderExemption, useExemptions } from "./exemptions";
 import { holidayOn, periodText, useHolidays, type TaxHoliday } from "./holidays";
-import { bandTotal, bandsFor, orderFreight, orderOrigin, rangeText, rateFor, rateOf, rateParts, setOrderFreight, setOrderOrigin, shortfallFor, sourceText, useFreight, type Match, type OriginOption, type Place } from "./freight";
+import { bandTotal, bandsFor, entryAmounts, entryOf, orderFreight, orderHasEntries, orderOrigin, rangeText, rateFor, rateOf, rateParts, setOrderFreight, setOrderFreightRate, setOrderOrigin, shortfallFor, sourceText, useFreight, type Match, type OriginOption, type Place, type RateEntry } from "./freight";
+import { BannerCallout, bannerSoftAction } from "@/components/ui/banner";
+import { InputGroup, InputGroupAddon, InputGroupInput, InputGroupText } from "@/components/ui/input-group";
+import { attend } from "../PendingStrip";
 import { placeOfRow, usePlaces } from "./FreightSetup";
 import { Select, SelectContent, SelectItem, SelectTrigger } from "@/components/ui/select";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
@@ -158,10 +161,12 @@ function freightLines(orderId: string, row: ConfigRow, delivered: number | null 
   const { match } = orderFreight(orderId, place, vendor);
   if (!match) return [];
   const from = orderOrigin(orderId, match, place, miles);
-  const r = rateFor(match, from.miles, row.productId);
+  const r = rateFor(match, from.miles, row.productId, delivered);
+  /* A QUOTE OR A RATE PUT IN ON THE ORDER WINS. */
+  const e = entryOf(orderId, row.productId);
   const short = shortfallFor(match.freight, delivered, row.productId);
   return [
-    { key: `freight-${match.freight.id}`, name: `Freight · ${match.freight.name}`, how: `${from.origin} · ${r.band ?? "No range"}`, amount: r.rate * delivered },
+    { key: `freight-${match.freight.id}`, name: `Freight · ${match.freight.name}`, how: `${from.origin} · ${r.band ?? "No range"}`, amount: e ? entryAmounts(e, delivered).amount : r.rate * delivered },
     ...(short ? [{ key: `freight-short-${match.freight.id}`, name: `Shortfall fee · ${match.freight.name}`, how: `${short.short} gal short`, amount: short.amount }] : []),
   ];
 }
@@ -192,6 +197,115 @@ function RateCell({ value, per, label, onCommit, live }: { value: number; per: s
         }}
       />
     </td>
+  );
+}
+
+/** THE FREIGHT ON THE ORDER, PUT IN (Yash, 2026-12-17) — the rate per gallon
+ *  in the Rate cell and the line's total in the Amount cell, each with its own
+ *  pencil; a quoted line shows both fields. Enter or leaving keeps it; Escape
+ *  drops it. */
+function FreightRateField({
+  per,
+  quoted,
+  gallons,
+  entry,
+  rate,
+  name,
+  hint,
+  onSave,
+}: {
+  per: RateEntry["per"];
+  quoted: boolean;
+  gallons: number;
+  entry: RateEntry | undefined;
+  rate: number;
+  name: string;
+  hint?: string;
+  onSave: (e: RateEntry) => void;
+}) {
+  const pending = quoted && !entry;
+  const [editing, setEditing] = React.useState(false);
+  const [t, setT] = React.useState("");
+  const field = React.useRef<HTMLInputElement>(null);
+  const open = pending || editing;
+  const perGal = entry ? (entry.per === "gal" ? entry.value : gallons ? entry.value / gallons : 0) : rate;
+  const shown = per === "gal" ? perGal : entry?.per === "total" ? entry.value : perGal * gallons;
+  /* THE FIGURE IS FILLED IN WITH THE PENCIL — the field then takes focus with it selected. */
+  React.useEffect(() => {
+    if (pending) setT("");
+  }, [pending]);
+  const n = Number(t);
+  const ok = t.trim() !== "" && Number.isFinite(n) && n >= 0;
+  const keep = () => {
+    if (ok && !(entry && entry.per === per && entry.value === n)) onSave({ per, value: n });
+    setEditing(false);
+  };
+  const what = per === "gal" ? "rate per gallon" : "total";
+  if (!open) {
+    const text = per === "gal" ? rateOf(shown) : money2(shown);
+    const pencil = (
+      <Button variant="ghost" size="icon-xs" className="-my-1 text-muted-foreground" aria-label={`Edit ${name} freight ${what}`} title={`Edit freight ${what}`} onClick={() => {
+          setT(String(Number(shown.toFixed(per === "gal" ? 4 : 2))));
+          setEditing(true);
+        }}>
+        <Pencil />
+      </Button>
+    );
+    const value = hint ? (
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <span tabIndex={0} className="tabular-nums underline decoration-dotted underline-offset-2">
+            {text}
+          </span>
+        </TooltipTrigger>
+        <TooltipContent>{hint}</TooltipContent>
+      </Tooltip>
+    ) : (
+      <span className="tabular-nums">{text}</span>
+    );
+    /* THE TOTAL'S PENCIL SITS BEFORE IT — the amounts stay right-aligned. */
+    return per === "gal" ? (
+      <>
+        {value}
+        {pencil}
+      </>
+    ) : (
+      <>
+        {pencil}
+        {value}
+      </>
+    );
+  }
+  return (
+    <InputGroup className={cn("mb-1 h-8", per === "gal" ? "w-36" : "w-32")}>
+      <InputGroupAddon>
+        <InputGroupText>$</InputGroupText>
+      </InputGroupAddon>
+      <InputGroupInput
+        ref={field}
+        autoFocus={editing}
+        inputMode="decimal"
+        value={t}
+        placeholder={per === "gal" ? "0.00" : "Total"}
+        className={cn(per === "total" && "text-right")}
+        aria-label={`${name} freight ${quoted ? "quote" : ""} ${what}`.replace("  ", " ")}
+        onFocus={(ev) => ev.currentTarget.select()}
+        onChange={(ev) => setT(ev.target.value)}
+        onBlur={keep}
+        onKeyDown={(ev) => {
+          if (ev.key === "Enter") keep();
+          if (ev.key === "Escape" && editing) {
+            ev.stopPropagation();
+            setEditing(false);
+          }
+        }}
+      />
+      {per === "gal" && (
+        <InputGroupAddon align="inline-end">
+          <InputGroupText>/gal</InputGroupText>
+        </InputGroupAddon>
+      )}
+    </InputGroup>
   );
 }
 
@@ -307,15 +421,22 @@ export function OrderDetailsSheet({ order: o, onClose, level }: { order: PricedO
      an estimate. */
   /* EACH PRODUCT AT ITS CATEGORY'S TABLE (Yash, 2026-12-10) — same miles; a
      category the freight has no table for gets $0 and says why. */
+  /* BY GALLONS (Yash, 2026-12-17) — the order's gallons pick the range. A
+     QUOTE, or a rate adjusted by hand, is put in per product. */
   const shares = prods.map((x) => {
-    const rate = fm ? rateFor(fm, fMiles, x.productId) : null;
-    return { ...x, rate, parts: fm ? rateParts(fm, fMiles, x.productId) : [], freight: rate ? rate.rate * x.gallons : 0 };
+    const rate = fm ? rateFor(fm, fMiles, x.productId, totalGal) : null;
+    const entry = entryOf(o.id, x.productId, fstate);
+    const put = entry ? entryAmounts(entry, x.gallons) : null;
+    return { ...x, rate, entry, put, parts: fm && !entry ? rateParts(fm, fMiles, x.productId, totalGal) : [], freight: put ? put.amount : rate ? rate.rate * x.gallons : 0 };
   });
+  /* QUOTED AND NOT YET PUT IN — the sheet says so on top; never blocks. */
+  const toQuote = fm ? shares.filter((x) => x.rate?.quoted && !x.entry) : [];
+  /* A RATE PUT IN HOLDS THE ORIGIN (Yash, 2026-12-17 — to confirm). */
   const fAmount = fm ? shares.reduce((t, x) => t + x.freight, 0) : null;
   /* MANUALLY ADJUSTED — another freight or origin; the original value stays in view. */
   const fAdjusted = !!(fr?.picked || fo?.changed);
   const fFirst = fr?.all[0];
-  const fOriginal = fAdjusted && fFirst ? prods.reduce((t, x) => t + rateFor(fFirst, o.miles, x.productId).rate * x.gallons, 0) : null;
+  const fOriginal = fAdjusted && fFirst ? prods.reduce((t, x) => t + rateFor(fFirst, o.miles, x.productId, totalGal).rate * x.gallons, 0) : null;
   /* THE TERMINAL CHANGES ONLY ON A STANDARD FREIGHT (Yash, 2026-12-10). */
   const canMove = fm?.freight.kind === "standard";
   /* HOW IT CAME — a freight picked on the order that does not reach the ship-to says so. */
@@ -352,7 +473,8 @@ export function OrderDetailsSheet({ order: o, onClose, level }: { order: PricedO
       .flat()
       .filter((a) => a.change.includes(o.id))
       .map((a) => ({ at: new Date(a.at).toISOString(), by: a.by, changes: [a.change.replace(` on order ${o.id}`, "").replace(` · order ${o.id}`, "").replace(` order ${o.id}`, "")] })),
-  ].sort((a, b) => b.at.localeCompare(a.at));
+    /* OLDEST FIRST — the card shows the six latest, newest on top. */
+  ].sort((a, b) => a.at.localeCompare(b.at));
 
   return (
     <RecordSheet
@@ -394,6 +516,26 @@ export function OrderDetailsSheet({ order: o, onClose, level }: { order: PricedO
     >
       <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_var(--fp-rail-w,340px)]">
         <div className="flex min-w-0 flex-col gap-10">
+          {toQuote.length > 0 && (
+            /* FREIGHT TO QUOTE (Yash, 2026-12-17) — the press travels to the
+               freight line and points at it; nothing is blocked. */
+            <BannerCallout
+              variant="soft"
+              status="caution"
+              title="Freight needs a quote"
+              action={
+                <Button size="sm" className={bannerSoftAction} onClick={() => {
+                  /* TO THE LINE, CURSOR IN ITS QUOTE. */
+                  attend(`fr-line-${toQuote[0].key}`);
+                  document.querySelector<HTMLInputElement>(`#fr-line-${toQuote[0].key} input`)?.focus({ preventScroll: true });
+                }}>
+                  Enter quote
+                </Button>
+              }
+            >
+              {toQuote.length === 1 ? toQuote[0].name : plural(toQuote.length, "product")}
+            </BannerCallout>
+          )}
           <div className="grid gap-4 md:grid-cols-3">
             <RailCard title="Delivery ticket" icon={<FileText />}>
               <dl className="flex flex-col py-1">
@@ -504,17 +646,22 @@ export function OrderDetailsSheet({ order: o, onClose, level }: { order: PricedO
                         <td />
                       </tr>
                     ))}
-                    {!shut.has(x.key) && fm && x.rate && fo && (() => { const fRate = x.rate; const fParts = x.parts; const cat = CATEGORIES.find((c) => c.id === productOf(x.productId).categoryId)?.name ?? "this category"; return (
+                    {!shut.has(x.key) && fm && x.rate && fo && (() => { const fRate = x.rate; const fParts = x.parts; const cat = CATEGORIES.find((c) => c.id === productOf(x.productId).categoryId)?.name ?? "this category"; const quoted = !!fRate.quoted; const e = x.entry; const plain = quoted || !!e; const save = (v: RateEntry | null) => { setOrderFreightRate(o.id, x.productId, v, x.name, quoted); if (v) toast.success(quoted ? `${x.name} freight quoted` : `${x.name} freight rate adjusted`); }; return (
                       /* FREIGHT — this product's rate × its gallons. The origin
                          sits under the rate: the distance from it gives the
                          rate, and on a standard freight it can be changed. */
-                      <tr className="group/row border-b border-border">
+                      <tr id={`fr-line-${x.key}`} className="group/row border-b border-border">
                         <td className={`${TD} pl-12`}>
                           <span className="flex min-w-0 flex-col">
                             {/* RESET THE GROUP BESIDE ITS NAME (Yash, 2026-12-10), as the
                                 terminal's sits beside the terminal; the terminal keeps. */}
                             <span className="flex min-w-0 items-center gap-1">
-                              <span className="truncate">Freight · {fm.freight.name}</span>
+                              {/* QUOTED OR PUT IN BY HAND — the name alone (Yash, 2026-12-17). */}
+                              <span className="truncate">{plain ? "Freight" : `Freight · ${fm.freight.name}`}</span>
+                              {/* CHANGE THE FREIGHT GROUP BESIDE ITS NAME (Yash, 2026-12-17) — the whole order's. */}
+                              <Button variant="ghost" size="icon-xs" className="-my-1 shrink-0 text-muted-foreground" aria-label="Change freight group" title="Change freight group" onClick={() => setPickingFreight(true)}>
+                                <Pencil />
+                              </Button>
                               {fr?.picked && (
                                 <Button
                                   variant="ghost"
@@ -528,29 +675,38 @@ export function OrderDetailsSheet({ order: o, onClose, level }: { order: PricedO
                                 </Button>
                               )}
                             </span>
-                            <span className="truncate text-xs text-muted-foreground">
-                              {fRate.why === "category" ? `No ${cat} rates` : fRate.why === "distance" ? `No range for ${fRate.miles} mi` : fSource}
-                            </span>
+                            {!plain && (
+                              <span className="truncate text-xs text-muted-foreground">
+                                {fRate.why === "category" ? `No ${cat} rates` : fRate.why === "distance" ? `No range for ${fRate.miles} mi` : fSource}
+                              </span>
+                            )}
                           </span>
                         </td>
                         <td className={`${TD} tabular-nums`}>{x.gallons.toLocaleString()} gal</td>
                         <td className={TD}>
                           <span className="flex min-w-0 flex-col items-start">
-                            {fParts.length > 1 ? (
-                              <Tooltip>
-                                <TooltipTrigger asChild>
-                                  <span tabIndex={0} className="tabular-nums underline decoration-dotted underline-offset-2">
-                                    {rateOf(fRate.rate)}
-                                  </span>
-                                </TooltipTrigger>
-                                <TooltipContent>
-                                  {fRate.band} · {fParts.map((y) => `${y.label} ${rateOf(y.rate).replace("/gal", "")}`).join(" + ")}
-                                </TooltipContent>
-                              </Tooltip>
-                            ) : (
-                              <span className="tabular-nums">{rateOf(fRate.rate)}</span>
-                            )}
-                            {canMove ? (
+                            {/* THE RATE OPENS ITS EDIT (Yash, 2026-12-17) — per gallon or
+                                the line's total; a quoted line asks for its quote. The
+                                reset sits beside it. */}
+                            <span className="flex max-w-full items-center gap-1">
+                              <FreightRateField
+                                per="gal"
+                                quoted={quoted}
+                                gallons={x.gallons}
+                                entry={e}
+                                rate={x.put?.rate ?? fRate.rate}
+                                name={x.name}
+                                hint={!e && fParts.length > 1 ? `${fRate.band} · ${fParts.map((y) => `${y.label} ${rateOf(y.rate).replace("/gal", "")}`).join(" + ")}` : undefined}
+                                onSave={save}
+                              />
+                              {e && (
+                                <Button variant="ghost" size="icon-xs" className="-my-1 text-muted-foreground" aria-label={`Reset ${x.name} freight rate`} title="Reset freight rate" onClick={() => save(null)}>
+                                  <RotateCcw />
+                                </Button>
+                              )}
+                            </span>
+                            {/* A RATE PUT IN HIDES THE ORIGIN (Yash, 2026-12-17) — it no longer gives the price. */}
+                            {e ? null : canMove ? (
                               <span className="flex max-w-full items-center gap-1">
                               <button
                                 type="button"
@@ -578,8 +734,25 @@ export function OrderDetailsSheet({ order: o, onClose, level }: { order: PricedO
                           {/* UNDER THE AMOUNT (Yash, 2026-12-10) — the group or the
                               terminal changed by hand; the original on hover. */}
                           <span className="flex flex-col items-end">
-                            <span>{money2(x.freight)}</span>
-                            {fAdjusted && (
+                            <span className="flex items-center justify-end gap-1">
+                              <FreightRateField per="total" quoted={quoted} gallons={x.gallons} entry={e} rate={x.put?.rate ?? fRate.rate} name={x.name} onSave={save} />
+                            </span>
+                            {e ? (
+                              quoted ? (
+                                <span className="whitespace-nowrap text-xs text-muted-foreground">Quoted</span>
+                              ) : (
+                                <Tooltip>
+                                  <TooltipTrigger asChild>
+                                    <span tabIndex={0} className="whitespace-nowrap text-xs text-muted-foreground underline decoration-dotted underline-offset-2">
+                                      Manually adjusted
+                                    </span>
+                                  </TooltipTrigger>
+                                  <TooltipContent>
+                                    Original: {rateOf(fRate.rate)} · {money2(fRate.rate * x.gallons)}
+                                  </TooltipContent>
+                                </Tooltip>
+                              )
+                            ) : fAdjusted && !quoted && (
                               <Tooltip>
                                 <TooltipTrigger asChild>
                                   <span tabIndex={0} className="whitespace-nowrap text-xs text-muted-foreground underline decoration-dotted underline-offset-2">
@@ -596,9 +769,6 @@ export function OrderDetailsSheet({ order: o, onClose, level }: { order: PricedO
                         </td>
                         <td className="px-2 py-1.5 align-top">
                           <span className="flex items-center justify-end gap-0.5">
-                            <Button variant="ghost" size="icon-sm" aria-label="Change freight" title="Change freight" onClick={() => setPickingFreight(true)}>
-                              <Pencil />
-                            </Button>
                             <Button
                               variant="ghost"
                               size="icon-sm"
@@ -840,13 +1010,14 @@ export function OrderDetailsSheet({ order: o, onClose, level }: { order: PricedO
           options={fo.options}
           configured={fo.configured}
           current={fo.origin}
-          rateAt={(mi) => rateFor(fm, mi, row.productId).rate}
+          rateAt={(mi) => rateFor(fm, mi, row.productId, totalGal)}
           gallons={totalGal}
           onClose={() => setPickingOrigin(false)}
           onApply={(origin) => {
+            const had = orderHasEntries(o.id);
             setOrderOrigin(o.id, origin === fo.configured ? undefined : origin, fo.origin);
             setPickingOrigin(false);
-            toast.success(`Origin: ${origin}`);
+            toast.success(had ? `Origin: ${origin} · freight rates reset` : `Origin: ${origin}`);
           }}
         />
       )}
@@ -1057,7 +1228,7 @@ function OriginDialog({
   options: OriginOption[];
   configured: string;
   current: string;
-  rateAt: (miles: number) => number;
+  rateAt: (miles: number) => { rate: number; quoted?: boolean };
   gallons: number;
   onClose: () => void;
   onApply: (origin: string) => void;
@@ -1103,7 +1274,7 @@ function OriginDialog({
                     </td>
                     <td className="px-3 text-muted-foreground">{x.type}</td>
                     <td className="px-3 tabular-nums">{x.miles} mi</td>
-                    <td className="px-3 tabular-nums">{rateAt(x.miles) ? money2(rateAt(x.miles) * gallons) : <span className="text-muted-foreground">No range</span>}</td>
+                    <td className="px-3 tabular-nums">{(() => { const r = rateAt(x.miles); return r.quoted ? <span className="text-muted-foreground">Quoted</span> : r.rate ? money2(r.rate * gallons) : <span className="text-muted-foreground">No range</span>; })()}</td>
                   </tr>
                 ))}
               </tbody>
@@ -1141,6 +1312,7 @@ function ApplicableFreightDialog({
   onApply: (m: Match) => void;
 }) {
   const [open, setOpen] = React.useState<string | null>(null);
+  const gal = lines.reduce((t, x) => t + x.gallons, 0);
   /* CHANGING THE FREIGHT ASKS FIRST — it changes every product's freight. */
   const [confirm, setConfirm] = React.useState<Match | null>(null);
   const cat = productOf(productId).categoryId;
@@ -1170,7 +1342,7 @@ function ApplicableFreightDialog({
             </thead>
             <tbody className="[&>tr:last-child]:border-b-0">
               {matches.map((m) => {
-                const r = rateFor(m, miles, productId);
+                const r = rateFor(m, miles, productId, gal);
                 const unfolded = open === m.freight.id;
                 const f = m.freight;
                 const ranges =
@@ -1178,7 +1350,7 @@ function ApplicableFreightDialog({
                     ? m.lane?.rateType === "range"
                       ? m.lane.ranges.map((x) => ({ label: rangeText(x), rate: x.rate }))
                       : []
-                    : bandsFor(f, cat).map((b) => ({ label: rangeText(b), rate: bandTotal(f, b) }));
+                    : bandsFor(f, cat, gal).map((b) => ({ label: rangeText(b), rate: b.quoted ? 0 : bandTotal(f, b), quoted: !!b.quoted }));
                 return (
                   <React.Fragment key={f.id}>
                     <tr className="h-12 border-b border-border">
@@ -1198,8 +1370,8 @@ function ApplicableFreightDialog({
                           </span>
                         </span>
                       </td>
-                      <td className="px-3 tabular-nums">{r.band ? rateOf(r.rate) : <span className="text-muted-foreground">No range</span>}</td>
-                      <td className="px-3 text-right tabular-nums">{money2(lines.reduce((t, x) => t + rateFor(m, miles, x.productId).rate * x.gallons, 0))}</td>
+                      <td className="px-3 tabular-nums">{r.quoted ? <span className="text-muted-foreground">Quoted</span> : r.band ? rateOf(r.rate) : <span className="text-muted-foreground">No range</span>}</td>
+                      <td className="px-3 text-right tabular-nums">{r.quoted ? <span className="text-muted-foreground">—</span> : money2(lines.reduce((t, x) => t + rateFor(m, miles, x.productId, gal).rate * x.gallons, 0))}</td>
                       <td className="px-3 text-right">
                         {current === f.id ? (
                           <Pill kind="success">Applied</Pill>
@@ -1215,7 +1387,7 @@ function ApplicableFreightDialog({
                         <tr key={`${f.id}-${x.label}`} className={`h-10 border-b border-border text-muted-foreground ${x.label === r.band ? "bg-muted/60 text-foreground" : ""}`}>
                           <td />
                           <td className="px-3 pl-6">{x.label}</td>
-                          <td className="px-3 tabular-nums">{rateOf(x.rate)}</td>
+                          <td className="px-3 tabular-nums">{"quoted" in x && x.quoted ? "Quoted" : rateOf(x.rate)}</td>
                           <td colSpan={2} />
                         </tr>
                       ))}
@@ -1236,7 +1408,7 @@ function ApplicableFreightDialog({
           <AlertDialogHeader>
             <AlertDialogTitle>Are you sure you want to update this freight?</AlertDialogTitle>
             <AlertDialogDescription>
-              {confirm && `${confirm.freight.name} at ${rateOf(rateFor(confirm, miles, productId).rate)} replaces the freight on all ${plural(lines.length, "product")} on this order.`}
+              {confirm && `${confirm.freight.name} at ${rateFor(confirm, miles, productId, gal).quoted ? "a quoted rate" : rateOf(rateFor(confirm, miles, productId, gal).rate)} replaces the freight on all ${plural(lines.length, "product")} on this order.`}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>

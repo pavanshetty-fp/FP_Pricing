@@ -891,6 +891,15 @@
       "foundBy": "pavan",
       "pattern": "generic-over-existing",
       "rule": "A <select> is never styled from scratch. Copy select.sp2-dt-c: appearance:none, the DS chevron as a background-image at right 8px, and padding-right >= 26px. CLIP-CHECK CANNOT SEE THIS — a native arrow is painted by the browser inside the control's own padding box, so nothing overflows and the check reports 0. Before reporting work on any form, grep the screen for '<select' and confirm each one carries appearance:none and a padding-right that clears its chevron."
+    },
+    {
+      "id": "M-069",
+      "date": "2026-12-17",
+      "screen": "load-planning-fuel.html",
+      "pattern": "rule-through-text",
+      "what": "The orders column's timeline rail is an absolutely positioned hairline running the full height of the body it sits in. The list heads inside that body ('Incompatible products', 'Unassigned · could go on …') had no background and no stacking context, so the rail was drawn straight through their words. The row-position numbers beside each time also pushed the time hard against the rail, 0px clear.",
+      "why_missed": "The clip check cannot see this: nothing overflows its box. A line BEHIND text is a stacking problem, not a clipping one, and no guard asked whether anything was drawn through a heading.",
+      "rule": "Any text that sits inside a container holding an absolutely positioned rule or rail must carry its own surface and a z-index above it. Before reporting layout work on a list with a rail, check every heading and label in it: give it the column's own background token and z-index 2. Guard: 'a head is never crossed by the timeline rail' in _smoke.js."
     }
   ]
 }

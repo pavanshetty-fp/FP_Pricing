@@ -2,6 +2,27 @@
 
 Every published version of the FleetPanda Design System (FPDS), newest first. The line-by-line history is the GitHub repo `pavanshetty-fp/FP-DS-2026`, branch `main`; each version names the commit it was built from.
 
+## v1.19 — 2026-12-17
+
+Built from commit `0c0480e`.
+
+Nothing in the design system itself changed this time. What changed is the
+misses log behind it — the record of everything Pavan has had to point out —
+and the check that reads it.
+
+- **Twenty-three more misses on record (M-055 to M-077)**, almost all from the
+  load planning work: a truck that could be booked in two towns at one minute,
+  a match percentage that measured the wrong thing, a handover that kept the
+  last truck's column, labels that vanished in the dark theme, a whole page
+  shrunk into a modal, a picture shipped at twice its own pixels.
+- **The log reads again.** Eleven entries had been written in three different
+  shapes, none of them the one the check expects, and `npm run eval` had been
+  crashing on the first of them. They are back in the proper shape with nothing
+  dropped. 77 logged, 39% guarded by a script.
+- **The repeating patterns, now that they can be counted:** reaching for
+  something generic over what already exists (17), unifying part of a unit but
+  not all of it (14), and not looking at the edges (11).
+
 ## v1.18 — 2026-11-16
 
 Built from commit `d511674`.

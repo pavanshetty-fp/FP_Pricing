@@ -934,6 +934,38 @@
       "what": "Marking a truck ready opened the next one but handed it the orders column untouched: still scrolled to where the last truck's work ended, and re-ranked for the new truck only when the list was sorted by best match.",
       "why": "The re-rank was written for the sort that visibly reorders, so it was gated on that sort. But the column also splits by what the truck may legally carry, and that split changes with the truck under every sort.",
       "rule": "When a flow moves the user to a NEW subject, every view of that subject starts fresh: scroll position, grouping and order are part of the handover, not state to inherit."
+    },
+    {
+      "id": "M-074",
+      "date": "2026-12-17",
+      "tag": "lead-by-a-pixel-is-not-a-lead",
+      "what": "Asked to put the truck above the driver, I reordered the pair and set the truck to 13px against the driver's 12. Pavan came back: the font 'needs to be much bigger' and the driver's photo smaller.",
+      "why": "I treated the ask as being about ORDER and gave weight the smallest step that still differed. One pixel and a weight are a tie-break, not a hierarchy, and the 22px photo outweighed both.",
+      "rule": "When something is asked to lead, it leads by a step the eye can read at a glance — two sizes or more — and nothing beside it may outweigh it. Check the whole group, pictures included, not just the type."
+    },
+    {
+      "id": "M-075",
+      "date": "2026-12-17",
+      "tag": "theme-ink-on-a-surface-that-does-not-turn",
+      "what": "Compartment labels in the truck drawing took --fp-ink-1. In the dark theme that flips to white, but the drawing keeps its pale tank in both themes, so C1–C5 sat at 55% of white on near-white: 1.15:1.",
+      "why": "The rule 'ink follows the theme' was applied to a surface that does not follow the theme. An illustration with fixed colours is not themed ground.",
+      "rule": "Ink follows the theme only where the surface under it does. On fixed artwork, use the artwork's own palette — and check the contrast in BOTH themes, not just the one being worked in."
+    },
+    {
+      "id": "M-076",
+      "date": "2026-12-17",
+      "tag": "a-page-shrunk-into-a-panel",
+      "what": "Asked for a way to see the planner inside the dispatch page, I built it as an 800px modal on a scrim. Pavan: 'it is very small and it's acting as a modal. It should be full page as the web page itself.'",
+      "why": "I reached for the dialog pattern because it was the nearest unit to hand, and sized the content to the picture I happened to have rather than sizing the picture to the job.",
+      "rule": "A thing that stands for a whole PAGE is shown at page scale. Pick the unit from what is being shown, not from what is easiest to reuse — and make the asset fit the unit, not the unit fit the asset."
+    },
+    {
+      "id": "M-077",
+      "date": "2026-12-17",
+      "tag": "shipped-an-asset-past-its-own-pixels",
+      "what": "The dispatch picture was an 800px browser capture shown at 1512 — stretched 1.89x. I shipped it, named the softness in Doubts, and offered a fix. Pavan: 'the rest of the page is all pixelated… you can probably improve the quality.'",
+      "why": "I took the capture tool's 800px cap as a hard limit. It was not: painting the page at 2x with a transform and tiling it gives 1600, because a transform magnifies the paint without moving the layout.",
+      "rule": "Never ship an image shown larger than its own pixels. Before accepting a capture limit, try magnifying the PAINT (transform: scale) and tiling — and align the tiles on their content, because the viewport's stated size can be wrong."
     }
   ]
 }

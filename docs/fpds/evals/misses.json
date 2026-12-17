@@ -900,6 +900,15 @@
       "what": "The orders column's timeline rail is an absolutely positioned hairline running the full height of the body it sits in. The list heads inside that body ('Incompatible products', 'Unassigned · could go on …') had no background and no stacking context, so the rail was drawn straight through their words. The row-position numbers beside each time also pushed the time hard against the rail, 0px clear.",
       "why_missed": "The clip check cannot see this: nothing overflows its box. A line BEHIND text is a stacking problem, not a clipping one, and no guard asked whether anything was drawn through a heading.",
       "rule": "Any text that sits inside a container holding an absolutely positioned rule or rail must carry its own surface and a z-index above it. Before reporting layout work on a list with a rail, check every heading and label in it: give it the column's own background token and z-index 2. Guard: 'a head is never crossed by the timeline rail' in _smoke.js."
+    },
+    {
+      "id": "M-070",
+      "date": "2026-12-17",
+      "where": "load-planning-fuel.html",
+      "pattern": "one-resource-two-places",
+      "what": "The planner let one truck take two orders at the same minute for different ship-tos. Gallons and compartments were checked on every drop; the clock was not. A rig could be booked at 06:00 in two towns and the board read as a plan.",
+      "rule": "Before capacity, ask the clock. A resource that can only be in one place at a time is gated on its own calendar first, and a second load does not relieve the clash — it is the same truck. Two orders for one ship-to at one minute are one visit, not a clash.",
+      "caught_by": "Pavan"
     }
   ]
 }

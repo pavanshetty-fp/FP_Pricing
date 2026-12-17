@@ -918,6 +918,14 @@
       "what": "Pavan asked for the top-off control to be a toggle. atom.checkbox says “don’t use a switch or toggle for a table boolean”, so a checkbox was built instead and the departure was explained rather than queried. He asked a second time.",
       "rule": "A DS rule that contradicts what Pavan asked for is a question for him, not a decision to make for him. Build what he asked, say in one line which rule it departs from, and let him settle it.",
       "caught_by": "Pavan"
+    },
+    {
+      "id": "M-072",
+      "date": "2026-12-17",
+      "tag": "number-measured-the-wrong-thing",
+      "what": "The load planner's match percentage compared the order's size with the rig's free gallons instead of asking what the compartments could actually take. 565 of 1,240 rig-by-order pairs showed under 100% for an order that went on whole; 11 showed 80%+ for an order no compartment could hold.",
+      "why": "Gallons free and gallons placeable are different numbers, because one product cannot share a tank. The pack already worked compartment by compartment; the headline number was computed separately from it and nobody checked the two against each other.",
+      "rule": "A number on a card must be READ OFF the thing it claims to describe, never computed a second way beside it. If a check already exists (here, the pack), the display reads its result."
     }
   ]
 }

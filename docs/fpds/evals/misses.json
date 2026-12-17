@@ -926,6 +926,14 @@
       "what": "The load planner's match percentage compared the order's size with the rig's free gallons instead of asking what the compartments could actually take. 565 of 1,240 rig-by-order pairs showed under 100% for an order that went on whole; 11 showed 80%+ for an order no compartment could hold.",
       "why": "Gallons free and gallons placeable are different numbers, because one product cannot share a tank. The pack already worked compartment by compartment; the headline number was computed separately from it and nobody checked the two against each other.",
       "rule": "A number on a card must be READ OFF the thing it claims to describe, never computed a second way beside it. If a check already exists (here, the pack), the display reads its result."
+    },
+    {
+      "id": "M-073",
+      "date": "2026-12-17",
+      "tag": "handover-keeps-the-old-state",
+      "what": "Marking a truck ready opened the next one but handed it the orders column untouched: still scrolled to where the last truck's work ended, and re-ranked for the new truck only when the list was sorted by best match.",
+      "why": "The re-rank was written for the sort that visibly reorders, so it was gated on that sort. But the column also splits by what the truck may legally carry, and that split changes with the truck under every sort.",
+      "rule": "When a flow moves the user to a NEW subject, every view of that subject starts fresh: scroll position, grouping and order are part of the handover, not state to inherit."
     }
   ]
 }

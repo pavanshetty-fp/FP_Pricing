@@ -1018,6 +1018,19 @@
         "id": "never-upscale-an-asset",
         "status": "process"
       }
+    },
+    {
+      "id": "M-078",
+      "date": "2026-12-18",
+      "title": "I gave a new thing a class name an old thing already had, and it changed a version I was told not to touch",
+      "where": "Load planning · fuel · the V1 order card",
+      "foundBy": "pavan",
+      "pattern": "unscoped-change",
+      "why": "Building the run map for V2 I called its numbered stop marker .sp2-pin — a 22px disc with a background, a 50% radius and a ring. The order card's ship-to icon has been .sp2-pin since long before there was a map, so every V1 card grew a grey disc in front of its ship-to. Pavan: 'What is wrong with the order cards in V1? There is a circle before the ship to… Only work on the versions that I ask you to work on.' Three things let it through. The name was invented at the call site instead of checked against the file. The clip check cannot see it, because a fattened icon does not overflow anything. And I never looked at V1 after building the map — the suite opened V1 but asserted only that it came back, not what it looked like. A class name is global: before adding a CSS rule, grep the file for that class and read what already wears it. After any change to one version, LOOK at the others — the versions share one stylesheet, so 'I only edited V2' is not a reason to believe V1 is unchanged.",
+      "check": {
+        "id": "v1-card-untouched",
+        "status": "asserted"
+      }
     }
   ]
 }

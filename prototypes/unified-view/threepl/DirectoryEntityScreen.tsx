@@ -2,7 +2,7 @@ import * as React from "react";
 import { toast } from "sonner";
 import { CheckCircle2, Download, Tag, XCircle } from "lucide-react";
 import type { BulkAction } from "@/components/tables-layout";
-import { DirectoryList, type DirectoryColumn, type DirectoryFacet } from "./DirectoryList";
+import { DirectoryList, type DirectoryAlert, type DirectoryColumn, type DirectoryFacet } from "./DirectoryList";
 import {
   DirectoryRecordSheet,
   type RecordReadSection,
@@ -94,10 +94,16 @@ export interface EntityConfig<Row, K extends string> {
     onChange: (next: Row) => void;
     navigate: Navigator;
   }) => React.ReactNode;
+  /** The banner on top — see `DirectoryList`'s `alerts`. */
+  alertsOf?: (rows: Row[]) => DirectoryAlert[];
+  /** The row's ⋯ menu — see `DirectoryList`'s `rowMenu`. */
+  rowMenuOf?: (row: Row) => React.ReactNode;
   /** Verbs beyond archive that this entity's selection supports. */
   extraBulkActions?: (
     selected: Row[],
-    apply: (fn: (row: Row) => Row, message: string) => void
+    apply: (fn: (row: Row) => Row, message: string) => void,
+    /** Clears the selection — for a verb that opens a dialog and commits later. */
+    clear: () => void
   ) => BulkAction[];
 }
 
@@ -287,6 +293,8 @@ export function DirectoryEntityScreen<Row, K extends string>({
         exportRow={config.exportRow}
         onCreate={() => setSheet({ kind: "create" })}
         createLabel={`Create ${config.noun}`}
+        alerts={config.alertsOf?.(rows)}
+        rowMenu={config.rowMenuOf}
         bulkActions={(selected, clear) => {
           const ids = selected.map(config.rowId);
           return [
@@ -304,7 +312,7 @@ export function DirectoryEntityScreen<Row, K extends string>({
             ...(config.extraBulkActions?.(selected, (fn, message) => {
               applyToMany(ids, fn, message);
               clear();
-            }) ?? []),
+            }, clear) ?? []),
           ];
         }}
       />

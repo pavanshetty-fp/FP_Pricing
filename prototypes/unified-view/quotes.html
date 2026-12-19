@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Quotes — FleetPanda</title>
+    <!-- LIGHT BY DEFAULT (Pavan, 2026-10-07): dark only when it was picked by
+         hand on the toggle, before first paint to avoid a flash. -->
+    <script>
+      try {
+        /* The theme before first paint; the Accessibility settings follow
+           once the app loads (src/components/theme/a11y.ts). */
+        var t = localStorage.getItem("fp-theme-choice");
+        if (t === "dark" || t === "wcag-dark") document.documentElement.classList.add("dark");
+      } catch (e) {}
+    </script>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="./main-quotes.tsx"></script>
+  </body>
+</html>

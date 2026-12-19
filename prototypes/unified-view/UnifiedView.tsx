@@ -61,6 +61,7 @@ import {
   Timer,
   Building2,
   Workflow,
+  UsersRound,
 } from "lucide-react";
 import { useTopBannerShown } from "./HeadFold";
 import { MasterAssetsScreen } from "./masterdata/AssetsScreen";
@@ -77,6 +78,7 @@ import { TaxSetupScreen } from "./pricing/TaxSetup";
 import { TaxExemptionsScreen } from "./pricing/TaxExemptions";
 import { FreightSetupScreen } from "./pricing/FreightSetup";
 import { TenantMenu } from "./pricing/TenantMenu";
+import { TeamActivityPage, TeamMembersPage, TeamPermissionsPage } from "./team-mock/TeamAccessScreen";
 import { OrderWellScreen } from "./pricing/OrderWell";
 import { HubPricingScreen } from "./pricing/HubPricing";
 import { MasterCustomersScreen } from "./masterdata/CustomersScreen";
@@ -162,6 +164,10 @@ import type { AccountUser } from "./types";
 const SALES_NAV: NavItem[] = [
   /* First, so it is where Sales opens (Pavan, 2026-10-05). */
   { key: "sales-dashboard", label: "Dashboard", icon: <LayoutDashboard /> },
+  /* CUSTOMERS (Yash, 2026-12-18) — the Master Data customers with who covers
+     each one: bulk assign, and a banner for the uncovered. Against IX-101
+     (Sales customers sit in Archive) — to raise with Pavan. */
+  { key: "sales-customers", label: "Customers", icon: <Contact /> },
   /* ONE ORDERS PAGE (Pavan, 2026-10-07) — Fuel Orders and Asset Orders,
      together, as 3PL's Orders. */
   { key: "sales-orders", label: "Orders", icon: <ClipboardList /> },
@@ -169,6 +175,9 @@ const SALES_NAV: NavItem[] = [
   { key: "quotes", label: "Quotes", icon: <ReceiptText /> },
   /* Customers and Assets moved to Archive as "Sales customers" and "Sales
      assets" — Master Data holds them now (Pavan, 2026-11-13). */
+  /* TEAM ACCESS (Yash, 2026-12-18) — Sales roles, permissions and customer
+     assignment; module setup, so just above the module's settings. */
+  { key: "sales-team-access", label: "Team access", icon: <UsersRound /> },
   /* THE MODULE'S OWN SETTINGS, last — as Service's (Pavan, 2026-10-07). */
   { key: "sales-settings", label: "Sales settings", icon: <SlidersHorizontal /> },
 ];
@@ -274,6 +283,16 @@ const PRICING_NAV: NavItem[] = [
  * why nothing here needed a new one.
  */
 const SUB_NAV: Record<string, NavGroup[]> = {
+  /* TEAM ACCESS (Yash, 2026-12-18) — its pages hang under it, as Pricing's. */
+  "sales-team-access": [
+    {
+      items: [
+        { key: "sales-team-members", label: "Members", icon: <UsersRound /> },
+        { key: "sales-team-permissions", label: "Permissions", icon: <ShieldCheck /> },
+        { key: "sales-team-activity", label: "Activity", icon: <History /> },
+      ],
+    },
+  ],
   "pricing-change-log": [
     {
       items: [
@@ -937,6 +956,14 @@ const [archiveVersion, setArchiveVersion] = React.useState<"v1" | "v2">("v1");
         return <CustomersScreen focus={focus} />;
       case "assets":
         return <AssetsScreen focus={focus} />;
+      case "sales-customers":
+        return <MasterCustomersScreen sales onTotalChange={setListTotal} />;
+      case "sales-team-members":
+        return <TeamMembersPage />;
+      case "sales-team-activity":
+        return <TeamActivityPage />;
+      case "sales-team-permissions":
+        return <TeamPermissionsPage />;
       case "sales-settings":
         return <SalesSettingsScreen />;
       case "3pl-dashboard":

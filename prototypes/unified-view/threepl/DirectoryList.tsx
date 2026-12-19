@@ -20,7 +20,8 @@ import {
 } from "@/components/tables-layout";
 import { toast } from "sonner";
 import { FuelOrdersViewBar } from "../FuelOrdersViewBar";
-import { HeadFold, displayViewsFor, useHeadFold } from "../HeadFold";
+import { HeadFold, displayViewsFor, topBannerClass, useHeadFold, useTopBanner } from "../HeadFold";
+import { AlertBanner, type BannerAlert } from "@/components/ui/alert-banner";
 import { ListToolbar, ColumnSearchChip, FilterChips, type ListView, useViewBar, ViewStatement } from "../ListToolbar";
 import { ListFilters } from "../ListFilters";
 import { ExportSheet, type ExportFilterRow } from "../ExportSheet";
@@ -118,6 +119,17 @@ function readColFilters(raw: string | undefined): Record<string, string> {
   }
 }
 
+/** One alert on the list's banner — the narrowing its CTA applies is a facet option. */
+export interface DirectoryAlert {
+  id: string;
+  status: BannerAlert["status"];
+  tag?: string;
+  title: string;
+  count: number;
+  /** `facetKey:option` — what "View details" applies. */
+  facet: string;
+}
+
 export interface DirectoryFacet<Row> {
   key: string;
   label: string;
@@ -170,6 +182,13 @@ export interface DirectoryListProps<Row, K extends string> {
   exportRow?: (row: Row) => Record<string, string | number>;
   /** What can be done to a selection. Omitted, the checkbox column is absent. */
   bulkActions?: (selected: Row[], clear: () => void) => BulkAction[];
+  /** THE BANNER ON TOP (Yash, 2026-12-18) — the B2 alert banner: each alert
+   *  applies one facet option (`facetKey:option`) onto the list's own
+   *  filters. Omitted or empty, no banner. */
+  alerts?: DirectoryAlert[];
+  /** The row's ⋯ (UX-46) — drawn in a column keyed `actions`, which the
+   *  caller adds to `columns`. Omitted, no ⋯. */
+  rowMenu?: (row: Row) => React.ReactNode;
   /** Namespaces this list's URL params so four screens can share one address. */
   urlKey: string;
   /**
@@ -247,6 +266,8 @@ export function DirectoryList<Row, K extends string>({
   createLabel,
   exportRow,
   bulkActions,
+  alerts: alertDefs,
+  rowMenu,
   urlKey,
   canWrite = true,
   onTotalChange,
@@ -556,9 +577,40 @@ export function DirectoryList<Row, K extends string>({
     }),
   ];
 
+  /* The banner — dismissed and snoozed for the visit, as on every list. */
+  const [dismissed, setDismissed] = React.useState<ReadonlySet<string>>(new Set());
+  const [snoozedUntil, setSnoozedUntil] = React.useState(0);
+  const [alertApplied, setAlertApplied] = React.useState<string | null>(null);
+  const alerts: BannerAlert[] = (alertDefs ?? [])
+    .filter((a) => a.count > 0 && !dismissed.has(a.id))
+    .map(({ facet, ...a }) => ({
+      ...a,
+      onApply: () => {
+        setApplied([facet]);
+        setAlertApplied(a.id);
+        setPage(1);
+      },
+    }));
+  const alertVisible = alerts.length > 0 && Date.now() >= snoozedUntil;
+  useTopBanner(alertVisible);
+
   const fold = useHeadFold();
   return (
     <div className="flex min-h-0 flex-1 flex-col">
+      {alertVisible && (
+        <AlertBanner
+          className={topBannerClass(fold.collapsed)}
+          alerts={alerts}
+          appliedId={alertApplied}
+          onClearApplied={() => {
+            setApplied([]);
+            setAlertApplied(null);
+            setPage(1);
+          }}
+          onSnooze={(_id, ms) => setSnoozedUntil(Date.now() + ms)}
+          onDismiss={(id) => setDismissed((d) => new Set(d).add(id))}
+        />
+      )}
       {/* THE ADD BUTTON SITS ON THE VIEW ROW, beside Export, as on every
           list (Pavan, 2026-11-02 — it was at the end of the search row). */}
       <HeadFold collapsed={fold.collapsed}>
@@ -755,6 +807,7 @@ export function DirectoryList<Row, K extends string>({
               rowId={rowId}
               renderCell={renderCell}
               actionsKey={"actions" as K}
+              rowMenu={rowMenu}
               columnOrder={columnOrder}
               onReorderColumns={setColumnOrder}
               columnWidths={columnWidths}

@@ -1,11 +1,10 @@
 import * as React from "react";
 import { toast } from "sonner";
-import { ChevronDown, ChevronRight, CircleStop, Eye, MoreHorizontal, Pencil, Trash2 } from "lucide-react";
+import { CalendarIcon, ChevronDown, ChevronRight, CircleStop, Eye, MoreHorizontal, Pencil, Trash2, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Pill, type PillKind } from "@/components/ui/pill";
 import { Combobox } from "@/components/ui/combobox";
-import { Checkbox } from "@/components/ui/checkbox";
 import { Label } from "@/components/ui/label";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { InputGroup, InputGroupAddon, InputGroupInput, InputGroupText } from "@/components/ui/input-group";
@@ -22,7 +21,8 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
-import { DateField } from "@/components/ui/date-picker";
+import { DATE_LABEL_FMT, DatePanel, DatePopover } from "@/components/ui/date-picker";
+import { PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { cn } from "@/lib/utils";
 import { SheetField, SheetSection } from "@/components/side-sheet/parts";
 import { TableRequiredLabel, TableRowRemove } from "@/components/form-layout/table-cells";
@@ -314,10 +314,10 @@ function HolidayDialog({ tax, holiday, onClose }: { tax: Tax; holiday: TaxHolida
   const [startDay, setStartDay] = React.useState<Date | null>(holiday ? dayOf(holiday.start) : null);
   const [startTime, setStartTime] = React.useState(holiday ? timeOf(holiday.start) : "00:00");
   const [endDay, setEndDay] = React.useState<Date | null>(holiday && !isOpenEnd(holiday.end) ? dayOf(holiday.end) : null);
-  const openAtFirst = !!holiday && isOpenEnd(holiday.end);
-  const [endTime, setEndTime] = React.useState(holiday && !openAtFirst ? timeOf(holiday.end) : "23:59");
-  /* NO END DATE (Yash, 2026-12-21) — runs until it is ended. */
-  const [noEnd, setNoEnd] = React.useState(openAtFirst);
+  const [endTime, setEndTime] = React.useState(holiday && !isOpenEnd(holiday.end) ? timeOf(holiday.end) : "23:59");
+  /* NO END DATE (Yash, 2026-12-21) — the end is optional: left empty, the
+     holiday runs until it is ended. */
+  const noEnd = !endDay;
   /* RELIEF (Yash, 2026-12-21) — not charged, a percent off, or a new rate. */
   const [mode, setMode] = React.useState<ReliefMode>(holiday?.relief.mode ?? "suspend");
   const [amount, setAmount] = React.useState(holiday && holiday.relief.mode !== "suspend" ? String(holiday.relief.value) : "");
@@ -339,7 +339,6 @@ function HolidayDialog({ tax, holiday, onClose }: { tax: Tax; holiday: TaxHolida
     mode === "percent" && !(amount && value > 0 && value < 100) && "Enter a percent off between 0 and 100",
     mode === "rate" && !(amount && value >= 0 && value < tax.rate) && (tax.rate > 0 ? `Enter a rate below the tax's ${unit === "%" ? `${tax.rate}%` : `$${tax.rate}`}` : "Set the tax's rate first"),
     !start && "Choose a start date",
-    !end && "Choose an end date",
     start !== null && end !== null && end <= start && "End after the start",
     clash && `Overlaps ${clash.other.name}`,
   ].filter(Boolean) as string[];
@@ -540,23 +539,25 @@ function HolidayDialog({ tax, holiday, onClose }: { tax: Tax; holiday: TaxHolida
 
             <div className="grid grid-cols-2 gap-4">
               <SheetField label="Start date" required>
-                <DateField value={startDay} disabled={!all} onChange={setStartDay} />
+                <SimpleDate value={startDay} disabled={!all} onChange={setStartDay} label="Start date" />
               </SheetField>
               <SheetField label="Start time" required>
                 <TimeSelect value={startTime} disabled={!all} onChange={setStartTime} label="Start time" />
               </SheetField>
-              <SheetField label="End date" required={!noEnd}>
-                <DateField value={noEnd ? null : endDay} disabled={noEnd || view || (!all && !endOnly)} onChange={setEndDay} dayDisabled={startDay ? { before: startDay } : undefined} />
+              <SheetField label="End date">
+                <SimpleDate
+                  value={endDay}
+                  disabled={view || (!all && !endOnly)}
+                  onChange={setEndDay}
+                  dayDisabled={startDay ? { before: startDay } : undefined}
+                  placeholder="No end date"
+                  clearable
+                  label="End date"
+                />
               </SheetField>
-              <SheetField label="End time" required={!noEnd}>
+              <SheetField label="End time">
                 <TimeSelect value={endTime} disabled={noEnd || view || (!all && !endOnly)} onChange={setEndTime} label="End time" />
               </SheetField>
-              <div className="col-span-2 flex items-center gap-2">
-                <Checkbox id="holiday-no-end" checked={noEnd} disabled={view || (!all && !endOnly)} onCheckedChange={(v) => setNoEnd(v === true)} />
-                <Label htmlFor="holiday-no-end" className="font-normal">
-                  No end date
-                </Label>
-              </div>
             </div>
           </div>
           <DialogFooter>
@@ -638,5 +639,52 @@ function TimeSelect({ value, onChange, disabled, label }: { value: string; onCha
       className="w-full"
       placeholder="Select time"
     />
+  );
+}
+
+/** DATE — the simple calendar (Yash, 2026-12-21): a day picks it and closes.
+ *  `clearable` puts a ✕ on a set date to empty it again (the end date:
+ *  empty = no end date). */
+function SimpleDate({
+  value,
+  onChange,
+  disabled,
+  dayDisabled,
+  placeholder = "Select date",
+  clearable,
+  label,
+}: {
+  value: Date | null;
+  onChange: (d: Date | null) => void;
+  disabled?: boolean;
+  dayDisabled?: React.ComponentProps<typeof DatePanel>["disabled"];
+  placeholder?: string;
+  clearable?: boolean;
+  label: string;
+}) {
+  return (
+    <div className="relative">
+      <DatePopover>
+        <PopoverTrigger asChild disabled={disabled}>
+          <Button
+            variant="outline"
+            disabled={disabled}
+            aria-label={label}
+            className={cn("w-full justify-start font-normal", !value && "text-muted-foreground", clearable && value && "pr-9")}
+          >
+            <CalendarIcon />
+            {value ? DATE_LABEL_FMT.format(value) : placeholder}
+          </Button>
+        </PopoverTrigger>
+        <PopoverContent align="start" className="w-auto p-0">
+          <DatePanel calendarOnly selected={value ?? undefined} disabled={dayDisabled} onSelect={(d) => onChange(d ?? null)} />
+        </PopoverContent>
+      </DatePopover>
+      {clearable && value && !disabled && (
+        <Button variant="ghost" size="icon-sm" className="absolute top-1/2 right-1 -translate-y-1/2" aria-label={`Clear ${label.toLowerCase()}`} onClick={() => onChange(null)}>
+          <X />
+        </Button>
+      )}
+    </div>
   );
 }

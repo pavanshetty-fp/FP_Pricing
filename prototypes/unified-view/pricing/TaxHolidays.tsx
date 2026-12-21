@@ -5,6 +5,10 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Pill, type PillKind } from "@/components/ui/pill";
 import { Combobox } from "@/components/ui/combobox";
+import { Checkbox } from "@/components/ui/checkbox";
+import { Label } from "@/components/ui/label";
+import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
+import { InputGroup, InputGroupAddon, InputGroupInput, InputGroupText } from "@/components/ui/input-group";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import {
@@ -27,8 +31,16 @@ import { SelectionTabsMultiSelect } from "./SelectionTabsMultiSelect";
 import { NOW } from "./changeLog";
 import { ALL_STATES, COUNTIES, STATE_CODES, STATE_NAME, type Tax } from "./taxes";
 import {
+  NOT_CHARGED,
+  OPEN_END,
   STATUS_LABEL,
   addHoliday,
+  fmtEnd,
+  fmtShortEnd,
+  isOpenEnd,
+  rateUnit,
+  reliefText,
+  type ReliefMode,
   conflictOf,
   deleteHoliday,
   endHoliday,
@@ -87,9 +99,10 @@ export function TaxHolidaysSection({ tax }: { tax: Tax }) {
         <td className="px-3 py-2.5 align-top">
           <JurisdictionLines rows={h.rows} />
         </td>
+        <td className="px-3 py-2.5 align-top text-sm">{reliefText(h.relief, tax)}</td>
         <td className="px-3 py-2.5 align-top text-sm tabular-nums">
           <span className="block">{fmtWhen(h.start)} →</span>
-          <span className="block">{fmtWhen(h.end)}</span>
+          <span className="block">{fmtEnd(h.end)}</span>
         </td>
         <td className="px-3 py-2.5 align-top">
           <Pill kind={STATUS_KIND[st]}>{STATUS_LABEL[st]}</Pill>
@@ -139,8 +152,9 @@ export function TaxHolidaysSection({ tax }: { tax: Tax }) {
     >
       <table className="w-full table-fixed border-collapse">
         <colgroup>
-          <col className="w-[26%]" />
-          <col className="w-[24%]" />
+          <col className="w-[22%]" />
+          <col className="w-[20%]" />
+          <col className="w-[16%]" />
           <col />
           <col className="w-[124px]" />
           <col className="w-[44px]" />
@@ -149,6 +163,7 @@ export function TaxHolidaysSection({ tax }: { tax: Tax }) {
           <tr className="border-b border-border bg-fp-table-header">
             <th className={TH}>Name</th>
             <th className={TH}>Jurisdiction</th>
+            <th className={TH}>Relief</th>
             <th className={TH}>Period</th>
             <th className={TH}>Status</th>
             <th aria-hidden />
@@ -157,7 +172,7 @@ export function TaxHolidaysSection({ tax }: { tax: Tax }) {
         <tbody>
           {current.length === 0 && (
             <tr className={cn(TR, "h-11")}>
-              <td colSpan={5} className="px-3 text-sm text-muted-foreground">
+              <td colSpan={6} className="px-3 text-sm text-muted-foreground">
                 No tax holidays scheduled.
               </td>
             </tr>
@@ -165,7 +180,7 @@ export function TaxHolidaysSection({ tax }: { tax: Tax }) {
           {current.map(row)}
           {ended.length > 0 && (
             <tr className={cn(TR, "h-11")}>
-              <td colSpan={5} className="px-1">
+              <td colSpan={6} className="px-1">
                 <Button variant="ghost" size="sm" onClick={() => setPast((v) => !v)} aria-expanded={past}>
                   {past ? <ChevronDown /> : <ChevronRight />}
                   {past ? "Hide past holidays" : `Show past holidays (${ended.length})`}
@@ -298,13 +313,22 @@ function HolidayDialog({ tax, holiday, onClose }: { tax: Tax; holiday: TaxHolida
   const [rows, setRows] = React.useState<DraftRow[]>(firstRows);
   const [startDay, setStartDay] = React.useState<Date | null>(holiday ? dayOf(holiday.start) : null);
   const [startTime, setStartTime] = React.useState(holiday ? timeOf(holiday.start) : "00:00");
-  const [endDay, setEndDay] = React.useState<Date | null>(holiday ? dayOf(holiday.end) : null);
-  const [endTime, setEndTime] = React.useState(holiday ? timeOf(holiday.end) : "23:59");
+  const [endDay, setEndDay] = React.useState<Date | null>(holiday && !isOpenEnd(holiday.end) ? dayOf(holiday.end) : null);
+  const openAtFirst = !!holiday && isOpenEnd(holiday.end);
+  const [endTime, setEndTime] = React.useState(holiday && !openAtFirst ? timeOf(holiday.end) : "23:59");
+  /* NO END DATE (Yash, 2026-12-21) — runs until it is ended. */
+  const [noEnd, setNoEnd] = React.useState(openAtFirst);
+  /* RELIEF (Yash, 2026-12-21) — not charged, a percent off, or a new rate. */
+  const [mode, setMode] = React.useState<ReliefMode>(holiday?.relief.mode ?? "suspend");
+  const [amount, setAmount] = React.useState(holiday && holiday.relief.mode !== "suspend" ? String(holiday.relief.value) : "");
   const [added, setAdded] = React.useState<number | null>(null);
   const [askPast, setAskPast] = React.useState(false);
 
   const start = join(startDay, startTime);
-  const end = join(endDay, endTime);
+  const end = noEnd ? OPEN_END : join(endDay, endTime);
+  const value = Number(amount);
+  const unit = rateUnit(tax);
+  const relief = mode === "suspend" ? NOT_CHARGED : { mode, value };
   const done: HolidayRow[] = rows.filter((r) => r.state && r.counties).map((r) => ({ state: r.state, counties: r.counties! }));
   const clash = start !== null && end !== null && end > start ? conflictOf(hs.list, { id: holiday?.id ?? "", taxId: tax.id, rows: done, start, end }) : null;
   const clashRow = clash ? rows.findIndex((r) => r.state === done[clash.row]?.state) : -1;
@@ -312,6 +336,8 @@ function HolidayDialog({ tax, holiday, onClose }: { tax: Tax; holiday: TaxHolida
     !name.trim() && "Enter a name",
     rows.some((r) => !r.state) && "Choose a state",
     rows.some((r) => r.state && !r.counties) && "Choose counties",
+    mode === "percent" && !(amount && value > 0 && value < 100) && "Enter a percent off between 0 and 100",
+    mode === "rate" && !(amount && value >= 0 && value < tax.rate) && (tax.rate > 0 ? `Enter a rate below the tax's ${unit === "%" ? `${tax.rate}%` : `$${tax.rate}`}` : "Set the tax's rate first"),
     !start && "Choose a start date",
     !end && "Choose an end date",
     start !== null && end !== null && end <= start && "End after the start",
@@ -326,7 +352,7 @@ function HolidayDialog({ tax, holiday, onClose }: { tax: Tax; holiday: TaxHolida
 
   const commit = () => {
     if (!ok || start === null || end === null) return;
-    const body = { taxId: tax.id, name: name.trim(), reason: reason.trim(), rows: done, start, end };
+    const body = { taxId: tax.id, name: name.trim(), reason: reason.trim(), relief, rows: done, start, end };
     if (holiday) {
       updateHoliday({ ...holiday, ...body }, tax.name);
       toast.success(`${body.name} updated`);
@@ -362,6 +388,46 @@ function HolidayDialog({ tax, holiday, onClose }: { tax: Tax; holiday: TaxHolida
               <SheetField label="Reason / reference">
                 <Input value={reason} disabled={!all} onChange={(e) => setReason(e.target.value)} placeholder="Enter reason or reference" />
               </SheetField>
+            </div>
+
+            <div className="flex flex-col gap-3">
+              <SheetField label="Relief" required>
+                <RadioGroup value={mode} disabled={!all} onValueChange={(v) => setMode(v as ReliefMode)} className="flex flex-wrap gap-6">
+                  {(
+                    [
+                      ["suspend", "Not charged"],
+                      ["percent", "Percent off"],
+                      ["rate", "New rate"],
+                    ] as const
+                  ).map(([v, text]) => (
+                    <div key={v} className="flex items-center gap-2">
+                      <RadioGroupItem value={v} id={`relief-${v}`} />
+                      <Label htmlFor={`relief-${v}`} className="font-normal">
+                        {text}
+                      </Label>
+                    </div>
+                  ))}
+                </RadioGroup>
+              </SheetField>
+              {mode !== "suspend" && (
+                <div className="grid grid-cols-2 gap-4">
+                  <SheetField label={mode === "percent" ? "Percent off" : "New rate"} required>
+                    <InputGroup>
+                      <InputGroupInput
+                        inputMode="decimal"
+                        value={amount}
+                        disabled={!all}
+                        placeholder={mode === "percent" ? "0" : "0.00"}
+                        aria-label={mode === "percent" ? "Percent off" : "New rate"}
+                        onChange={(e) => setAmount(e.target.value.replace(/[^0-9.]/g, ""))}
+                      />
+                      <InputGroupAddon align="inline-end">
+                        <InputGroupText>{mode === "percent" ? "%" : unit}</InputGroupText>
+                      </InputGroupAddon>
+                    </InputGroup>
+                  </SheetField>
+                </div>
+              )}
             </div>
 
             <div className="flex flex-col gap-2">
@@ -450,7 +516,7 @@ function HolidayDialog({ tax, holiday, onClose }: { tax: Tax; holiday: TaxHolida
                           {i === clashRow && clash && (
                             <tr className="border-b border-border last:border-b-0">
                               <td colSpan={3} className="px-3 py-1.5 text-xs text-destructive">
-                                {`Overlaps ${clash.other.name} · ${fmtShortWhen(clash.other.start)} → ${fmtShortWhen(clash.other.end)}`}
+                                {`Overlaps ${clash.other.name} · ${fmtShortWhen(clash.other.start)} → ${fmtShortEnd(clash.other.end)}`}
                               </td>
                             </tr>
                           )}
@@ -479,12 +545,18 @@ function HolidayDialog({ tax, holiday, onClose }: { tax: Tax; holiday: TaxHolida
               <SheetField label="Start time" required>
                 <TimeSelect value={startTime} disabled={!all} onChange={setStartTime} label="Start time" />
               </SheetField>
-              <SheetField label="End date" required>
-                <DateField value={endDay} disabled={view || (!all && !endOnly)} onChange={setEndDay} dayDisabled={startDay ? { before: startDay } : undefined} />
+              <SheetField label="End date" required={!noEnd}>
+                <DateField value={noEnd ? null : endDay} disabled={noEnd || view || (!all && !endOnly)} onChange={setEndDay} dayDisabled={startDay ? { before: startDay } : undefined} />
               </SheetField>
-              <SheetField label="End time" required>
-                <TimeSelect value={endTime} disabled={view || (!all && !endOnly)} onChange={setEndTime} label="End time" />
+              <SheetField label="End time" required={!noEnd}>
+                <TimeSelect value={endTime} disabled={noEnd || view || (!all && !endOnly)} onChange={setEndTime} label="End time" />
               </SheetField>
+              <div className="col-span-2 flex items-center gap-2">
+                <Checkbox id="holiday-no-end" checked={noEnd} disabled={view || (!all && !endOnly)} onCheckedChange={(v) => setNoEnd(v === true)} />
+                <Label htmlFor="holiday-no-end" className="font-normal">
+                  No end date
+                </Label>
+              </div>
             </div>
           </div>
           <DialogFooter>

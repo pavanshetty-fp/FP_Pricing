@@ -410,9 +410,12 @@ export function OrderDetailsSheet({ order: o, onClose, level }: { order: PricedO
       gallons: o.gallons,
       perGal: productTotal / o.gallons,
       amount: productTotal,
-      lines: o.components.filter((c) => c.group !== "Fee" && c.group !== "Tax").map((c) => ({ key: c.key, group: c.group, name: c.name, perGal: c.perGal, amount: c.amount })),
+      lines: o.components
+        .filter((c) => c.group !== "Fee" && c.group !== "Tax")
+        .map((c) => (c.key === "base" && o.source.kind === "contract" ? { key: c.key, group: "Contract price", name: o.source.code, perGal: c.perGal, amount: c.amount } : { key: c.key, group: c.group as string, name: c.name, perGal: c.perGal, amount: c.amount })),
+      source: o.source,
     },
-    ...o.extras.map((x) => ({ key: x.rowId, productId: x.productId, name: productOf(x.productId).name, gallons: x.gallons, perGal: x.perGal, amount: x.amount, lines: x.parts })),
+    ...o.extras.map((x) => ({ key: x.rowId, productId: x.productId, name: productOf(x.productId).name, gallons: x.gallons, perGal: x.perGal, amount: x.amount, lines: x.parts, source: x.source })),
   ];
   const totalGal = prods.reduce((t, x) => t + x.gallons, 0);
   const productsAmount = prods.reduce((t, x) => t + x.amount, 0);
@@ -622,9 +625,17 @@ export function OrderDetailsSheet({ order: o, onClose, level }: { order: PricedO
                     {/* THE PRODUCT — its gallons and everything it carries. */}
                     <tr className="border-b border-border">
                       <td className="px-3 py-1.5 align-top font-medium">
-                        <span className="flex min-w-0 items-center gap-1.5 py-1">
+                        <span className="flex min-w-0 items-start gap-1.5 py-1">
                           {fold(x.key, x.name)}
-                          <span className="truncate">{x.name}</span>
+                          <span className="flex min-w-0 flex-col items-start gap-1">
+                            <span className="max-w-full truncate">{x.name}</span>
+                            {/* WHERE THE FUEL PRICE CAME FROM (Yash, 2026-12-21) — under the
+                                name, so the name keeps its width; the contract's code is on
+                                the Contract price line below. */}
+                            <Pill kind={x.source.kind === "contract" ? "info" : "neutral"} className="shrink-0">
+                              {x.source.kind === "contract" ? "Contract" : "Configuration"}
+                            </Pill>
+                          </span>
                         </span>
                       </td>
                       <td className={`${TD} tabular-nums`}>{x.gallons.toLocaleString()} gal</td>

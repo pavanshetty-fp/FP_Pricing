@@ -25,6 +25,7 @@ import {
   Caravan,
   Handshake,
   FileSignature,
+  ListOrdered,
   DollarSign,
   Wrench,
   HardHat,
@@ -44,6 +45,8 @@ import {
   Warehouse,
   Factory,
   FileText,
+  Ban,
+  Printer,
   Settings,
   History,
   ChartColumn,
@@ -71,6 +74,8 @@ import { OrderTraceScreen } from "./pricing/OrderTraceScreen";
 import { CustomerPricingScreen, ShiptoPricingScreen } from "./pricing/ConfigScreens";
 import { BulkRulesScreen, BulkTemplatesScreen } from "./pricing/BulkRulesScreen";
 import { MarginSetupScreen, MarketSetupScreen, RateTypeSetupScreen } from "./pricing/SetupScreens";
+import { ContractsScreen } from "./pricing/ContractScreens";
+import { BlockedOrdersScreen, ContractSettingsScreen, ContractUsageScreen, DeliveryBalancesScreen, SelectionRulesScreen } from "./pricing/ContractPages";
 import { NoticeHoldsScreen, NoticeRecipientsScreen, NoticeRulesScreen, NoticeTemplatesScreen, NoticesDashboardScreen, SentNoticesScreen } from "./pricing/NoticeScreens";
 import { FeeSetupScreen } from "./pricing/FeeSetup";
 import { TaxSetupScreen } from "./pricing/TaxSetup";
@@ -261,6 +266,8 @@ const PRICING_NAV: NavItem[] = [
   { key: "pricing-hub", label: "Hub-based pricing", icon: <Warehouse /> },
   { key: "pricing-insights", label: "Order pricing insights", icon: <ChartColumn /> },
   { key: "pricing-notices", label: "Price notices", icon: <Bell /> },
+  /* CONTRACTS AFTER PRICE NOTICES (Yash, 2026-12-21). */
+  { key: "pricing-contracts", label: "Contracts", icon: <FileSignature /> },
 ];
 
 /**
@@ -304,6 +311,20 @@ const SUB_NAV: Record<string, NavGroup[]> = {
         { key: "pricing-notices-recipients", label: "Recipients", icon: <Users /> },
         { key: "pricing-notices-sent", label: "Sent notices", icon: <Mail /> },
         { key: "pricing-notices-holds", label: "Holds", icon: <PauseCircle /> },
+      ],
+    },
+  ],
+  /* CONTRACTS (Yash, 2026-12-21) — the list, and Usage: the ledger every
+     contract draws on, used to audit and reconcile. */
+  "pricing-contracts": [
+    {
+      items: [
+        { key: "pricing-contracts-list", label: "Contracts", icon: <FileSignature /> },
+        { key: "pricing-contracts-usage", label: "Usage", icon: <ListOrdered /> },
+        { key: "pricing-contracts-blocked", label: "Blocked orders", icon: <Ban /> },
+        { key: "pricing-contracts-balances", label: "Delivery balances", icon: <Printer /> },
+        { key: "pricing-contracts-rules", label: "Selection rules", icon: <Workflow /> },
+        { key: "pricing-contracts-settings", label: "Settings", icon: <Settings /> },
       ],
     },
   ],
@@ -730,7 +751,7 @@ const [archiveVersion, setArchiveVersion] = React.useState<"v1" | "v2">("v1");
   const pricingNav = usePricingNav();
   React.useEffect(() => {
     if (!pricingNav.go) return;
-    setNavKey(pricingNav.go.key.startsWith("pricing-log") ? "pricing-change-log" : pricingNav.go.key.startsWith("pricing-setup") ? "pricing-setup" : pricingNav.go.key.startsWith("pricing-notices") ? "pricing-notices" : "pricing-configuration");
+    setNavKey(pricingNav.go.key.startsWith("pricing-log") ? "pricing-change-log" : pricingNav.go.key.startsWith("pricing-setup") ? "pricing-setup" : pricingNav.go.key.startsWith("pricing-notices") ? "pricing-notices" : pricingNav.go.key.startsWith("pricing-contracts") ? "pricing-contracts" : "pricing-configuration");
     setSubKey(pricingNav.go.key);
   }, [pricingNav.go]);
   /* THE CURRENT PAGE SCROLLS INTO VIEW IN THE SIDE NAV (Yash, 2026-11-17) —
@@ -1079,6 +1100,19 @@ const [archiveVersion, setArchiveVersion] = React.useState<"v1" | "v2">("v1");
         return <NoticeHoldsScreen />;
       case "pricing-notices-sent":
         return <SentNoticesScreen />;
+      case "pricing-contracts":
+      case "pricing-contracts-list":
+        return <ContractsScreen />;
+      case "pricing-contracts-usage":
+        return <ContractUsageScreen />;
+      case "pricing-contracts-blocked":
+        return <BlockedOrdersScreen />;
+      case "pricing-contracts-balances":
+        return <DeliveryBalancesScreen />;
+      case "pricing-contracts-rules":
+        return <SelectionRulesScreen />;
+      case "pricing-contracts-settings":
+        return <ContractSettingsScreen />;
       case "pricing-order-well":
         return <OrderWellScreen />;
       case "pricing-hub":

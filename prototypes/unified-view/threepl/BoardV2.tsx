@@ -1,6 +1,6 @@
 import * as React from "react";
 import { useA11y } from "@/components/theme/a11y";
-import { Check, Handshake, Info, MapPin, Truck, UserRound, Container, type LucideIcon } from "lucide-react";
+import { CalendarRange, Check, Fuel, Gauge, Handshake, Info, MapPin, Truck, UserRound, Container, type LucideIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { CodeDisc } from "@/components/ui/code-disc";
@@ -97,6 +97,11 @@ const UNIT_ICON: Record<string, LucideIcon> = {
   technician: UserRound,
   salesRep: UserRound,
   asset: Container,
+  /* PRICING CONTRACTS (Yash, 2026-12-21) — the products a card covers and
+     the gallons it has left. Additive: no other board uses these keys. */
+  fuel: Fuel,
+  allocation: Gauge,
+  validity: CalendarRange,
 };
 
 function UnitProperties({ u }: { u: BoardCardUnit }) {

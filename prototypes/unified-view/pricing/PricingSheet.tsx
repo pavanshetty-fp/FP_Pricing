@@ -51,6 +51,8 @@ import { lockMessage, useBulkLock } from "./bulkRules";
 import { BannerInline } from "@/components/ui/banner";
 import { CATEGORIES } from "./seed";
 import { HUBS } from "./pricingConfig";
+import { contractPricing, fmtDay, useContracts } from "./contracts";
+import { go } from "./ContractScreens";
 import { APPLIED_LABEL, UNCONFIGURED, customerPricing, historyOf, perGal, type PricingTarget } from "./pricingConfig";
 import { FeeGroups, useFeeLines } from "./FeeApplication";
 import { isCharged, perGallon } from "./fees";
@@ -365,6 +367,11 @@ function PricingSheetBody({
 
   /* THE RECORD AS IT STANDS NOW — for the summary. */
   const live = isRow ? log.rows.find((r) => r.id === target.rowId) : undefined;
+  /* CONTRACT PRICING COMES FIRST (Yash, 2026-12-21) — a live contract that
+     covers this ship-to's product sets its price: the rate type and market
+     are locked here, the margin is not (contracts carry none). */
+  useContracts();
+  const byContract = live && live.channel !== "3pl" ? contractPricing(live.customerId, live.shiptoId, live.productId) : null;
   const places = usePlaces();
   const sample = live ?? found.record ?? log.rows.find((r) => r.customerId === (target as { customerId: string }).customerId)!;
   const now = withDraft(sample, draft);
@@ -374,7 +381,7 @@ function PricingSheetBody({
   const feePerGal = feeLines.filter((l) => !l.removed && isCharged(l.fee)).reduce((t, l) => t + perGallon(l.fee), 0);
   const part = (s: Setting) => (s === "fee" ? feePerGal : readSetting(now, s, ents).value);
   /* No rate type, no base price. */
-  const base = isRow && now.rateType && !onVendor ? sample.base : null;
+  const base = byContract ? byContract.price : isRow && now.rateType && !onVendor ? sample.base : null;
   const effective = (base ?? 0) + part("margin") + part("fee") + part("tax") + part("adder") - now.discount;
   /* VENDOR PRICING — the vendor's base, and a margin per vendor: a range. */
   const vRange = marginRange({ margins: draft.margin, vendorMargins: vendorRows }, ents);
@@ -622,7 +629,7 @@ function PricingSheetBody({
       headerAside={
         <span className="flex items-center gap-1.5">
           {tpl && <Pill>3PL</Pill>}
-          {configured ? <Pill>{applied}</Pill> : <Pill kind="caution">{UNCONFIGURED}</Pill>}
+          {byContract ? <Pill kind="info">Contract</Pill> : configured ? <Pill>{applied}</Pill> : <Pill kind="caution">{UNCONFIGURED}</Pill>}
           <DraftStatusChip tone="neutral" label="Draft" saveState={saveState} showStatus={false} />
         </span>
       }
@@ -651,6 +658,24 @@ function PricingSheetBody({
         <LockedArea message={lockText}>
         <fieldset disabled={!!lock} className={cn("m-0 min-w-0 border-0 p-0", lock && "pointer-events-none")}>
         <div className="flex min-w-0 flex-col gap-10">
+          {byContract && (
+            <SheetSection
+              title="Contract pricing"
+              action={
+                <Button variant="ghost" size="sm" onClick={() => go("pricing-contracts-list", [], byContract.contract.id)}>
+                  View contract
+                </Button>
+              }
+            >
+              <dl className="flex flex-col">
+                <RailRow variant="line" label="Contract" value={byContract.contract.code} />
+                <RailRow variant="line" label="Contract price" value={`${perGal(byContract.price)}/gal`} />
+                <RailRow variant="line" label="Valid through" value={fmtDay(byContract.contract.end)} />
+              </dl>
+            </SheetSection>
+          )}
+          <LockedArea message={byContract ? `Priced by contract ${byContract.contract.code}. Contract pricing comes first and can't be overridden here.` : null}>
+          <fieldset disabled={!!byContract} className={cn("m-0 min-w-0 border-0 p-0", byContract && "pointer-events-none opacity-60")}>
           <SheetSection title="Details" id="pricing-details">
             <div className="grid grid-cols-2 gap-4">
               {(["rateType", "market"] as const).map((s) => {
@@ -696,6 +721,8 @@ function PricingSheetBody({
               </>
             )}
           </SheetSection>
+          </fieldset>
+          </LockedArea>
           {!isRow && (
             <SheetSection title="Margin source">
               <RadioGroup value={source} onValueChange={(v) => setSource(v as Source)} className="flex gap-6">
@@ -826,7 +853,7 @@ function PricingSheetBody({
         <SheetRail>
           <SummaryCard title="Price summary">
             <dl className="flex flex-col">
-              {base !== null && <RailRow variant="line" label="Base price ($/gal)" value={perGal(base)} />}
+              {base !== null && <RailRow variant="line" label={byContract ? "Contract price ($/gal)" : "Base price ($/gal)"} value={perGal(base)} />}
               {onVendor && <RailRow variant="line" label="Base price ($/gal)" value={VENDOR_BASE} />}
               {/* A CUSTOMER PRICED FROM ITS SHIP-TOS OR HUBS sets no margin,
                   tax or fee here — the summary shows only what it does set. */}

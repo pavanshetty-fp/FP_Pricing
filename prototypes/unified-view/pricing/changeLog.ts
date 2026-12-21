@@ -224,14 +224,24 @@ const setUp = (s: { id: string; customerId: string }) => s.customerId === "capro
 /** The customers seeded history is drawn from — new accounts have none. */
 const SEED_CUSTOMERS = CUSTOMERS.filter((c) => !NEW_ACCOUNTS.includes(c.id));
 
+const CONTRACT_PRODUCTS: Record<string, string[]> = {
+  onsite: ["ulsd", "ddt"], adamas: ["u87"], mustang: ["ddt"], houma: ["mgo"], magnolia: ["b20"], panhandle: ["lpg"],
+  "east-tx": ["dct"], "red-stick": ["u87", "m89"], "san-jacinto": ["ulsd"], "gulf-south": ["ulsd"], "hill-country": ["dct"],
+};
+
 function seedRows(): ConfigRow[] {
   return SHIPTOS.flatMap((s) => {
     /* A new account's ship-tos carry most of its products — 8 to 11. */
     const n = NEW_ACCOUNTS.includes(s.customerId) && s.customerId !== "gulf-bend" ? 8 + Math.floor(hash(`n${s.id}`) * 4) : 2 + Math.floor(hash(`n${s.id}`) * 3);
     const start = Math.floor(hash(`p${s.id}`) * PRODUCTS.length);
     const st = stateOf(s);
-    return Array.from({ length: n }, (_, i): ConfigRow => {
-      const p = PRODUCTS[(start + i * 5) % PRODUCTS.length];
+    /* CONTRACT PRODUCTS (Yash, 2026-12-21) — a customer's first ship-tos also
+       price the products its sample contracts cover, so contract pricing
+       shows in configuration and on orders. Added after the usual picks. */
+    const picks = Array.from({ length: n }, (_, i) => PRODUCTS[(start + i * 5) % PRODUCTS.length]);
+    const own = SHIPTOS.filter((x) => x.customerId === s.customerId).indexOf(s);
+    const extra = own < 4 ? (CONTRACT_PRODUCTS[s.customerId] ?? []).filter((id) => !picks.some((p) => p.id === id)).map((id) => PRODUCTS.find((p) => p.id === id)!).filter(Boolean) : [];
+    return [...picks, ...extra].map((p): ConfigRow => {
       const id = `${s.id}~${p.id}`;
       const margin = CUSTOMER_MARGIN[s.customerId] ?? "m-standard-rack-margin";
       return {

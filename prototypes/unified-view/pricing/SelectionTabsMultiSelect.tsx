@@ -39,6 +39,9 @@ export interface SelectionTabsMultiSelectProps {
   onChange: (next: string[]) => void;
   autoFocus?: boolean;
   "aria-label"?: string;
+  /** A ROW PICKER (picking makes rows, FPDS §10f; Contracts 2026-12-21): the cell
+   *  shows its own row's value, not the summary; "" shows the placeholder. */
+  display?: string;
 }
 
 const plural = (w: string) => (w.endsWith("y") ? `${w.slice(0, -1)}ies` : w.endsWith("s") ? w : `${w}s`);
@@ -65,6 +68,7 @@ export function SelectionTabsMultiSelect({
   onChange,
   autoFocus,
   "aria-label": ariaLabel,
+  display,
 }: SelectionTabsMultiSelectProps) {
   const taken = new Set(unavailable ?? []);
   const free = taken.size ? options.filter((o) => !taken.has(o)) : options;
@@ -125,7 +129,7 @@ export function SelectionTabsMultiSelect({
       return on ? [...from, ...shown.filter((o) => !from.includes(o))] : from.filter((o) => !shown.includes(o));
     });
 
-  const s = summarise(values, options, allOption, placeholder, unitLabel);
+  const s = display !== undefined ? { lead: display || placeholder, more: 0, empty: !display } : summarise(values, options, allOption, placeholder, unitLabel);
 
   return (
     <Popover

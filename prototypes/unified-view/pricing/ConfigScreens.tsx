@@ -68,6 +68,7 @@ import {
   type CustomerPricing,
   type PricingTarget,
 } from "./pricingConfig";
+import { contractPricing, useContracts } from "./contracts";
 
 /*
   PRICING CONFIGURATION › SHIP-TO AND CUSTOMER (Yash, 2026-11-17).
@@ -173,7 +174,10 @@ const SHIPTO_COLUMNS: ListColumn<SKey>[] = [
 ];
 
 const shiptoPair = (r: ConfigRow) => fpIdOf(r.id);
-const appliedOf = (r: ConfigRow) => (r.configured ? APPLIED_LABEL[r.applied] : UNCONFIGURED);
+const appliedBase = (r: ConfigRow) => (r.configured ? APPLIED_LABEL[r.applied] : UNCONFIGURED);
+/** CONTRACT PRICING (Yash, 2026-12-21) — a ship-to's product a live contract
+ *  covers takes the contract's price, first and not overridable here. */
+export const CONTRACT_APPLIED = "Contract";
 
 const VIA_FACET = { system: "Nearest market", manual: "Manual" } as const;
 
@@ -266,6 +270,16 @@ export function ShiptoPricingScreen() {
     return [...out.entries()];
   }, [rows, log.meta, ents]);
   const facts = React.useMemo(() => new Map(rows.map((r) => [r.id, factsOf(r, ents)])), [rows, ents]);
+  const contractStore = useContracts();
+  const contractOf = React.useMemo(() => {
+    const m = new Map<string, ReturnType<typeof contractPricing>>();
+    return (r: ConfigRow) => {
+      if (r.channel === "3pl") return null;
+      if (!m.has(r.id)) m.set(r.id, contractPricing(r.customerId, r.shiptoId, r.productId));
+      return m.get(r.id)!;
+    };
+  }, [contractStore]); // eslint-disable-line react-hooks/exhaustive-deps
+  const appliedOf = (r: ConfigRow) => (contractOf(r) ? CONTRACT_APPLIED : appliedBase(r));
   /* FEES FROM THE FEE RULE ENGINE (Yash, 2026-11-24) — what reaches the price
      by scope, less what was removed; the cell opens them. */
   const rowFees = useRowFees();
@@ -275,8 +289,8 @@ export function ShiptoPricingScreen() {
   const freightStore = useFreight();
   const places = usePlaces();
   const effective = React.useCallback(
-    (r: ConfigRow) => effectivePrice(r, ents) - readSetting(r, "fee", ents).value + feeOf(r).perGal,
-    [ents, feeOf]
+    (r: ConfigRow) => effectivePrice(r, ents) - readSetting(r, "fee", ents).value + feeOf(r).perGal - (contractOf(r) ? r.base - contractOf(r)!.price : 0),
+    [ents, feeOf, contractOf]
   );
   /* VENDOR PRICING — no base price here, and the margin is per vendor, so
      the price is what goes on top of the vendor's, as a range. */
@@ -311,10 +325,12 @@ export function ShiptoPricingScreen() {
         case "county":
           return [f.county];
         case "applied":
-          /* THE HUB UNDER "Hub" — the Hub column folded in (2026-11-17). */
-          return [appliedOf(r)];
+          /* THE HUB UNDER "Hub" — the Hub column folded in (2026-11-17). The
+             contract's code under "Contract". */
+          return contractOf(r) ? [CONTRACT_APPLIED, contractOf(r)!.contract.code] : [appliedOf(r)];
         case "base":
           /* No rate type, no base price (Yash, 2026-12-02). */
+          if (contractOf(r)) return [perGal(contractOf(r)!.price)];
           return [!r.rateType ? "—" : isVendorRate(r) ? VENDOR_BASE : perGal(r.base)];
         case "market":
           /* A ship-to not priced yet still shows a market the lookup gave it. */
@@ -443,7 +459,7 @@ export function ShiptoPricingScreen() {
       case "applied":
         return (
           <span className="flex min-w-0 flex-col items-start gap-0.5">
-            {r.configured ? <Pill>{l[0]}</Pill> : <Pill kind="caution">{l[0]}</Pill>}
+            {l[0] === CONTRACT_APPLIED ? <Pill kind="info">{l[0]}</Pill> : r.configured ? <Pill>{l[0]}</Pill> : <Pill kind="caution">{l[0]}</Pill>}
             {l[1] && <span className="truncate text-xs text-muted-foreground">{l[1]}</span>}
           </span>
         );
@@ -476,7 +492,7 @@ export function ShiptoPricingScreen() {
           { key: "shipto", label: "Ship-to", searchable: true },
           ...(mode === "both" ? [{ key: "channel", label: "Channel", order: [CHANNEL_LABEL.first, CHANNEL_LABEL["3pl"]] }] : []),
           { key: "product", label: "Product", searchable: true },
-          { key: "applied", label: "Applied pricing", order: ["Ship-to", "Customer", "Hub", UNCONFIGURED] },
+          { key: "applied", label: "Applied pricing", order: [CONTRACT_APPLIED, "Ship-to", "Customer", "Hub", UNCONFIGURED] },
           { key: "category", label: "Category" },
           { key: "rateType", label: "Rate type" },
           { key: "market", label: "Market", searchable: true },

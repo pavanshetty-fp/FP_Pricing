@@ -14,6 +14,7 @@ import {
 } from "./changeLog";
 import type { StatusKind } from "../statusKind";
 import { VENDORS as VENDOR_NAMES, type OrderFacts } from "./fees";
+import { contractPricing } from "./contracts";
 
 /*
   CHANGE LOG › ORDER PRICE TRACE — the data (Yash, 2026-11-16), after the
@@ -95,7 +96,10 @@ export interface PricedOrder {
    *  priced products, each at its own price per gallon. The order's own
    *  product (rowId) is priced in `components`. */
   extras: OrderLine[];
+  /** WHERE THE FUEL PRICE CAME FROM (Yash, 2026-12-21) — a contract, or the ship-to's configuration. */
+  source: PriceSource;
 }
+export type PriceSource = { kind: "contract"; id: string; code: string } | { kind: "configuration" };
 export interface OrderLine {
   rowId: string;
   productId: string;
@@ -104,6 +108,7 @@ export interface OrderLine {
   amount: number;
   /** Its price, line by line — base, margins, adders, discount. */
   parts: { key: string; group: string; name: string; perGal: number; amount: number }[];
+  source: PriceSource;
 }
 
 function hash(s: string) {
@@ -171,11 +176,14 @@ export function buildOrders(
   const byShipto = new Map<string, ConfigRow[]>();
   for (const r of rows) if (r.configured) byShipto.set(r.shiptoId, [...(byShipto.get(r.shiptoId) ?? []), r]);
   /* A PRODUCT'S PRICE PER GALLON — base, margins, adders and taxes as set. */
-  const partsOfRow = (r: ConfigRow, g: number) => {
+  /* A LIVE CONTRACT PRICES THE FUEL FIRST — its price replaces the base. */
+  const contractAt = (r: ConfigRow, t: number) => (r.channel === "3pl" ? null : contractPricing(r.customerId, r.shiptoId, r.productId, t));
+  const partsOfRow = (r: ConfigRow, g: number, t: number) => {
     const rt = ents.get(r.rateType)?.name ?? "Base";
     const mk = ents.get(r.market)?.name ?? "";
+    const k = contractAt(r, t);
     const list = [
-      { key: "base", group: "Base price", name: `${rt}${mk ? ` · ${mk}` : ""}`, perGal: r.base },
+      k ? { key: "base", group: "Contract price", name: k.contract.code, perGal: k.price } : { key: "base", group: "Base price", name: `${rt}${mk ? ` · ${mk}` : ""}`, perGal: r.base },
       ...r.margins.map((id) => ({ key: `margin-${id}`, group: "Margin", name: ents.get(id)?.name ?? id, perGal: ents.get(id)?.value ?? 0 })),
       ...r.adders.map((id) => ({ key: `adder-${id}`, group: "Adder", name: ents.get(id)?.name ?? id, perGal: ents.get(id)?.value ?? 0 })),
       ...(r.discount ? [{ key: "discount", group: "Discount", name: "Customer discount", perGal: -r.discount }] : []),
@@ -257,16 +265,27 @@ export function buildOrders(
       /* The market's rack price that morning — today's base, moved a little by the day. */
       const basePerGal = Math.round((row.base + (hash(`b${row.market}${daysAgo}`) - 0.5) * 0.12) * 1000) / 1000;
       const effective = at(daysAgo, 6, 0);
+      const ck = contractAt(row, deliveredAt);
       const components: TraceComponent[] = [
-        {
-          key: "base",
-          group: "Base price",
-          name: `${rateType} · ${market}`,
-          how: `Price effective ${fmtShort(effective)} · ${money3(basePerGal)} × ${gallons.toLocaleString()} gal`,
-          perGal: basePerGal,
-          amount: basePerGal * gallons,
-          history: [...histOf("rateType"), ...histOf("market")].sort((a, b) => b.at - a.at),
-        },
+        ck
+          ? {
+              key: "base",
+              group: "Base price",
+              name: `Contract ${ck.contract.code}`,
+              how: `Contract price ${money3(ck.price)} × ${gallons.toLocaleString()} gal`,
+              perGal: ck.price,
+              amount: ck.price * gallons,
+              history: [],
+            }
+          : {
+              key: "base",
+              group: "Base price",
+              name: `${rateType} · ${market}`,
+              how: `Price effective ${fmtShort(effective)} · ${money3(basePerGal)} × ${gallons.toLocaleString()} gal`,
+              perGal: basePerGal,
+              amount: basePerGal * gallons,
+              history: [...histOf("rateType"), ...histOf("market")].sort((a, b) => b.at - a.at),
+            },
       ];
       /* FEES FROM THE FEE RULE ENGINE when it is given (Yash, 2026-11-24). */
       (feesFor ? (["margin", "adder", "tax"] as Setting[]) : (["margin", "fee", "adder", "tax"] as Setting[])).forEach((s) =>
@@ -319,9 +338,10 @@ export function buildOrders(
       const take = Math.min(others.length, 1 + Math.floor(hash(`mn${seed}`) * 3));
       const extras: OrderLine[] = others.slice(0, take).map((r, i) => {
         const g = Math.round((300 + hash(`xg${seed}${i}`) * 3200) / 50) * 50;
-        const parts = partsOfRow(r, g);
+        const parts = partsOfRow(r, g, deliveredAt);
         const amount = parts.reduce((t, x) => t + x.amount, 0);
-        return { rowId: r.id, productId: r.productId, gallons: g, perGal: amount / g, amount, parts };
+        const xk = contractAt(r, deliveredAt);
+        return { rowId: r.id, productId: r.productId, gallons: g, perGal: amount / g, amount, parts, source: xk ? { kind: "contract" as const, id: xk.contract.id, code: xk.contract.code } : { kind: "configuration" as const } };
       });
       const total = components.reduce((t, c) => t + c.amount, 0) + extras.reduce((t, x) => t + x.amount, 0);
       orders.push({
@@ -348,6 +368,7 @@ export function buildOrders(
         total,
         perGal: total / (gallons + extras.reduce((t, x) => t + x.gallons, 0)),
         extras,
+        source: ck ? { kind: "contract", id: ck.contract.id, code: ck.contract.code } : { kind: "configuration" },
         appliedAfterOrder: new Set(components.flatMap((c) => c.history.filter((h) => h.phase === "applied").map((h) => h.changeId))).size,
       });
     }

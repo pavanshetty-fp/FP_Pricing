@@ -487,11 +487,28 @@ function useApplicable(customerId: string, shiptoId?: string) {
  *  pick: the list of them replaces "Add taxes". On the customer an excise tax
  *  is exempted through a dialog (reason, certificate); a tax no ship-to is in
  *  yet can be added to exempt it ahead. A ship-to only lists them. */
-export function ApplicableTaxesSection({ customerId, shiptoId }: { customerId: string; shiptoId?: string }) {
-  return shiptoId ? <ShiptoTaxList customerId={customerId} shiptoId={shiptoId} /> : <CustomerTaxTable customerId={customerId} />;
+/** `bare` — the table alone, inside a section that already has the heading
+ *  (3PL, under its pass-through). */
+export function ApplicableTaxesSection({ customerId, shiptoId, bare }: { customerId: string; shiptoId?: string; bare?: boolean }) {
+  return shiptoId ? <ShiptoTaxList customerId={customerId} shiptoId={shiptoId} bare={bare} /> : <CustomerTaxTable customerId={customerId} bare={bare} />;
 }
 
-function CustomerTaxTable({ customerId }: { customerId: string }) {
+function TaxFrame({ bare, hanging, children }: { bare?: boolean; hanging?: React.ReactNode; children: React.ReactNode }) {
+  if (!bare)
+    return (
+      <SheetSection title="Applicable taxes" id="pricing-applicable-taxes" flush hanging={hanging}>
+        {children}
+      </SheetSection>
+    );
+  return (
+    <div className="flex flex-col">
+      <div className={`overflow-hidden rounded-lg border border-border ${hanging ? "rounded-bl-none" : ""}`}>{children}</div>
+      {hanging && <div className="flex w-full items-center">{hanging}</div>}
+    </div>
+  );
+}
+
+function CustomerTaxTable({ customerId, bare }: { customerId: string; bare?: boolean }) {
   const ex = useExemptions();
   const store = useTaxes();
   const tenant = useTenant();
@@ -509,10 +526,8 @@ function CustomerTaxTable({ customerId }: { customerId: string }) {
   );
   const added = ex.added[customerId] ?? [];
   return (
-    <SheetSection
-      title="Applicable taxes"
-      id="pricing-applicable-taxes"
-      flush
+    <TaxFrame
+      bare={bare}
       hanging={<HangingAdd label="Add tax" disabled={adding || !addable.length} onClick={() => setAdding(true)} />}
     >
       <table className="w-full table-fixed border-collapse">
@@ -623,7 +638,7 @@ function CustomerTaxTable({ customerId }: { customerId: string }) {
         </tbody>
       </table>
       {editing && <ExemptDialog customerId={customerId} tax={editing} onClose={() => setEditing(null)} />}
-    </SheetSection>
+    </TaxFrame>
   );
 }
 
@@ -781,11 +796,11 @@ function MoreList({ label, items, className }: { label: string; items: { title: 
 /** SHIP-TO › APPLICABLE TAXES — a list: the tax, an Exempt pill when its
  *  customer is exempt (the certificate, or "Add certificate no." to add it),
  *  and who exempted it and when. */
-function ShiptoTaxList({ customerId, shiptoId }: { customerId: string; shiptoId: string }) {
+function ShiptoTaxList({ customerId, shiptoId, bare }: { customerId: string; shiptoId: string; bare?: boolean }) {
   const ex = useExemptions();
   const applicable = useApplicable(customerId, shiptoId);
   return (
-    <SheetSection title="Applicable taxes" id="pricing-applicable-taxes" flush>
+    <TaxFrame bare={bare}>
       <table className="w-full table-fixed border-collapse">
         <colgroup>
           <col className="w-[46%]" />
@@ -827,7 +842,7 @@ function ShiptoTaxList({ customerId, shiptoId }: { customerId: string; shiptoId:
           })}
         </tbody>
       </table>
-    </SheetSection>
+    </TaxFrame>
   );
 }
 

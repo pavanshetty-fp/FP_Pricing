@@ -19,7 +19,8 @@ import { ShiptoCount } from "./customerShiptoParts";
 import { TERM_ICONS } from "@/components/ui/term-icons";
 import type { GroupDim } from "@/components/tables-layout";
 import { TwoLineCell, type ListColumn } from "../ListTable";
-import { customerOf, effectivePrice, fmtWhen, marginText, marginValue, plural, productOf, readSetting, shiptoOf, uniq, type ConfigRow, type Setting } from "./changeLog";
+import { PASS_LABEL, passText } from "./PassThrough";
+import { customerOf, effectivePrice, fmtWhen, passes, marginText, marginValue, plural, productOf, readSetting, shiptoOf, uniq, type ConfigRow, type Setting } from "./changeLog";
 import { MODE_LABEL, customerRecordFor, jobFor, jobMessage, metaOf, modeOf, resetToCustomer, resetToDefault, useChangeLog, type MarketJob } from "./changeLogStore";
 
 /** MARKETS BEING UPDATED on the list's banner (Yash, 2026-12-03) — as a bulk run's. */
@@ -289,7 +290,7 @@ export function ShiptoPricingScreen() {
   const freightStore = useFreight();
   const places = usePlaces();
   const effective = React.useCallback(
-    (r: ConfigRow) => effectivePrice(r, ents) - readSetting(r, "fee", ents).value + feeOf(r).perGal - (contractOf(r) ? r.base - contractOf(r)!.price : 0),
+    (r: ConfigRow) => effectivePrice(r, ents) + (passes(r, "fee") ? 0 : feeOf(r).perGal - readSetting(r, "fee", ents).value) - (contractOf(r) ? r.base - contractOf(r)!.price : 0),
     [ents, feeOf, contractOf]
   );
   /* VENDOR PRICING — no base price here, and the margin is per vendor, so
@@ -339,6 +340,7 @@ export function ShiptoPricingScreen() {
           return [dash ? "—" : readSetting(r, key, ents).text];
         case "fee": {
           if (dash) return ["—"];
+          if (passes(r, "fee")) return [passText(r.passThrough!.fee)];
           const c = feeOf(r);
           return [perGal(c.perGal), c.groups];
         }
@@ -353,6 +355,7 @@ export function ShiptoPricingScreen() {
         }
         case "tax": {
           if (dash) return ["—"];
+          if (passes(r, "tax")) return [passText(r.passThrough!.tax)];
           const c = listCell(r, "tax", ents, "tax", "taxes");
           return [c.values, c.count];
         }
@@ -379,7 +382,7 @@ export function ShiptoPricingScreen() {
     key === "base"
       ? isVendorRate(r) ? -1 : r.base
       : key === "fee"
-        ? (r.configured ? feeOf(r).perGal : -1)
+        ? (r.configured ? (passes(r, "fee") ? 0 : feeOf(r).perGal) : -1)
         : key === "margin"
           ? (r.configured ? (isVendorRate(r) ? marginRange(r).min : marginValue(r.margin)) : -1)
           : key === "effective"
@@ -397,8 +400,8 @@ export function ShiptoPricingScreen() {
     rateType: (r) => (r.configured ? [readSetting(r, "rateType", ents).text] : []),
     market: (r) => (r.configured || r.market ? [readSetting(r, "market", ents).text] : []),
     margin: (r) => (!r.configured ? [] : isVendorRate(r) ? vendorMarginTexts(r) : [marginText(r.margin)]),
-    fee: (r) => rowFees(feeRow(r)).filter((x) => x.state === "applied").map((x) => x.fee.name),
-    tax: (r) => readSetting(r, "tax", ents).ids.map((id) => ents.get(id)?.name ?? ""),
+    fee: (r) => r.configured && passes(r, "fee") ? [PASS_LABEL] : rowFees(feeRow(r)).filter((x) => x.state === "applied").map((x) => x.fee.name),
+    tax: (r) => r.configured && passes(r, "tax") ? [PASS_LABEL] : readSetting(r, "tax", ents).ids.map((id) => ents.get(id)?.name ?? ""),
     hub: (r) => [hubOfShipto(r.shiptoId)],
     freight: (r) => [freightCellText(placeOfRow(places, r, ents))[0]],
     state: (r) => [facts.get(r.id)!.state],
@@ -420,6 +423,9 @@ export function ShiptoPricingScreen() {
 
   const renderCell = (r: ConfigRow, key: SKey) => {
     const l = lines(r, key);
+    /* PASSED THROUGH (Yash, 2026-12-22) — the vendor's figure and the markup;
+       no fees or taxes of ours to open. */
+    if ((key === "fee" || key === "tax") && r.configured && passes(r, key)) return <span className="block truncate">{l[0]}</span>;
     if (key === "fee" && r.configured) {
       const c = feeOf(r);
       return <FeeCellButton perGal={c.perGal} count={c.count} groups={c.groups} label={`${productOf(r.productId).name} at ${shiptoOf(r.shiptoId).name}`} onOpen={() => setFeeTarget({ kind: "row", rowId: fpIdOf(r.id) })} />;
@@ -705,6 +711,7 @@ export function CustomerPricingScreen() {
           return [r && r.discount ? perGal(r.discount) : "—"];
         case "fee": {
           if (!r) return ["—"];
+          if (passes(r, "fee")) return [passText(r.passThrough!.fee)];
           const x = custFees(c.customerId);
           return [perGal(x.perGal), x.groups];
         }
@@ -719,6 +726,7 @@ export function CustomerPricingScreen() {
         }
         case "tax": {
           if (!r) return ["—"];
+          if (passes(r, "tax")) return [passText(r.passThrough!.tax)];
           const x = listCell(r, "tax", ents, "tax", "taxes");
           return [x.values, x.count];
         }
@@ -745,6 +753,7 @@ export function CustomerPricingScreen() {
     const l = lines(c, key);
     if (key === "channel") return <Pill>{l[0]}</Pill>;
     if (key === "margin" && l.length > 1 && c.record) return <VendorMarginCell row={c.record} title={l[0]} count={l[1]} />;
+    if ((key === "fee" || key === "tax") && c.record && passes(c.record, key)) return <span className="block truncate">{l[0]}</span>;
     if (key === "fee" && c.record) {
       const x = custFees(c.customerId);
       return <FeeCellButton perGal={x.perGal} count={x.count} groups={x.groups} label={customerOf(c.customerId).name} onOpen={() => setFeeTarget({ kind: "customer", customerId: c.customerId })} />;

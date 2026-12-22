@@ -28,7 +28,8 @@ import { HangingAdd } from "../HangingAdd";
 import { PendingStrip, attend } from "../PendingStrip";
 import { CELL, RecordSheet } from "../RecordSheet";
 import { ActivityCard, RailCard, SheetRail, type TimelineEntry } from "../SheetCards";
-import { NOW, customerOf, fmtWhen, money, plural, productOf, readSetting, shiptoOf, uniq, type ConfigRow, type EntityMap } from "./changeLog";
+import { NOW, customerOf, fmtWhen, money, passes, plural, productOf, readSetting, shiptoOf, uniq, type ConfigRow, type EntityMap } from "./changeLog";
+import { cleanPercent, passText } from "./PassThrough";
 import { CATEGORIES, CUSTOMERS, PRODUCTS, SHIPTOS } from "./seed";
 import { RecordViews, type ViewRow, type ViewTab } from "../masterdata/RecordViews";
 import { FIGURE_STRIP } from "../masterdata/sheetParts";
@@ -79,6 +80,7 @@ import {
   updateTemplate,
   useBulkRules,
   syncSource,
+  type Source,
   valueKind,
   whereMatches,
   whichLabel,
@@ -152,6 +154,7 @@ const CHANGE_ACTION: Record<ChangeRow["action"], string> = {
   set: "Updated",
   adjustAmount: "Updated",
   adjustPercent: "Updated",
+  passThrough: "Updated",
 };
 function WhatChanged({
   changes,
@@ -677,7 +680,7 @@ export function BulkRuleSheet({ target, onClose, onOpen }: { target: BulkSheetTa
         configRows={srcRows}
         ents={bulk.entityMap}
       />
-      <ChangeSection changes={d.changes} onChange={(changes) => set("changes", changes)} entities={[...bulk.entities, ...freightChoices]} />
+      <ChangeSection source={d.source} changes={d.changes} onChange={(changes) => set("changes", changes)} entities={[...bulk.entities, ...freightChoices]} />
       <TargetSection
         id={stepId("exclude")}
         tag="Exclude"
@@ -1322,7 +1325,7 @@ function GroupsSection({
                         return (
                           <tr key={i} className={TR}>
                             {/* WHERE, THEN AND BETWEEN CONDITIONS. */}
-                            <td className="px-3 text-xs font-semibold text-muted-foreground">{i === 0 ? "Where" : matchAt(gi) === "any" ? "Or" : "And"}</td>
+                            <td className="px-3 text-xs font-semibold text-muted-foreground">{i === 0 ? "Where" : matchAt(gi) === "any" && c.field !== "source" && !(i === 1 && g[0].field === "source") ? "Or" : "And"}</td>
                             <td className="relative p-0">
                               <TableCellMultiSelect
                                 values={c.field ? [condLabel(c.field)] : []}
@@ -1633,11 +1636,11 @@ const ENTITY_SETTING: Record<Exclude<ChangeSetting, "base" | "margin">, string> 
  *  Add and Remove side by side — one row each — and an item cannot be both;
  *  Set or Replace says it all and stands alone (Yash, 2026-11-18). Each fee,
  *  tax or adder is picked with its rate and description. */
-function ChangeSection({ changes, onChange, entities }: { changes: ChangeRow[]; onChange: (c: ChangeRow[]) => void; entities: EntityLite[] }) {
+function ChangeSection({ source, changes, onChange, entities }: { source: Source; changes: ChangeRow[]; onChange: (c: ChangeRow[]) => void; entities: EntityLite[] }) {
   const [added, setAdded] = React.useState<number | null>(null);
   const setRow = (i: number, patch: Partial<ChangeRow>) => onChange(changes.map((c, k) => (k === i ? { ...c, ...patch } : c)));
   const byLabel = (l: string) => SETTINGS.find((x) => x.label === l)!.key;
-  const free = (s: ChangeSetting, others: ChangeRow[]) => actionsFor(s, others.filter((o) => o.setting));
+  const free = (s: ChangeSetting, others: ChangeRow[]) => actionsFor(s, others.filter((o) => o.setting), source);
   /* THE ADD SHOWS while some setting can still take a row. */
   const canAdd = changes.some((c) => c.setting) && changes.every((c) => c.setting) && SETTINGS.some((s) => free(s.key, changes).length > 0);
 
@@ -1741,7 +1744,7 @@ function ChangeSection({ changes, onChange, entities }: { changes: ChangeRow[]; 
                       aria-label={`Value, change ${i + 1}`}
                       onChange={(name) => setRow(i, { entityIds: [idOf(name)] })}
                     />
-                  ) : kind === "entities" ? (
+                  ) : kind === "entities" && c.action !== "passThrough" ? (
                     <TableCellMultiSelect
                       values={c.entityIds.map(nameOf)}
                       options={offered.map((e) => e.name)}
@@ -1756,9 +1759,9 @@ function ChangeSection({ changes, onChange, entities }: { changes: ChangeRow[]; 
                       numeric
                       value={c.amount}
                       disabled={kind === "none"}
-                      placeholder={kind === "none" ? "" : c.action === "adjustPercent" ? "0.0" : "0.0000"}
+                      placeholder={kind === "none" ? "" : c.action === "passThrough" ? "0" : c.action === "adjustPercent" ? "0.0" : "0.0000"}
                       aria-label={`Value, change ${i + 1}`}
-                      onChange={(v) => setRow(i, { amount: v })}
+                      onChange={(v) => setRow(i, { amount: c.action === "passThrough" ? cleanPercent(v) : v })}
                     />
                   )}
                 </td>
@@ -1798,6 +1801,7 @@ const VERB: Record<ChangeRow["action"], string> = {
   add: "Add",
   remove: "Remove",
   replace: "Replace all with",
+  passThrough: "Pass-through",
 };
 
 /** WHAT CHANGES — each setting a heading of its own (Yash, 2026-11-18), then
@@ -1837,7 +1841,7 @@ function Settings({ changes, ents }: { changes: ChangeRow[]; ents: EntityMap }) 
                     <span className="min-w-0 truncate text-foreground">
                       {c.setting === "freight"
                         ? c.entityIds[0] === NO_FREIGHT ? "No freight" : (freightById(c.entityIds[0])?.name ?? "—")
-                        : c.setting === "rateType" || c.setting === "market"
+                        : c.setting === "rateType" || c.setting === "market" || c.action === "passThrough"
                         ? changeValue(c, ents) || "—"
                         : c.action === "adjustPercent"
                           ? `${Number(c.amount) >= 0 ? "+" : ""}${Number(c.amount)}%`
@@ -2769,8 +2773,8 @@ function Breakdown({ row, ents, lines, priceAfter }: { row: ConfigRow; ents: Ent
     ["Rate type", row.configured ? ents.get(row.rateType)?.name ?? "—" : "Not set"],
     ["Base price", row.configured ? money(row.base) : "Not set"],
     ["Margin", row.configured ? money(readSetting(row, "margin", ents).value) : "Not set"],
-    ["Fees", row.configured ? money(readSetting(row, "fee", ents).value) : "—"],
-    ["Taxes", row.configured ? money(readSetting(row, "tax", ents).value) : "—"],
+    ["Fees", !row.configured ? "—" : passes(row, "fee") ? passText(row.passThrough!.fee) : money(readSetting(row, "fee", ents).value)],
+    ["Taxes", !row.configured ? "—" : passes(row, "tax") ? passText(row.passThrough!.tax) : money(readSetting(row, "tax", ents).value)],
     ["Adders", row.configured ? money(readSetting(row, "adder", ents).value) : "—"],
   ];
   const after = new Map(lines.map((l) => [l.label, l.after]));

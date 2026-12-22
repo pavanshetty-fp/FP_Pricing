@@ -1,5 +1,5 @@
 import * as React from "react";
-import { DAY, NOW, readSetting, type ConfigRow, type EntityMap } from "./changeLog";
+import { DAY, NOW, passes, readSetting, type ConfigRow, type EntityMap } from "./changeLog";
 import { VENDOR_RATE_ID } from "./vendorPricing";
 import { customerIn, useTenant } from "./tenant";
 import { CATEGORIES, CUSTOMERS, PRODUCTS, SHIPTOS, customerOf, productOf, shiptoOf, shiptosOfCustomer, type Contact } from "./seed";
@@ -169,6 +169,8 @@ export interface PriceLine {
   margin: number;
   fees: { name: string; value: number }[];
   taxes: { name: string; value: number }[];
+  /** PASSED THROUGH — the vendor's figure, known only on the order. */
+  onOrder?: { fee: boolean; tax: boolean };
   freight: number;
   adders: number;
   total: number;
@@ -313,12 +315,13 @@ export function priceLine(r: ConfigRow, ents: EntityMap, t: number): PriceLine {
   const today = dayKey(t) === dayKey(NOW);
   const base = today ? r.base : r.base + Math.round((hash(`bm${r.id}${dayKey(t)}`) - 0.5) * 600) / 10000;
   const margin = readSetting(r, "margin", ents).value - r.discount;
-  const fees = r.fees.map((id) => ({ name: ents.get(id)?.name ?? id, value: ents.get(id)?.value ?? 0 }));
-  const taxes = r.taxes.map((id) => ({ name: ents.get(id)?.name ?? id, value: ents.get(id)?.value ?? 0 }));
+  const onOrder = { fee: passes(r, "fee"), tax: passes(r, "tax") };
+  const fees = (onOrder.fee ? [] : r.fees).map((id) => ({ name: ents.get(id)?.name ?? id, value: ents.get(id)?.value ?? 0 }));
+  const taxes = (onOrder.tax ? [] : r.taxes).map((id) => ({ name: ents.get(id)?.name ?? id, value: ents.get(id)?.value ?? 0 }));
   const adders = readSetting(r, "adder", ents).value;
   const freight = Math.round((0.03 + hash(`fr${r.id}`) * 0.12) * 10000) / 10000;
   const total = base + margin + fees.reduce((n, f) => n + f.value, 0) + taxes.reduce((n, x) => n + x.value, 0) + adders + freight;
-  return { rowId: r.id, shiptoId: r.shiptoId, productId: r.productId, base, margin, fees, taxes, freight, adders, total };
+  return { rowId: r.id, shiptoId: r.shiptoId, productId: r.productId, base, margin, fees, taxes, onOrder: onOrder.fee || onOrder.tax ? onOrder : undefined, freight, adders, total };
 }
 
 export interface RunResult {

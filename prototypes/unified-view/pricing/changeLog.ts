@@ -170,22 +170,24 @@ export interface ConfigRow {
   /** Vendor pricing only: margins for named vendors. `margin` is the
    *  default every other vendor gets. */
   vendorMargins?: VendorMarginRow[];
-  /** PASS-THROUGH (Vendor pricing, Phase 2) — the vendor's fees and tax billed
-   *  on with one markup each ($ flat or % of the vendor's figure). */
+  /** PASS-THROUGH (3PL, any rate type) — the vendor's fees or taxes billed on
+   *  with a % markup, in place of the ones that apply here. */
   passThrough?: PassThrough;
 }
 
 /** One vendor-specific margin row on a Vendor pricing record. */
 export interface PassMarkup {
   on: boolean;
-  unit: "$" | "%";
-  /** As typed; blank is no markup. */
+  /** Percent of the vendor's figure, as typed; blank is no markup. */
   value: string;
 }
 export interface PassThrough {
   fee: PassMarkup;
   tax: PassMarkup;
 }
+export type PassKind = keyof PassThrough;
+/** Whether this record bills the vendor's fees (or taxes) instead of ours. */
+export const passes = (r: Pick<ConfigRow, "channel" | "passThrough">, kind: PassKind) => r.channel === "3pl" && !!r.passThrough?.[kind].on;
 
 export interface VendorMarginRow {
   id: string;
@@ -493,8 +495,8 @@ export function readSetting(row: ConfigRow, setting: Setting, ents: EntityMap): 
 export const effectivePrice = (row: ConfigRow, ents: EntityMap) =>
   row.base +
   readSetting(row, "margin", ents).value +
-  readSetting(row, "fee", ents).value +
-  readSetting(row, "tax", ents).value +
+  (passes(row, "fee") ? 0 : readSetting(row, "fee", ents).value) +
+  (passes(row, "tax") ? 0 : readSetting(row, "tax", ents).value) +
   readSetting(row, "adder", ents).value -
   row.discount;
 

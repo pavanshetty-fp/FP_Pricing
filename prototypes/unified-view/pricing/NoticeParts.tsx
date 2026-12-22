@@ -53,6 +53,18 @@ interface Col {
   key: string;
   label: string;
   value: (l: PriceLine) => number;
+  /** The fee or tax part it shows, when it is one. */
+  part?: "fee" | "tax";
+}
+
+/* BILLED ON ORDER (Yash, 2026-12-22) — a passed-through fee or tax has no
+   amount until the order: its column says so, and where it would have been
+   folded into the price, a line under Your price does. */
+const ON_ORDER = "Billed on order";
+const waits = (c: Col, l: PriceLine) => !!c.part && !!l.onOrder?.[c.part];
+function onOrderText(tpl: NoticeTemplate, l: PriceLine): string {
+  const parts = (["fee", "tax"] as const).filter((p) => l.onOrder?.[p] && tpl.parts[p] === "include");
+  return !parts.length ? "" : parts.length === 2 ? "Fees and tax billed on order" : parts[0] === "fee" ? "Fees billed on order" : "Tax billed on order";
 }
 
 function columnsOf(tpl: NoticeTemplate, lines: PriceLine[]): { price: (l: PriceLine) => number; total: (l: PriceLine) => number; cols: Col[] } {
@@ -74,11 +86,13 @@ function columnsOf(tpl: NoticeTemplate, lines: PriceLine[]): { price: (l: PriceL
   const cols: Col[] = [];
   for (const p of PARTS) {
     if (tpl.parts[p] !== "separate") continue;
-    if (p === "fee" && tpl.feeColumns === "each") {
+    /* One column per name, unless a line has none to name (passed through). */
+    const waiting = (p === "fee" || p === "tax") && lines.some((l) => l.onOrder?.[p]);
+    if (p === "fee" && tpl.feeColumns === "each" && !waiting) {
       for (const name of [...new Set(lines.flatMap((l) => l.fees.map((f) => f.name)))]) cols.push({ key: `fee:${name}`, label: name, value: (l) => l.fees.find((f) => f.name === name)?.value ?? 0 });
-    } else if (p === "tax" && tpl.taxColumns === "each") {
+    } else if (p === "tax" && tpl.taxColumns === "each" && !waiting) {
       for (const name of [...new Set(lines.flatMap((l) => l.taxes.map((t) => t.name)))]) cols.push({ key: `tax:${name}`, label: name, value: (l) => l.taxes.find((t) => t.name === name)?.value ?? 0 });
-    } else cols.push({ key: p, label: p === "tax" ? "Tax" : p === "fee" ? "Fee" : p === "adders" ? "Adders" : p === "freight" ? "Freight" : "Margin", value: partValue[p] });
+    } else cols.push({ key: p, label: p === "tax" ? "Tax" : p === "fee" ? "Fee" : p === "adders" ? "Adders" : p === "freight" ? "Freight" : "Margin", value: partValue[p], part: p === "fee" || p === "tax" ? p : undefined });
   }
   return { price, total, cols };
 }
@@ -166,12 +180,13 @@ export function EmailView({ email }: { email: NoticeEmail }) {
                         <td className="px-2 py-3 text-right whitespace-nowrap">{money(price(l) * q, dp)}</td>
                         {cols.map((c) => (
                           <td key={c.key} className="px-2 py-3 text-right whitespace-nowrap text-muted-foreground">
-                            {plus(c.value(l) * q, dp)}
+                            {waits(c, l) ? ON_ORDER : plus(c.value(l) * q, dp)}
                           </td>
                         ))}
                         <td className="py-3 pl-2 text-right whitespace-nowrap">
                           <span className="text-base font-semibold">{money(total(l) * q, dp)}</span>
                           <span className="text-xs text-muted-foreground">{unit}</span>
+                          {onOrderText(tpl, l) && <span className="block text-xs text-muted-foreground">{onOrderText(tpl, l)}</span>}
                         </td>
                       </tr>
                     ))}
@@ -311,9 +326,10 @@ function CompactEmail({ email }: { email: NoticeEmail }) {
             <dt className="pb-1 text-sm font-medium">{productOf(l.productId).name}</dt>
             <RailRow variant="line" label="Price" value={money(price(l) * q, dp)} />
             {cols.map((c) => (
-              <RailRow key={c.key} variant="line" label={c.label} value={plus(c.value(l) * q, dp)} />
+              <RailRow key={c.key} variant="line" label={c.label} value={waits(c, l) ? ON_ORDER : plus(c.value(l) * q, dp)} />
             ))}
             <RailRow variant="total" label="Your price" value={`${money(total(l) * q, dp)}${unit}`} />
+            {onOrderText(tpl, l) && <span className="text-right text-xs text-muted-foreground">{onOrderText(tpl, l)}</span>}
           </dl>
         ))}
         <OrderBlock rep={s.rep} small />

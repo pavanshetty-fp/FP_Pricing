@@ -43,9 +43,9 @@ import { ApplicableTaxesSection } from "./TaxExemptions";
 import { inTenant } from "./tenant";
 import { VENDOR_BASE, VENDOR_RATE_ID, defaultVendors, fpIdOf, marginRange, ownFor, ownKeyOf, rangeText } from "./vendorPricing";
 import { VENDORS } from "./vendors";
-import type { PassThrough, VendorMarginRow } from "./changeLog";
+import type { PassKind, PassThrough, VendorMarginRow } from "./changeLog";
 import { HangingAdd } from "../HangingAdd";
-import { NO_PASS, PassThroughSection, markupText, passNote } from "./PassThrough";
+import { NO_PASS, PassThroughSection, passNote, passText } from "./PassThrough";
 import { BreakdownPopover } from "../BreakdownCard";
 import { SelectionTabsMultiSelect } from "./SelectionTabsMultiSelect";
 import { addEntity, configureTplShiptos, configureShiptos, metaOf, existingOff, jobFor, MARGIN_FROM_LABEL, jobMessage, modeOf, nearestFrom, saveDraftMarket, saveMarginSource, type MarginFrom, type MarginSource, shiptoPoint, savePricing, setShiptoMode, useChangeLog } from "./changeLogStore";
@@ -124,7 +124,7 @@ function withDraft(r: ConfigRow, d: Draft, vendorMargins?: VendorMarginRow[], pa
   return {
     ...r,
     vendorMargins: d.rateType[0] === VENDOR_RATE_ID ? vendorMargins ?? r.vendorMargins : undefined,
-    passThrough: d.rateType[0] === VENDOR_RATE_ID ? passThrough ?? r.passThrough : undefined,
+    passThrough: passThrough ?? r.passThrough,
     rateType: d.rateType[0] ?? "",
     market: d.market[0] ?? "",
     margin: d.margin.length && d.margin[0].trim() ? marginOf(d.margin[0]) : "",
@@ -238,7 +238,8 @@ function PricingSheetBody({
   const onVendor = draft.rateType[0] === VENDOR_RATE_ID;
   /** What the record's vendor rows were when the sheet opened. */
   const vendorBefore = React.useRef(found.configured ? found.record?.vendorMargins : undefined);
-  /* PASS-THROUGH (Phase 2) — the vendor's fees and tax, marked up once each. */
+  /* PASS-THROUGH (3PL, any rate type) — the vendor's fees or taxes, marked up,
+     in place of the ones that apply here. */
   const [pass, setPass] = React.useState<PassThrough>(() =>
     found.configured ? (found.record?.passThrough ?? NO_PASS) : (PASS_DRAFTS.get(keyOf(target)) ?? NO_PASS)
   );
@@ -247,8 +248,8 @@ function PricingSheetBody({
     const rows = onVendor ? vendorRows.filter((r) => r.vendors.length || r.margin).map((r) => ({ ...r, margin: r.margin && marginOf(r.margin) })) : undefined;
     const moved = !sameRows(rows, vendorBefore.current);
     const text = (r: VendorMarginRow) => `${r.vendors.join(", ") || "No vendor"}: ${marginText(r.margin)}/gal`;
-    const passThrough = onVendor ? pass : undefined;
-    const notes = [moved ? `Vendor margins · ${rows?.length ? rows.map(text).join(" · ") : "None"}` : null, onVendor ? passNote(pass, passBefore.current) : null].filter(Boolean);
+    const passThrough = tpl ? pass : undefined;
+    const notes = [moved ? `Vendor margins · ${rows?.length ? rows.map(text).join(" · ") : "None"}` : null, tpl ? passNote(pass, passBefore.current) : null].filter(Boolean);
     return { rows, passThrough, note: notes.length ? notes.join(" · ") : null };
   };
   /* AN UNCONFIGURED CUSTOMER'S MARKET IS A PICK IN THE FORM (Yash,
@@ -398,9 +399,12 @@ function PricingSheetBody({
   const now = withDraft(sample, draft);
   /* Fees from the fee rule engine — the charged per-gallon ones that apply here. */
   const feeTarget = isRow ? ({ kind: "row", rowId: fpIdOf(target.rowId) } as const) : ({ kind: "customer", customerId: (target as { customerId: string }).customerId } as const);
-  const feeLines = useFeeLines(configured ? feeTarget : null);
+  /* A 3PL record shows its fees before it is configured too — the switch that
+     replaces them sits on their section. */
+  const feeLines = useFeeLines(configured || tpl ? feeTarget : null);
+  const passed = (k: PassKind) => !!tpl && pass[k].on;
   const feePerGal = feeLines.filter((l) => !l.removed && isCharged(l.fee)).reduce((t, l) => t + perGallon(l.fee), 0);
-  const part = (s: Setting) => (s === "fee" ? feePerGal : readSetting(now, s, ents).value);
+  const part = (s: Setting) => ((s === "fee" || s === "tax") && passed(s) ? 0 : s === "fee" ? feePerGal : readSetting(now, s, ents).value);
   /* No rate type, no base price. */
   const base = byContract ? byContract.price : isRow && now.rateType && !onVendor ? sample.base : null;
   const effective = (base ?? 0) + part("margin") + part("fee") + part("tax") + part("adder") - now.discount;
@@ -552,24 +556,29 @@ function PricingSheetBody({
       : "No ship-to inherits this pricing";
   const applied = isRow ? APPLIED_LABEL[live!.applied] : "Customer";
 
+  const listNew = (l: (typeof LISTS)[number]) => (
+    <Button variant="ghost" size="sm" onClick={() => setCreating(l.setting)}>
+      <Plus />
+      New
+    </Button>
+  );
+  const listPick = (l: (typeof LISTS)[number]) => (
+    <TokenMultiSelect
+      options={names(l.setting).map((e) => e.name)}
+      value={draft[l.setting].map(nameOf)}
+      onChange={(next) => setDraft((d) => ({ ...d, [l.setting]: next.map((n) => idOf(l.setting, n)).filter(Boolean) }))}
+      addLabel={l.add}
+      searchPlaceholder={l.search}
+    />
+  );
+  const taxList = LISTS.find((l) => l.setting === "tax")!;
   const listSection = (l: (typeof LISTS)[number]) => (
     <SheetSection
       key={l.setting}
       title={l.title}
-      action={
-        <Button variant="ghost" size="sm" onClick={() => setCreating(l.setting)}>
-          <Plus />
-          New
-        </Button>
-      }
+      action={listNew(l)}
     >
-      <TokenMultiSelect
-        options={names(l.setting).map((e) => e.name)}
-        value={draft[l.setting].map(nameOf)}
-        onChange={(next) => setDraft((d) => ({ ...d, [l.setting]: next.map((n) => idOf(l.setting, n)).filter(Boolean) }))}
-        addLabel={l.add}
-        searchPlaceholder={l.search}
-      />
+      {listPick(l)}
     </SheetSection>
   );
 
@@ -784,7 +793,6 @@ function PricingSheetBody({
               </SheetSection>
             )
           )}
-          {onVendor && <PassThroughSection value={pass} onChange={setPass} />}
           {!isRow && source === "hub" && (
             <SheetSection title="Margins by hub" flush>
               <div className="border-b border-border p-3">
@@ -824,7 +832,15 @@ function PricingSheetBody({
           )}
           {/* LOCATION-BASED TAXES (Yash, 2026-12-11) — the taxes come from where
               it delivers: the list of them, with exemptions, replaces the pick. */}
-          {locationTaxOn ? (
+          {tpl ? (
+            <PassThroughSection kind="tax" title={locationTaxOn ? "Applicable taxes" : taxList.title} action={locationTaxOn ? undefined : listNew(taxList)} value={pass} onChange={setPass}>
+              {locationTaxOn ? (
+                <ApplicableTaxesSection bare customerId={isRow ? ownerId! : (target as { customerId: string }).customerId} shiptoId={target.kind === "row" ? target.shiptoId : undefined} />
+              ) : (
+                listPick(taxList)
+              )}
+            </PassThroughSection>
+          ) : locationTaxOn ? (
             isRow ? (
               ownerId && target.kind === "row" && <ApplicableTaxesSection customerId={ownerId} shiptoId={target.shiptoId} />
             ) : (
@@ -833,7 +849,13 @@ function PricingSheetBody({
           ) : (
             LISTS.filter((l) => l.setting === "tax").map(listSection)
           )}
-          {configured && <FeeGroups target={feeTarget} lines={feeLines} title="Fee" />}
+          {tpl ? (
+            <PassThroughSection kind="fee" title="Fee" value={pass} onChange={setPass}>
+              <FeeGroups target={feeTarget} lines={feeLines} />
+            </PassThroughSection>
+          ) : (
+            configured && <FeeGroups target={feeTarget} lines={feeLines} title="Fee" />
+          )}
           {/* FREIGHT ON THE FORM (z97h2mpt6j) — what reaches this ship-to, or
               the customer's ship-tos, and how; added and removed here. */}
           {isRow && live ? (
@@ -879,12 +901,10 @@ function PricingSheetBody({
               {(isRow || source === "customer") && (
                 <RailRow variant="line" label="Margin ($/gal)" value={onVendor ? rangeText(vRange.min, vRange.max) : perGal(part("margin"))} />
               )}
-              <RailRow variant="line" label="Tax ($/gal)" value={perGal(part("tax"))} />
-              <RailRow variant="line" label="Fee ($/gal)" value={perGal(part("fee"))} />
+              <RailRow variant="line" label={passed("tax") ? "Tax" : "Tax ($/gal)"} value={passed("tax") ? passText(pass.tax) : perGal(part("tax"))} />
+              <RailRow variant="line" label={passed("fee") ? "Fee" : "Fee ($/gal)"} value={passed("fee") ? passText(pass.fee) : perGal(part("fee"))} />
               <RailRow variant="line" label="Adders ($/gal)" value={perGal(part("adder"))} />
               {now.discount > 0 && <RailRow variant="line" label="Discount ($/gal)" value={`−${perGal(now.discount)}`} />}
-              {onVendor && markupText(pass.fee) && <RailRow variant="line" label="Vendor fee markup" value={markupText(pass.fee)} />}
-              {onVendor && markupText(pass.tax) && <RailRow variant="line" label="Vendor tax markup" value={markupText(pass.tax)} />}
               {base !== null && <RailRow variant="total" label="Effective price ($/gal)" value={perGal(effective)} />}
               {/* ONE LINE (Yash, 2026-12-17) — "Effective price" without the unit
                   leaves room for "Vendor + …" at the total's size; a range

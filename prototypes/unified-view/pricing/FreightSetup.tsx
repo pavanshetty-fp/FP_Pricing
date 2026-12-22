@@ -1657,6 +1657,18 @@ function RateSection({ d, patch, tab, setTab }: { d: Freight; patch: Patch; tab:
     });
     setTab(Math.max(0, Math.min(ti, d.groups.length - 2)));
   };
+  const setMode = (rateMode: RateMode) => {
+    /* A GROUP IS OF ITS MODE — rate groups and gallon ranges never mix;
+       a first one copies the one table's miles and rates. */
+    const kept = rateMode === "one" ? d.groups : d.groups.filter((g) => !!g.gallons === (rateMode === "gallons"));
+    const first =
+      rateMode === "category"
+        ? { name: "Rate group 1", categories: [], bands: d.bands.map((b) => ({ ...b })) }
+        : gallonGroupOf(1000, d.bands);
+    patch({ rateMode, groups: rateMode !== "one" && !kept.length ? [first] : kept });
+    setTab(0);
+    setEditingGal(null);
+  };
   const galTabs = () => (
     <div ref={galRow} className="flex items-center gap-1 border-b border-border px-2">
       <Tabs value={String(ti)} onValueChange={(v) => setTab(Number(v))} className="min-w-0">
@@ -1712,28 +1724,21 @@ function RateSection({ d, patch, tab, setTab }: { d: Freight; patch: Patch; tab:
   return (
     <>
       <SheetSection title="Pricing" id="fr-rates">
-        {/* ALL THREE ON ONE LINE (Yash, 2026-12-17) — short lines under each. */}
-        <OptionCards<RateMode>
+        <OptionCards<"one" | "category">
           id="fr-rate-mode"
           oneLine
-          value={d.rateMode}
+          value={byCategory ? "category" : "one"}
           options={[
             { value: "one", title: "One rate for everything", text: "One table for every category." },
             { value: "category", title: "Different rates by product category", text: "A table per group of categories." },
-            { value: "gallons", title: "Different rates by gallons", text: "A table per gallon range." },
           ]}
-          onChange={(rateMode) => {
-            /* A GROUP IS OF ITS MODE — rate groups and gallon ranges never mix;
-               a first one copies the one table's miles and rates. */
-            const kept = rateMode === "one" ? d.groups : d.groups.filter((g) => !!g.gallons === (rateMode === "gallons"));
-            const first =
-              rateMode === "category"
-                ? { name: "Rate group 1", categories: [], bands: d.bands.map((b) => ({ ...b })) }
-                : gallonGroupOf(1000, d.bands);
-            patch({ rateMode, groups: rateMode !== "one" && !kept.length ? [first] : kept });
-            setTab(0);
-          }}
+          onChange={setMode}
         />
+        {/* BY GALLONS IS A TOGGLE OF THE CHOICE ABOVE (Yash, 2026-12-22) — product
+            category gets its own later. */}
+        {!byCategory && (
+          <ToggleRow title="Group rates by gallons" text="A table per gallon range." on={byGallons} onChange={(on) => setMode(on ? "gallons" : "one")} />
+        )}
       </SheetSection>
       <SheetSection
         title="Mileage ranges"

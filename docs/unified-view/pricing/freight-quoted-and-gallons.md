@@ -25,8 +25,8 @@ Yash, 2026-12-17. Branch `freight-quoted`.
 - Changing the freight group replaces any rate entered on the order.
 - Changing the origin also replaces any rate entered on the order; the toast says "freight rates reset".
 
-**Different rates by gallons**
-- This is a third pricing option. Each gallon range (0–1,000 gal, 1,001–2,000 gal …) is a tab with its own mileage ranges.
+**Group rates by gallons**
+- This is a toggle under One rate for everything (Yash, 2026-12-22; it was a third radio). Product category gets the same toggle later. Each gallon range (0–1,000 gal, 1,001–2,000 gal …) is a tab with its own mileage ranges.
 - Gallon ranges chain like mileage ranges. The last one may be No limit; anything past the last range is quoted.
 - **Generate gallon ranges** sets an end, an interval, and optionally a No limit range. Each new range copies the first tab's mileage ranges.
 - The range is picked by the order's total gallons.

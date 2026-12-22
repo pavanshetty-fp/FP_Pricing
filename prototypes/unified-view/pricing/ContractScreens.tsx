@@ -88,7 +88,7 @@ import {
   type TermKey,
   type Usage,
 } from "./contracts";
-import { AckSheet, ContractFormSheet, DocumentSheet, OrderSheet, PaymentSheet, UpdateSheet, gal, money2, money4, type Opened } from "./ContractForms";
+import { AckSheet, ContractFormSheet, DocumentSheet, OrderSheet, PaymentSheet, SimulateSheet, UpdateSheet, gal, money2, money4, type Opened } from "./ContractForms";
 
 /*
   CONTRACT MANAGEMENT — THE PAGES (Yash, 2026-12-21). A rail item with its
@@ -180,8 +180,8 @@ export function ContractSheets({ open, setOpen }: { open: Opened | null; setOpen
           }}
         />
       )}
-      {top?.sheet === "update" && <UpdateSheet key={top.id} id={top.id} split={top.split} level={level} onClose={close} />}
-      {top?.sheet === "order" && <OrderSheet key={`${top.id}${top.simulate}`} id={top.id} simulate={top.simulate} level={level} onClose={close} />}
+      {top?.sheet === "update" && <UpdateSheet key={`update:${top.id}`} id={top.id} split={top.split} level={level} onClose={close} />}
+      {top?.sheet === "order" && (top.simulate ? <SimulateSheet key={`simulate:${top.id}`} id={top.id} level={level} onClose={close} /> : <OrderSheet key={`order:${top.id}`} id={top.id} level={level} onClose={close} />)}
             {top?.sheet === "payment" && <PaymentSheet id={top.id} level={level} onClose={close} />}
       {top?.sheet === "document" && <DocumentSheet id={top.id} level={level} onClose={close} />}
       {top?.sheet === "ack" && <AckSheet id={top.id} level={level} onClose={close} />}
@@ -589,16 +589,21 @@ function ContractMenuItems({ c, onAct, inSheet = false }: { c: Contract; onAct: 
         <RefreshCw />
         Renew contract
       </DropdownMenuItem>
-      <DropdownMenuItem onSelect={ended ? say(`${c.code} has ended. Renew it instead.`) : () => onAct({ sheet: "form", kind: "volume", fromId: c.id })}>
-        <FilePlus2 />
-        Additional volume contract
-      </DropdownMenuItem>
+      {/* In the record, what the footer shows is not repeated here. */}
+      {(!inSheet || ended) && (
+        <DropdownMenuItem onSelect={ended ? say(`${c.code} has ended. Renew it instead.`) : () => onAct({ sheet: "form", kind: "volume", fromId: c.id })}>
+          <FilePlus2 />
+          Additional volume contract
+        </DropdownMenuItem>
+      )}
       <DropdownMenuSeparator />
-      <DropdownMenuItem onSelect={ended ? say(`${c.code} has ended. New orders need a live contract.`) : () => onAct({ sheet: "order", id: c.id })}>
-        <Truck />
-        Create order
-      </DropdownMenuItem>
-      <DropdownMenuItem onSelect={() => onAct({ sheet: "order", id: c.id, simulate: true })}>
+      {!(inSheet && st === "active") && (
+        <DropdownMenuItem onSelect={ended ? say(`${c.code} has ended. New orders need a live contract.`) : () => onAct({ sheet: "order", id: c.id })}>
+          <Truck />
+          Create order
+        </DropdownMenuItem>
+      )}
+      <DropdownMenuItem onSelect={ended ? say(`${c.code} has ended. There is nothing left to simulate.`) : () => onAct({ sheet: "order", id: c.id, simulate: true })}>
         <Calculator />
         Simulate order
       </DropdownMenuItem>
@@ -670,7 +675,7 @@ export const USAGE_COLUMNS: ListColumn<UKey>[] = [
   { key: "order", label: "Order", width: 120, sortable: true },
   { key: "contract", label: "Contract", width: 130, sortable: true },
   { key: "customer", label: "Customer", width: 220, sortable: true },
-  { key: "shipto", label: "Ship-to", width: 200, sortable: true },
+  { key: "shipto", label: "Ship-to", width: 280, sortable: true },
   { key: "product", label: "Product", width: 180, sortable: true },
   { key: "fulfillment", label: "Fulfillment", width: 140, sortable: true },
   { key: "carrier", label: "Driver / carrier", width: 180, sortable: true },
@@ -815,9 +820,21 @@ function ContractSheet({ id, tab, picked, onClose, onAct }: { id: string; tab?: 
           </DropdownMenuContent>
         </DropdownMenu>
       }
-      /* EVERY ACT IN ··· FOR NOW (Yash, 2026-12-22 — "Create order isn't the
-         major CTA"): no footer until the PM settles which act leads. */
-      noFooter
+      /* TWO ACTS OUTSIDE (Yash, 2026-12-22, confirmed with the PM; bends UX-76's
+         "one only", to raise with Pavan): Additional volume contract leads;
+         Create order joins it while the contract is active. An ended contract
+         can take neither, so it has no footer. */
+      noFooter={x.status === "expired" || x.status === "terminated"}
+      footerPrimary={
+        <>
+          {x.status === "active" && (
+            <Button variant="outline" onClick={() => onAct({ sheet: "order", id: c.id })}>
+              Create order
+            </Button>
+          )}
+          <Button onClick={() => onAct({ sheet: "form", kind: "volume", fromId: c.id })}>Additional volume contract</Button>
+        </>
+      }
       onSubmit={() => {}}
     >
       <div className={FIGURE_STRIP}>
@@ -952,7 +969,7 @@ function contractTabs(c: Contract, s: ReturnType<typeof useContracts>, onAct: (o
     key: "usage",
     label: "Allocation",
     action: (
-      <Button variant="outline" size="sm" onClick={() => onAct({ sheet: "order", id: c.id, simulate: true })}>
+      <Button variant="outline" size="sm" onClick={() => (x.status === "expired" || x.status === "terminated" ? toast.message(`${c.code} has ended. There is nothing left to simulate.`) : onAct({ sheet: "order", id: c.id, simulate: true }))}>
         <Calculator />
         Simulate order
       </Button>
@@ -1026,7 +1043,7 @@ function contractTabs(c: Contract, s: ReturnType<typeof useContracts>, onAct: (o
       { key: "fulfillment", label: "Fulfillment", width: 140, sortable: true },
       { key: "carrier", label: "Driver / carrier", width: 180, sortable: true },
       { key: "product", label: "Product", width: 170, sortable: true },
-      { key: "shipto", label: "Ship-to", width: 200, sortable: true },
+      { key: "shipto", label: "Ship-to", width: 280, sortable: true },
       { key: "date", label: "Delivery date", width: 130, sortable: true },
       { key: "window", label: "Window", width: 130, sortable: true },
       { key: "ordered", label: "Ordered (gal)", width: 120, sortable: true },

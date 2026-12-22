@@ -1021,7 +1021,7 @@ function RangeDialog({ title, ranges, onClose, onSave }: { title: string; ranges
                   <td className="relative p-0">
                     <NumCell value={r.rate} blank prefix="$" suffix="/gal" placeholder="0.000" label={`Rate, range ${i + 1}`} onChange={(v) => setRows(rows.map((x, k) => (k === i ? { ...x, rate: v ?? 0 } : x)))} />
                   </td>
-                  <td className="p-0 text-center">{rows.length > 1 && <TableRowRemove aria-label={`Remove range ${i + 1}`} onRemove={() => setRows(chain(rows.filter((_, k) => k !== i)))} />}</td>
+                  <td className="relative p-0 text-center">{rows.length > 1 && <TableRowRemove aria-label={`Remove range ${i + 1}`} onRemove={() => setRows(chain(rows.filter((_, k) => k !== i)))} />}</td>
                 </tr>
               ))}
             </tbody>

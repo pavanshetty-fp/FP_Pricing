@@ -441,7 +441,7 @@ function HolidayDialog({ tax, holiday, onClose }: { tax: Tax; holiday: TaxHolida
                                 />
                               )}
                             </td>
-                            <td className="p-0 text-center">
+                            <td className="relative p-0 text-center">
                               {all && rows.length > 1 && (
                                 <TableRowRemove aria-label={`Remove ${r.state ? stateName(r.state) : `row ${i + 1}`}`} onRemove={() => setRows((xs) => xs.filter((_, k) => k !== i))} />
                               )}

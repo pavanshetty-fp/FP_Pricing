@@ -482,7 +482,8 @@ Not on the mock, so not built: contract changes in the Pricing Activity feed (Hi
 |---|---|
 | Contracts list figures | Active contracts · Near exhaustion · Pending updates (Remaining gallons dropped) |
 | Contract figures | Contracted · Delivered · Remaining · Available |
-| Contract acts | All in ··· for now, no footer (Yash, 2026-12-22 — Create order is not the main act; to settle with the PM). A waiting update's next step (Record review · Record acknowledgement · Apply update) leads the menu |
+| Contract acts | Footer (Yash, 2026-12-22, confirmed with the PM): active contract → Create order · **Additional volume contract**; upcoming, next in line or exhausted → Additional volume contract only; expired or terminated → no footer (renew from ···). Everything else in ···, led by a waiting update's next step. Two footer acts bend FPDS UX-76 ("one only"): to raise with Pavan |
+| Simulate order | Its own what-if sheet: Product · Gallons · Fulfillment · Delivery date (no time, no ship-to), then Delivered · Reserved · Available before · This order · Available after · Over allocation for that product. Over the allocation: "Exceeds available allocation by N gal."; over the monthly limit: "Exceeds the monthly limit." Nothing is saved; an ended contract can't be simulated |
 | Allocation tab | The mock's Allocation: Own driver · Common carrier · Opening delivered · Overage delivered, then the allocation ledger (the old Usage tab); Simulate order beside the settings gear. No Usage page of its own |
 | Orders tab | Allocation status next to the order. Reserved = an open order holding gallons not yet delivered |
 | Payments and billing tab | Agreement estimate · Recorded payments · Outstanding · Due now above the schedule and payments; Record payment beside the settings gear |

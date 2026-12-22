@@ -1108,7 +1108,7 @@ function VendorMarginTable({
                 />
               </td>
               <td className="relative border-l border-border p-0">{marginCell(r.margins, (margins) => patch(r.id, { margins }), `Margins on row ${i + 1}`)}</td>
-              <td className="p-0 text-center">
+              <td className="relative p-0 text-center">
                 <TableRowRemove aria-label={r.vendors.length ? `Remove ${r.vendors.join(", ")}` : `Remove vendor margin ${i + 1}`} onRemove={() => onRows(rows.filter((x) => x.id !== r.id))} />
               </td>
             </tr>

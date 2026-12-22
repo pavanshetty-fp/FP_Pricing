@@ -54,6 +54,7 @@ import {
   fmtDay,
   lineOrder,
   previewOrder,
+  reachOf,
   proposeUpdate,
   recordPayment,
   scopeLocked,
@@ -172,7 +173,7 @@ const TH = "px-3 py-2.5 text-left text-sm font-medium";
  * 2026-10-29): a day picks it and closes. No presets, no typed date, no Apply
  * (Yash, 2026-12-21: "should be simple").
  */
-export function DayField({ value, onChange, min, label }: { value: number | null; onChange: (d: Date) => void; min?: number | null; label: string }) {
+export function DayField({ value, onChange, min, max, label }: { value: number | null; onChange: (d: Date) => void; min?: number | null; max?: number | null; label: string }) {
   return (
     <DatePopover>
       <PopoverTrigger asChild>
@@ -182,7 +183,7 @@ export function DayField({ value, onChange, min, label }: { value: number | null
         </Button>
       </PopoverTrigger>
       <PopoverContent align="start" className="w-auto p-0">
-        <DatePanel calendarOnly selected={toDate(value) ?? undefined} onSelect={(d) => d && onChange(d)} disabled={min ? { before: new Date(min) } : undefined} />
+        <DatePanel calendarOnly selected={toDate(value) ?? undefined} onSelect={(d) => d && onChange(d)} disabled={[...(min ? [{ before: new Date(min) }] : []), ...(max ? [{ after: new Date(max) }] : [])]} />
       </PopoverContent>
     </DatePopover>
   );
@@ -1024,10 +1025,93 @@ export function UpdateSheet({ id, split, level, onClose }: { id: string; split?:
 
 // ---------------------------------------------------------------- orders --
 
-export function OrderSheet({ id, simulate, level, onClose }: { id: string; simulate?: boolean; level: 1 | 2; onClose: () => void }) {
+/** The ship-tos a contract can deliver to — inside its market and county. */
+const shiptosFor = (c: Contract) => reachOf(c).map(shiptoOf);
+
+/**
+ * SIMULATE ORDER (the mock's what-if; Yash, 2026-12-22) — the mock's four
+ * inputs and nothing else: product, gallons, fulfillment, delivery date. No
+ * window, no ship-to. The allocation is THIS contract's, with gallons already
+ * reserved counted as taken. Nothing is saved.
+ */
+export function SimulateSheet({ id, level, onClose }: { id: string; level: 1 | 2; onClose: () => void }) {
   const s = useContracts();
   const c = contractById(id)!;
-  const sts = c.appliesTo === "shiptos" ? c.shiptoIds.map(shiptoOf) : c.appliesTo === "assets" ? [...new Set(c.assetIds.map((a) => assetOf(a)?.shiptoId).filter(Boolean) as string[])].map(shiptoOf) : shiptosOfCustomer(c.customerId);
+  const [o, setO] = React.useState<OrderDraft>(() => ({
+    customerId: c.customerId,
+    shiptoId: shiptosFor(c)[0]?.id ?? "",
+    assetId: c.appliesTo === "assets" ? (c.assetIds[0] ?? null) : null,
+    productId: c.productIds[0],
+    at: new Date(Math.min(Math.max(NOW, c.start), c.end)).setHours(12, 0, 0, 0),
+    gallons: 0,
+    fulfillment: "own",
+    window: "Any time",
+  }));
+  const patch = (p: Partial<OrderDraft>) => setO((x) => ({ ...x, ...p }));
+  const p = React.useMemo(() => previewOrder(o), [o, s]); // eslint-disable-line react-hooks/exhaustive-deps
+  const pool = s.usage.get(c.id)!.byProduct.get(o.productId)!;
+  const over = Math.max(0, o.gallons - pool.available);
+  const row = (label: string, n: number) => <RailRow variant="line" label={label} value={`${gal(n)} gal`} />;
+  return (
+    <RecordSheet
+      open
+      level={level}
+      stepNav
+      onOpenChange={(v) => !v && onClose()}
+      mode="create"
+      size="form"
+      createTitle="Simulate order"
+      editTitle=""
+      createAction=""
+      showCancel={false}
+      noFooter
+      headerSubtitle={<span className="text-sm text-muted-foreground">{`${c.code} · ${customerOf(c.customerId).name}`}</span>}
+      headerAside={<Pill>What-if · not saved</Pill>}
+      onSubmit={() => {}}
+    >
+      <SheetSection title="Order" id="sim-order">
+        <div className="grid grid-cols-2 gap-x-6 gap-y-5">
+          <SheetField label="Product">
+            <Combobox className="w-full" value={productOf(o.productId).name} options={c.productIds.map((x) => productOf(x).name)} onValueChange={(n) => patch({ productId: c.productIds.find((x) => productOf(x).name === n) ?? o.productId })} aria-label="Product" />
+          </SheetField>
+          <SheetField label="Gallons">
+            <NumField value={o.gallons} unit="gal" label="Gallons" onChange={(gallons) => patch({ gallons })} />
+          </SheetField>
+          <SheetField label="Fulfillment">
+            <Combobox
+              className="w-full"
+              value={FULFILLMENT_LABEL[o.fulfillment]}
+              options={Object.values(FULFILLMENT_LABEL)}
+              onValueChange={(v) => patch({ fulfillment: v === FULFILLMENT_LABEL.carrier ? "carrier" : "own" })}
+              aria-label="Fulfillment"
+            />
+          </SheetField>
+          <SheetField label="Delivery date">
+            <DayField value={o.at} label="Delivery date" min={Math.max(NOW, c.start)} max={c.end} onChange={(v) => patch({ at: new Date(v).setHours(12, 0, 0, 0) })} />
+          </SheetField>
+        </div>
+      </SheetSection>
+      <SheetSection title="Allocation" id="sim-alloc">
+        <dl className="flex flex-col">
+          {row("Delivered", pool.delivered)}
+          {row("Reserved", pool.reserved)}
+          {row("Available before", pool.available)}
+          {row(`This order (${FULFILLMENT_LABEL[o.fulfillment].toLowerCase()})`, o.gallons)}
+          {row("Available after", Math.max(0, pool.available - o.gallons))}
+          {row("Over allocation", over)}
+        </dl>
+        {(over > 0 || (o.gallons > 0 && p.blocked?.reason === "monthly")) && (
+          <p className="mt-2 text-sm text-status-failed">{over > 0 ? `Exceeds available allocation by ${gal(over)} gal.` : "Exceeds the monthly limit."}</p>
+        )}
+      </SheetSection>
+    </RecordSheet>
+  );
+}
+
+export function OrderSheet({ id, level, onClose }: { id: string; level: 1 | 2; onClose: () => void }) {
+  const s = useContracts();
+  const c = contractById(id)!;
+  const sts = shiptosFor(c);
   const [o, setO] = React.useState<OrderDraft>(() => ({
     customerId: c.customerId,
     shiptoId: sts[0]?.id ?? "",
@@ -1062,11 +1146,10 @@ export function OrderSheet({ id, simulate, level, onClose }: { id: string; simul
       onOpenChange={(v) => !v && onClose()}
       mode="create"
       size="form"
-      createTitle={simulate ? "Simulate order" : "Create order"}
+      createTitle="Create order"
       editTitle=""
       createAction="Create order"
       showCancel={false}
-      noFooter={simulate}
       pending={missing}
       headerSubtitle={<span className="text-sm text-muted-foreground">{`${c.code} · ${customerOf(c.customerId).name}`}</span>}
       onSubmit={() => {

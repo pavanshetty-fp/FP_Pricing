@@ -214,6 +214,8 @@ _Record each decision with its date and who made it._
 - Open — Undo of a change that only moved vendor-specific margin rows does not put the rows back (they sit outside the projected settings).
 - 2026-12-22 · Yash — Pricing tables never cut off a list of names: one name prints, several print a count ("2 products") that opens the full list on the shared BreakdownCard (UX-50); ship-tos open their side sheet. Applies to every Pricing table (`CountList`); proposed to Pavan for FPDS in `proposals/counts-not-cut-off-lists.md`.
 
+- 2026-12-22 · Yash — Contract record footer (confirmed with the PM): active → Create order · Additional volume contract; upcoming, next in line or exhausted → Additional volume contract only; ended → no footer. Bends FPDS UX-76 (one footer primary), to raise with Pavan. Simulate order is the mock's what-if: product, gallons, fulfillment, delivery date with no time, then the allocation. Row delete confirms inside its own row in the freight range, vendor margin and tax holiday tables.
+
 ## 7. Working agreements (fixed — see `CLAUDE.md`)
 - Every FPDS and Unified View rule applies; rules are not changed on this branch.
 - Reuse the shared list, record sheet, right column and Activity card.

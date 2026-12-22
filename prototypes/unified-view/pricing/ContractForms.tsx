@@ -408,10 +408,15 @@ function ArtifactField({ kind, value, onChange }: { kind: ArtifactKind; value: P
   );
 }
 
-/** The artifact fields — Margin is typed, with the price or in the product table. */
+/** The artifact fields — Margin first, typed; it moves into the product table when rates are per product. */
 function ArtifactFields({ t, patch }: { t: Terms; patch: (p: Partial<Terms>) => void }) {
   return (
     <div className="grid grid-cols-2 gap-x-6 gap-y-5">
+      {!t.split && (
+        <SheetField label="Margin">
+          <NumField value={marginIn(t.artifacts)} unit="$/gal" label="Margin" onChange={(v) => patch({ artifacts: [...marginAs(Math.max(0, v)), ...t.artifacts.filter((a) => a.kind !== "margin")] })} />
+        </SheetField>
+      )}
       {ARTIFACT_KINDS.map((k) => (
         <SheetField key={k} label={k === "freight" ? withInfo("Freight", INFO.freight) : ARTIFACT_KIND_LABEL[k]}>
           <ArtifactField kind={k} value={t.artifacts.filter((a) => a.kind === k)} onChange={(next) => patch({ artifacts: [...t.artifacts.filter((x) => x.kind !== k), ...next] })} />
@@ -571,9 +576,6 @@ function PriceFields({ t, patch, productIds }: { t: Terms; patch: (p: Partial<Te
           </SheetField>
           <SheetField label={withInfo("Opening delivered", INFO.opening)}>
             <NumField value={t.opening} unit="gal" label="Opening delivered" onChange={(opening) => patch({ opening })} />
-          </SheetField>
-          <SheetField label="Margin">
-            <NumField value={marginIn(t.artifacts)} unit="$/gal" label="Margin" onChange={(v) => patch({ artifacts: [...marginAs(Math.max(0, v)), ...t.artifacts.filter((a) => a.kind !== "margin")] })} />
           </SheetField>
         </div>
       )}

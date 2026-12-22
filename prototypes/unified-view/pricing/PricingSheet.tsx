@@ -1092,7 +1092,7 @@ function VendorMarginTable({
             <td />
           </tr>
           {rows.map((r, i) => (
-            <tr key={r.id} className="border-t border-border align-middle">
+            <tr key={r.id} className="group/row h-11 border-t border-border align-middle">
               <td className="relative p-0">
                 <SelectionTabsMultiSelect
                   values={r.vendors}

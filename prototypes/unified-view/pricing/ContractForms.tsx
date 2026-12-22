@@ -455,10 +455,10 @@ function ProductRatesTable({ t, patch, productIds }: { t: Terms; patch: (p: Part
     <table className="w-full table-fixed border-collapse">
       <colgroup>
         <col />
-        {index && <col style={{ width: CELL.number + 30 }} />}
+        {index && <col style={{ width: CELL.number + 70 }} />}
         {askPrice && <col style={{ width: CELL.number + 20 }} />}
         <col style={{ width: CELL.number + 10 }} />
-        <col style={{ width: CELL.number + 40 }} />
+        <col style={{ width: CELL.number + 80 }} />
         <col style={{ width: CELL.number + 10 }} />
       </colgroup>
       <thead>
@@ -507,7 +507,7 @@ function ProductRatesTable({ t, patch, productIds }: { t: Terms; patch: (p: Part
   );
 }
 /** The product table's columns, for the sheet's width. */
-const ratesCols = (t: Terms) => [CELL.name, ...(t.basis === "index" ? [CELL.number + 30] : []), ...(t.basis === "firm" || t.comparison !== "none" ? [CELL.number + 20] : []), CELL.number + 10, CELL.number + 40, CELL.number + 10];
+const ratesCols = (t: Terms) => [CELL.name, ...(t.basis === "index" ? [CELL.number + 70] : []), ...(t.basis === "firm" || t.comparison !== "none" ? [CELL.number + 20] : []), CELL.number + 10, CELL.number + 80, CELL.number + 10];
 
 /**
  * THE PRICE, AS THE MOCK ORDERS IT (Yash, 2026-12-22): the basis and, when

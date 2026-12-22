@@ -1737,7 +1737,13 @@ function RateSection({ d, patch, tab, setTab }: { d: Freight; patch: Patch; tab:
         {/* BY GALLONS IS A TOGGLE OF THE CHOICE ABOVE (Yash, 2026-12-22) — product
             category gets its own later. */}
         {!byCategory && (
-          <ToggleRow title="Group rates by gallons" text="A table per gallon range." on={byGallons} onChange={(on) => setMode(on ? "gallons" : "one")} />
+          /* THE PASS-THROUGH'S BOX (Yash, 2026-12-22) — label, the switch hard right (UX-105). */
+          <div className="flex items-center justify-between gap-4 rounded-md border border-fp-outline-1 bg-fp-surface-1a px-4 py-3">
+            <label htmlFor="fr-by-gallons" className="text-sm font-medium">
+              Group rates by gallons
+            </label>
+            <Switch id="fr-by-gallons" checked={byGallons} onCheckedChange={(on) => setMode(on ? "gallons" : "one")} />
+          </div>
         )}
       </SheetSection>
       <SheetSection

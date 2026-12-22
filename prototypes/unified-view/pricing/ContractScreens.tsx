@@ -675,7 +675,7 @@ export const USAGE_COLUMNS: ListColumn<UKey>[] = [
   { key: "order", label: "Order", width: 120, sortable: true },
   { key: "contract", label: "Contract", width: 130, sortable: true },
   { key: "customer", label: "Customer", width: 220, sortable: true },
-  { key: "shipto", label: "Ship-to", width: 280, sortable: true },
+  { key: "shipto", label: "Ship-to", width: 200, sortable: true },
   { key: "product", label: "Product", width: 180, sortable: true },
   { key: "fulfillment", label: "Fulfillment", width: 140, sortable: true },
   { key: "carrier", label: "Driver / carrier", width: 180, sortable: true },
@@ -1043,7 +1043,7 @@ function contractTabs(c: Contract, s: ReturnType<typeof useContracts>, onAct: (o
       { key: "fulfillment", label: "Fulfillment", width: 140, sortable: true },
       { key: "carrier", label: "Driver / carrier", width: 180, sortable: true },
       { key: "product", label: "Product", width: 170, sortable: true },
-      { key: "shipto", label: "Ship-to", width: 280, sortable: true },
+      { key: "shipto", label: "Ship-to", width: 200, sortable: true },
       { key: "date", label: "Delivery date", width: 130, sortable: true },
       { key: "window", label: "Window", width: 130, sortable: true },
       { key: "ordered", label: "Ordered (gal)", width: 120, sortable: true },
@@ -1326,7 +1326,19 @@ function contractTabs(c: Contract, s: ReturnType<typeof useContracts>, onAct: (o
   };
 
   /* Every tab's columns sized to what they print (UX-45). */
-  const fit = (v: ViewTab): ViewTab => (v.key === "usage" ? v : { ...v, columns: fitColumns(v.columns, v.rows, (r, k) => [r.text[k] ?? ""], ["status", "recon"]) });
+  const sized = (v: ViewTab): ViewTab => (v.key === "usage" ? v : { ...v, columns: fitColumns(v.columns, v.rows, (r, k) => [r.text[k] ?? ""], ["status", "recon"]) });
+  /* Ship-to is 170 wide (FPDS UX-45): a longer name ends in "…", full on hover. */
+  const fit = (v: ViewTab): ViewTab => ({
+    ...sized(v),
+    renderCell: (r, key) =>
+      key === "shipto" && r.text[key] ? (
+        <span className="block truncate text-sm text-foreground" title={r.text[key]}>
+          {r.text[key]}
+        </span>
+      ) : (
+        v.renderCell?.(r, key)
+      ),
+  });
   const t = [usage, orderTab, products, shiptos];
   if (assets.length) t.push(assetTab);
   t.push(updates, payments, invoices, documents);

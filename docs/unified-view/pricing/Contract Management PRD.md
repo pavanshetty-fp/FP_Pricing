@@ -466,17 +466,37 @@ Not on the mock, so not built: contract changes in the Pricing Activity feed (Hi
 
 | Area | Now |
 |---|---|
-| Products, ship-tos, assets | Tables; each row picked from a checkbox list with Apply; Add for more rows |
+| Products, ship-tos, assets | One multi-select dropdown each (checkbox list with All · Selected · Unselected and Apply), not a table, so a long pick doesn't grow the form (2026-12-22). Ship-tos or Assets sits beside Applies to. Every ship-to option shows its address under its name; every asset option its ship-to, then equipment and capacity. Search covers all lines. The order form's Ship-to and Asset lists show the same details |
 | Index-linked / cost-plus | Benchmark · Reference date · Recorded reference rate · Index adjustment (cost-plus: Margin); contract price = rate + adjustment; split by product, a benchmark rate per product |
 | Opening delivered | Per contract, or per product when split; shows as an "Opening balance" line in Usage |
 | Price comparison | Contract price only · Higher of / Lower of contract and OPIS Low + margin (with the margin) |
 | Payment | Prepaid · Deferred (paid as invoiced) · Budget billing (down-payment, installments, first payment due) |
-| Order of use | On create, when the customer has other contracts for the same products: the ranked line and where this one lands |
+| Contract priority (setting in brackets), just above Notes | On create, when the customer has other contracts for the same products: the ranked line and where this one lands |
 | Pricing configuration | Contract tag, contract price as base, rate type and market locked, margin editable |
 | Order details | Contract / Configuration under each product; Contract price line with the code |
 | Board card | Type disc (N · R · V), alert badge, icon lines: customer, products, gallons available, validity; the rest on hover |
 
-**Still different from the mock (by decision or open):** overage has four rules (mock: two); Applies to takes several ship-tos or assets (mock: one); Market and County are picks (mock: free text).
+### 6d. Third pass (2026-12-22, after review)
+
+| Area | Now |
+|---|---|
+| Contracts list figures | Active contracts · Near exhaustion · Pending updates (Remaining gallons dropped) |
+| Contract figures | Contracted · Delivered · Remaining · Available |
+| Contract acts | All in ··· for now, no footer (Yash, 2026-12-22 — Create order is not the main act; to settle with the PM). A waiting update's next step (Record review · Record acknowledgement · Apply update) leads the menu |
+| Allocation tab | The mock's Allocation: Own driver · Common carrier · Opening delivered · Overage delivered, then the allocation ledger (the old Usage tab); Simulate order beside the settings gear. No Usage page of its own |
+| Orders tab | Allocation status next to the order. Reserved = an open order holding gallons not yet delivered |
+| Payments and billing tab | Agreement estimate · Recorded payments · Outstanding · Due now above the schedule and payments; Record payment beside the settings gear |
+| Notes | Read-only; the pencil edits them, saved on leaving the box and logged in History |
+| Fuel products in the form | One Products field (checkbox list, as many names as fit then +N). Category dropped |
+| Price section (2026-12-22, fifth pass) | Price determination removed (Agreed is the only way). Price basis: Firm · locked for the term, or Index-linked (Fixed and Cost-plus dropped). Order as the mock: basis → (index) benchmark and price comparison → Product-specific rates and allocations → contract price, contracted gallons and opening delivered (or, when ticked, a **Product rates** table: Product · Index adjustment (index) · Contract price (firm or with a comparison) · Gallons · Opening delivered · Margin · Margin ($/gal)) → **Pricing artifacts**. ⓘ on Price basis, Benchmark, Price comparison, Index adjustment, Opening delivered, Freight and the product-specific checkbox (UX-96) |
+| Firm | Contract price, contracted gallons, opening delivered (gal), pricing artifacts |
+| Index-linked | Benchmark: the day's OPIS Low · Medium · Average · High · Branded; each delivery uses the rate posted for its day — no recorded reference rate, reference date or contract price. Index adjustment adds or subtracts $/gal (usually a deduction, e.g. −0.05). Price comparison: No comparison · Higher of contract and the benchmark · Lower of contract and the benchmark; with a comparison the contract price is asked for and the charged fuel price is the higher / lower of it and benchmark + adjustment |
+| Pricing artifacts (2026-12-22, seventh pass) | Their own section with one field per type: Margin, Fees, Tax, Adders, Freight. Margin, Fees, Tax and Adders each take **several** artifacts from Pricing setup (added together), or **one** custom value, never both. Freight takes one program or a custom value. **Custom value is pinned at the bottom of the list**, always in sight while the options scroll; picking it replaces the rest, closes the list and puts the cursor in a $/gal box beside the field. In the list the name reads from the left and the value sits at the right edge; a freight program shows its rate range under its name. The list is as tall as its options, up to a limit, then scrolls. The closed field shows the total or freight range at its right edge. With product-specific rates, Margin moves into the Product rates table (Margin ($/gal) shows the total); the others stay shared. Charged on top of the fuel price; freight is priced by its program on the order |
+| Selection rule: preferred contracts | Conditions first, then Then: Rank eligible contracts by, and **Prefer some contracts first**, off until ticked. Ticked, it opens a table: + adds a row, the Contract cell picks (several at once add a row each), and Products, Applies to and Available (gal) fill in (Customer too, only when the rule isn't for one customer). Several products, ship-tos or assets show as a count that opens the list. The picker's second line is status, end date (start date if upcoming) and price, with available gallons at the right. Rows drag into the order they draw in; a row's delete asks ✕ / ✓ in place. **Only contracts that fit the rule's conditions are offered**; changing the conditions removes the ones that no longer fit, with a message. A preference acts on open orders only: delivered gallons never move. No exclusion list (not in the mock). History names what changed, one line per thing; Added, Updated or Removed contract preference, with no codes or counts |
+| Blocked orders | Two causes: Allocation exhausted · Monthly limit reached. Pricing pending and Propose rate went with Price determination (only a deferred price caused them) |
+| Overage | Two rules, as the mock, side by side: Block the order · Allow at overage price |
+
+**Still different from the mock (by decision or open):** Applies to takes several ship-tos or assets (mock: one); Market and County are picks (mock: free text).
 
 ## 7. Logging and audit
 

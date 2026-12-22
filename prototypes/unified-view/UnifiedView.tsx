@@ -25,7 +25,6 @@ import {
   Caravan,
   Handshake,
   FileSignature,
-  ListOrdered,
   DollarSign,
   Wrench,
   HardHat,
@@ -75,7 +74,7 @@ import { CustomerPricingScreen, ShiptoPricingScreen } from "./pricing/ConfigScre
 import { BulkRulesScreen, BulkTemplatesScreen } from "./pricing/BulkRulesScreen";
 import { MarginSetupScreen, MarketSetupScreen, RateTypeSetupScreen } from "./pricing/SetupScreens";
 import { ContractsScreen } from "./pricing/ContractScreens";
-import { BlockedOrdersScreen, ContractSettingsScreen, ContractUsageScreen, DeliveryBalancesScreen, SelectionRulesScreen } from "./pricing/ContractPages";
+import { BlockedOrdersScreen, ContractSettingsScreen, DeliveryBalancesScreen, SelectionRulesScreen } from "./pricing/ContractPages";
 import { NoticeHoldsScreen, NoticeRecipientsScreen, NoticeRulesScreen, NoticeTemplatesScreen, NoticesDashboardScreen, SentNoticesScreen } from "./pricing/NoticeScreens";
 import { FeeSetupScreen } from "./pricing/FeeSetup";
 import { TaxSetupScreen } from "./pricing/TaxSetup";
@@ -314,13 +313,12 @@ const SUB_NAV: Record<string, NavGroup[]> = {
       ],
     },
   ],
-  /* CONTRACTS (Yash, 2026-12-21) — the list, and Usage: the ledger every
-     contract draws on, used to audit and reconcile. */
+  /* CONTRACTS (Yash, 2026-12-21) — the list and its pages. Usage lives in
+     each contract (Yash, 2026-12-22), not as a page of its own. */
   "pricing-contracts": [
     {
       items: [
         { key: "pricing-contracts-list", label: "Contracts", icon: <FileSignature /> },
-        { key: "pricing-contracts-usage", label: "Usage", icon: <ListOrdered /> },
         { key: "pricing-contracts-blocked", label: "Blocked orders", icon: <Ban /> },
         { key: "pricing-contracts-balances", label: "Delivery balances", icon: <Printer /> },
         { key: "pricing-contracts-rules", label: "Selection rules", icon: <Workflow /> },
@@ -1103,8 +1101,6 @@ const [archiveVersion, setArchiveVersion] = React.useState<"v1" | "v2">("v1");
       case "pricing-contracts":
       case "pricing-contracts-list":
         return <ContractsScreen />;
-      case "pricing-contracts-usage":
-        return <ContractUsageScreen />;
       case "pricing-contracts-blocked":
         return <BlockedOrdersScreen />;
       case "pricing-contracts-balances":

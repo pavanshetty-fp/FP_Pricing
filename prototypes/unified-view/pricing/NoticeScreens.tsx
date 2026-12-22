@@ -20,6 +20,7 @@ import { TokenMultiSelect } from "../TokenMultiSelect";
 import { NOW, fmtWhen, plural } from "./changeLog";
 import { useChangeLog } from "./changeLogStore";
 import { fitColumns } from "./fitColumns";
+import { CountList, countText } from "./CountList";
 import type { GroupDim } from "@/components/tables-layout";
 import { goPricing } from "./pricingNav";
 import { EmailSheet, EmailStatusPill, SendNowDialog, SendSheet, retry } from "./NoticeParts";
@@ -749,6 +750,12 @@ export function NoticeHoldsScreen() {
   const name = (id: string) => log.entityMap.get(id)?.name ?? id;
   const scopeText = (h: Hold) =>
     [h.rateTypes.length ? h.rateTypes.map(name).join(", ") : "All rate types", h.markets.length ? h.markets.map(name).join(", ") : "All markets", h.products.length ? h.products.map((p) => PRODUCTS.find((x) => x.id === p)?.name ?? p).join(", ") : "All products"].join(" · ");
+  /* Each part prints its name, or its count when it is several. */
+  const holdParts = (h: Hold) => [
+    { names: h.rateTypes.map(name), one: "rate type", none: "All rate types" },
+    { names: h.markets.map(name), one: "market", none: "All markets" },
+    { names: h.products.map((p) => PRODUCTS.find((x) => x.id === p)?.name ?? p), one: "product", none: "All products" },
+  ];
   const shiptosOf = (h: Hold) => new Set(ctx.rows.filter((r) => r.configured && holdMatches({ ...h, status: "active" }, r)).map((r) => r.shiptoId)).size;
   const text = (h: Hold, key: HKey): string => {
     switch (key) {
@@ -780,7 +787,7 @@ export function NoticeHoldsScreen() {
       { emails: 0, shiptos: 0, prices: 0, held: 0, skipped: 0, noRecipient: 0, changed: 0, lastAt: null }
     );
   };
-  const columns = React.useMemo(() => fitColumns(HOLD_COLUMNS, n.holds, (h, k) => [text(h, k)], ["status"]), [n.holds, sent]); // eslint-disable-line react-hooks/exhaustive-deps
+  const columns = React.useMemo(() => fitColumns(HOLD_COLUMNS, n.holds, (h, k) => [k === "hold" ? holdParts(h).map((p) => countText(p.names, p.one, undefined, p.none)).join(" · ") : text(h, k)], ["status"]), [n.holds, sent]); // eslint-disable-line react-hooks/exhaustive-deps
   return (
     <>
       <StandardList<Hold, HKey>
@@ -791,6 +798,17 @@ export function NoticeHoldsScreen() {
         sortValue={(h, key) => (key === "added" ? h.addedAt : key === "shiptos" ? shiptosOf(h) : key === "held" ? heldToday(sent, h.id) : undefined)}
         renderCell={(h, key) => {
           if (key === "status") return <Pill kind={h.status === "active" ? "caution" : h.status === "approved" ? "success" : "neutral"}>{HOLD_STATUS[h.status]}</Pill>;
+          if (key === "hold")
+            return (
+              <span className="block truncate">
+                {holdParts(h).map((p, i) => (
+                  <React.Fragment key={p.one}>
+                    {i > 0 && " · "}
+                    <CountList one={p.one} none={p.none} title={`Held ${p.one}s`} items={p.names} />
+                  </React.Fragment>
+                ))}
+              </span>
+            );
           const t = text(h, key);
           return <span className="block truncate" title={t}>{t}</span>;
         }}
@@ -962,7 +980,7 @@ export function SentNoticesScreen() {
         return "";
     }
   };
-  const columns = React.useMemo(() => fitColumns(SENT_COLUMNS, emails.slice(0, 50), (r, k) => [text(r, k)], ["status"]), [emails]); // eslint-disable-line react-hooks/exhaustive-deps
+  const columns = React.useMemo(() => fitColumns(SENT_COLUMNS, emails.slice(0, 50), (r, k) => [k === "to" ? countText(r.e.to, "recipient") : text(r, k)], ["status"]), [emails]); // eslint-disable-line react-hooks/exhaustive-deps
   const facets: ListFacet[] = [
     { key: "day", label: "Day", options: [...new Set(emails.map((r) => dayOf(r.e.at)))] },
     { key: "customer", label: "Customer", options: [...new Set(emails.map((r) => text(r, "customer")))].sort() },
@@ -981,6 +999,7 @@ export function SentNoticesScreen() {
         sortValue={(r, key) => (key === "sent" ? r.e.at : undefined)}
         renderCell={(r, key) => {
           if (key === "status") return <EmailStatusPill status={r.e.status} />;
+          if (key === "to" && r.e.to.length > 1) return <CountList one="recipient" title="Recipients" items={r.e.to} />;
           const t = text(r, key);
           return t === "—" ? dash : <span className="block truncate" title={t}>{t}</span>;
         }}

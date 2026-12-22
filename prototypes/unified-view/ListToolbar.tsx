@@ -110,6 +110,9 @@ export interface ListToolbarProps<K extends string> {
   quickFilters?: React.ReactNode;
   /** Right after the Filters button — e.g. Recommendations. */
   afterFilters?: React.ReactNode;
+  /** A view's own act, at the right before its settings — e.g. a contract's
+   *  Record payment (Pricing, 2026-12-22). Optional; nothing else changes. */
+  beforeTools?: React.ReactNode;
   /**
    * `group` makes an entry a CHILD of the entry with that key — one level, no
    * deeper. A board card is not a flat list of fields: "Customer Details" is a
@@ -353,6 +356,7 @@ export function ListToolbar<K extends string>({
   filters,
   quickFilters,
   afterFilters,
+  beforeTools,
   columns,
   hiddenColumns,
   onToggleColumn,
@@ -952,6 +956,12 @@ export function ListToolbar<K extends string>({
           tools, joined to it by a line (Pavan, 2026-10-22). */}
       <div ref={rightRef} className="flex flex-col items-start">
       <div className="flex items-center gap-1">
+        {beforeTools && (
+          <>
+            {beforeTools}
+            <div className="w-1 shrink-0" aria-hidden />
+          </>
+        )}
         {(dateControl ?? dateScope) && (
           <>
             {dateControl ?? (

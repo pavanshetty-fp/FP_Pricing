@@ -10,7 +10,7 @@ Every multi-select list (a table cell or a field) opens with three tabs above it
 **All · Selected · Unselected**, each with its count.
 
 1. **The tabs are there in every state**, even with nothing ticked (Yash, 2026-12-09; this replaces "once something is ticked").
-2. **The list always opens on All.**
+2. **The list always opens on All, with what is picked on top** (Yash, 2026-12-22), under "Select all shown". Each group keeps the list's own order, and rows hold still while ticking (rule 3).
 3. **A tab's rows hold still while it is open.** Unticking a row on Selected leaves it in place until the tab changes. The counts update at once.
 4. **"Select all shown" acts on the open tab and the search together.**
 5. **"All …" is one row, and it stands alone.** It is the first row ("All ship-tos, including new ones"). Ticking it clears the other ticks. It is never also listed as an option.
@@ -18,15 +18,17 @@ Every multi-select list (a table cell or a field) opens with three tabs above it
 7. **Ticks are a draft.** Apply commits them. Closing without Apply changes nothing.
 8. **The cell names what is picked:** one or two names, then "+N".
 
-## Row pickers: picking makes rows (added 2026-12-21)
+## Several values in one form field (added 2026-12-22)
 
-The same tabs apply when each pick becomes a table row (FPDS §10f "Picking several makes rows"). Example: a contract's products, ship-tos and assets.
+FPDS sends several values in one field to `molecule.token-multi-select` (chips). Contract management uses this checkbox list in a field instead (Yash, 2026-12-22): a contract's fuel products, ship-tos and assets. Chips read as heavy in a narrow sheet, and the list's Selected tab already shows what is picked.
 
-9. **One list for the whole table.** Every row's picker lists all the table's values, ticked, and each can be unticked. Its tabs and counts work as above.
-10. **Apply updates the table:** an unticked value's row goes, each new tick adds a row after this one (an empty row is filled), and a table emptied this way keeps one empty row to pick from.
-11. **The cell shows its own row's value**, not the "one or two names, then +N" summary (rule 8).
+9. **A field with several values uses this list,** boxed like an input. The field shows as many names as fit, then "+N".
+10. **A ship-to option always shows its address** on a line under its name. An asset option shows its ship-to, then its equipment and capacity. Search covers every line.
+11. **"Add a custom value" is pinned at the bottom** (pricing artifacts, 2026-12-22), under the scrolling list, not a tick. Picking it replaces the rest and closes; its amount is typed beside the field.
+12. **An option's value sits at the right edge** ("$0.1200"), its name at the left; the closed field shows the total the same way.
+13. **The list hugs its options, up to 400px, then scrolls** (Yash, 2026-12-22), in place of the fixed 400px. It keeps the height it opened at while tabs and search change, so it doesn't jump.
 
-Built with Pricing's `SelectionTabsMultiSelect` and a new `display` option for rule 11 (Pricing's own file; nothing shared changed).
+**Needs Pavan's approval:** this departs from `molecule.token-multi-select` (03-molecules.md).
 
 ## Why
 
@@ -36,11 +38,9 @@ A single-select dropdown that ticks values taken on other rows (the notice rule'
 ## Where Pricing uses it
 
 Tax setup, Tax exemptions, Tax holidays, Freight setup, Vendor pricing margins and vendors, and price-notice rule scope (customers, ship-tos, categories, products).
-Contract management (2026-12-21): the contract's fuel products, specific ship-tos and specific assets (row pickers).
+Contract management (2026-12-21): the contract's fuel products, specific ship-tos and specific assets, each one field (rules 9 and 10, 2026-12-22).
 Built from DS parts (Popover, Command, Checkbox, Apply) in `prototypes/unified-view/pricing/SelectionTabsMultiSelect.tsx`.
 
 ## Ask
 
 Fold this into `TableCellMultiSelect` (and the field multi-select) as the default, so every module gets it.
-
-Also take in the row-picker case, rules 9–11, so tables where picking makes rows (FPDS §10f) use the same list.

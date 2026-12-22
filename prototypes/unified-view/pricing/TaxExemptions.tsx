@@ -25,6 +25,7 @@ import { fmtDateTime, uniq } from "./changeLog";
 import { customerIn, customerTenant, inTenant, useTenant } from "./tenant";
 import { HistorySheet, type HistoryItem } from "./HistorySheet";
 import { fitColumns } from "./fitColumns";
+import { CountList, countText } from "./CountList";
 import { SelectionTabsMultiSelect } from "./SelectionTabsMultiSelect";
 import type { ShipTo } from "./seed";
 import { ALL_STATES, CUSTOMERS, SHIPTOS, STATE_NAME, TYPE_LABEL, jurisdictionText, rateText, taxName, useTaxes, type Tax } from "./taxes";
@@ -108,7 +109,7 @@ export function TaxExemptionsScreen({ openCustomer }: { openCustomer?: string | 
         return "";
     }
   };
-  const columns = React.useMemo(() => fitColumns(COLUMNS, rows, (r, key) => [text(r, key)], []), [rows]); // eslint-disable-line react-hooks/exhaustive-deps
+  const columns = React.useMemo(() => fitColumns(COLUMNS, rows, (r, key) => [key === "taxes" ? countText(r.taxes, "tax", "taxes") : text(r, key)], []), [rows]); // eslint-disable-line react-hooks/exhaustive-deps
   const facets: ListFacet[] = [
     { key: "taxes", label: "Exempt taxes", options: uniq(rows.flatMap((r) => r.taxes)).sort() },
     { key: "by", label: "Updated by", options: uniq(rows.map((r) => r.updatedBy)).sort() },
@@ -132,10 +133,7 @@ export function TaxExemptionsScreen({ openCustomer }: { openCustomer?: string | 
             );
           if (key === "taxes")
             return (
-              <span className="flex min-w-0 items-center gap-2">
-                <span className="truncate">{r.taxes.slice(0, 2).join(", ")}</span>
-                {r.taxes.length > 2 && <span className="shrink-0">+{r.taxes.length - 2}</span>}
-              </span>
+              <CountList one="tax" many="taxes" title={`${r.name}: exempt taxes`} items={r.taxes} />
             );
           return text(r, key);
         }}

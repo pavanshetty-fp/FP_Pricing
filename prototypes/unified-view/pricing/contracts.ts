@@ -1,5 +1,5 @@
 import * as React from "react";
-import { DAY, NOW } from "./changeLog";
+import { DAY, ENTITIES, NOW } from "./changeLog";
 import { COUNTIES } from "./taxes";
 import { CURRENT_USER, CUSTOMERS, customerOf, shiptoOf, shiptosOfCustomer, stateOf } from "./seed";
 
@@ -15,7 +15,7 @@ import { CURRENT_USER, CUSTOMERS, customerOf, shiptoOf, shiptosOfCustomer, state
   across the two. The line's order is the matching selection rule, else the
   default contract priority. Only when nothing is next in line does the
   contract's overage rule decide: block the order, or deliver the excess at
-  the contract price, the standard price or a set overage price.
+  the agreed overage price (two rules only, as the mock — Yash, 2026-12-22).
 
   THE USAGE LEDGER IS THE AUDIT (Yash, 2026-12-21) — every gallon a contract
   gives up is one ledger entry (delivered, reserved by an open order, or
@@ -28,11 +28,9 @@ import { CURRENT_USER, CUSTOMERS, customerOf, shiptoOf, shiptosOfCustomer, state
 
 // -------------------------------------------------------------------- terms --
 
-export type OverageRule = "block" | "contract" | "standard" | "set";
+export type OverageRule = "block" | "set";
 export const OVERAGE_LABEL: Record<OverageRule, string> = {
   block: "Block the order",
-  contract: "Allow at contract price",
-  standard: "Allow at standard price",
   set: "Allow at overage price",
 };
 
@@ -42,21 +40,47 @@ export const KIND_LABEL: Record<ContractKind, string> = { new: "New", renewal: "
 export type AppliesTo = "customer" | "shiptos" | "assets";
 export const APPLIES_LABEL: Record<AppliesTo, string> = { customer: "All ship-tos", shiptos: "Specific ship-tos", assets: "Specific assets" };
 
-export type PriceBasis = "fixed" | "firm" | "index" | "costplus";
-export const BASIS_LABEL: Record<PriceBasis, string> = { fixed: "Fixed", firm: "Firm · locked for the term", index: "Index-linked", costplus: "Cost-plus" };
-/** Index-linked and cost-plus price off a recorded benchmark rate plus an adjustment (cost-plus: a margin). */
-export const linked = (b: PriceBasis) => b === "index" || b === "costplus";
-export const ADJUST_LABEL: Record<"index" | "costplus", string> = { index: "Index adjustment", costplus: "Margin" };
+/**
+ * TWO BASES (Yash, 2026-12-22 — Fixed and Cost-plus dropped). Firm locks the
+ * contract price for the term. Index-linked prices each delivery from that
+ * day's OPIS benchmark plus the index adjustment — no recorded reference
+ * rate or date, the day's index is used.
+ */
+export type PriceBasis = "firm" | "index";
+export const BASIS_LABEL: Record<PriceBasis, string> = { firm: "Firm · locked for the term", index: "Index-linked" };
 
-export type Determination = "agreed" | "deferred";
-export const DETERMINATION_LABEL: Record<Determination, string> = { agreed: "Agreed", deferred: "Deferred" };
+/** The daily OPIS benchmarks an index-linked price can follow. */
+export const BENCHMARKS = ["OPIS Low", "OPIS Medium", "OPIS Average", "OPIS High", "OPIS Branded"];
 
-export type Comparison = "contract" | "higher" | "lower";
-export const COMPARISON_LABEL: Record<Comparison, string> = {
-  contract: "Contract price only",
-  higher: "Higher of contract and OPIS Low + margin",
-  lower: "Lower of contract and OPIS Low + margin",
-};
+/** Index-linked only: the day's index alone, or the higher / lower of it and the contract price. */
+export type Comparison = "none" | "higher" | "lower";
+export const COMPARISONS: Comparison[] = ["none", "higher", "lower"];
+export const comparisonLabel = (k: Comparison, benchmark: string) =>
+  k === "none" ? "No comparison" : `${k === "higher" ? "Higher" : "Lower"} of contract and ${benchmark || "index"}`;
+
+/**
+ * PRICING ARTIFACTS (Yash, 2026-12-22) — margin, fees, tax, adders and
+ * freight from Pricing setup, each its own field, each with a custom value
+ * typed in its list; charged on top of the fuel price. Kept as picked: name
+ * and $/gal as they stood. Split terms give each product its own margin; the
+ * rest stay shared.
+ */
+export type ArtifactKind = "margin" | "fee" | "tax" | "adder" | "freight";
+export const ARTIFACT_KINDS: ArtifactKind[] = ["margin", "fee", "tax", "adder", "freight"];
+/** Pricing setup's own names for them. */
+export const ARTIFACT_KIND_LABEL: Record<ArtifactKind, string> = { margin: "Margin", fee: "Fees", tax: "Tax", adder: "Adders", freight: "Freight" };
+export interface PriceArtifact {
+  id: string;
+  kind: ArtifactKind;
+  name: string;
+  /** $/gal; null — freight, priced by its program on each order. */
+  value: number | null;
+  /** A value typed in, not one from Pricing setup. */
+  custom?: boolean;
+}
+export const customArtifact = (kind: ArtifactKind, value: number): PriceArtifact => ({ id: `custom-${kind}`, kind, name: `Custom ${ARTIFACT_KIND_LABEL[kind].toLowerCase()}`, value, custom: true });
+export const artifactsPerGal = (a: PriceArtifact[] | undefined) => (a ?? []).reduce((n, x) => n + (x.value ?? 0), 0);
+export const artifactText = (a: PriceArtifact) => (a.value === null ? `${a.name} · by program` : `${a.name} · ${money4(a.value)}`);
 
 /** The mock's three (Yash, 2026-12-21): paid up front, paid as each delivery is invoiced, or budget billing — a down-payment and equal installments. */
 export type PaymentType = "prepaid" | "deferred" | "budget";
@@ -74,20 +98,21 @@ export const PRIORITY_LABEL: Record<Priority, string> = {
 export type Fulfillment = "own" | "carrier";
 export const FULFILLMENT_LABEL: Record<Fulfillment, string> = { own: "Own driver", carrier: "Common carrier" };
 
-export const BENCHMARKS = ["OPIS Low", "Market", "Custom"];
 export const REVIEWER_ROLES = ["Pricing manager", "Finance", "Sales manager"];
 export const WINDOWS = ["06:00 – 10:00", "10:00 – 14:00", "14:00 – 18:00", "Any time"];
 export const DOC_KINDS = ["Signed contract", "Amendment", "Renewal", "Other"] as const;
 
 export interface ProductTerm {
   productId: string;
-  /** The rate — for index-linked and cost-plus, its benchmark rate plus the adjustment. */
+  /** Firm: the contract price. Index-linked: the contract price the index is compared with. */
   price: number;
   gallons: number;
-  /** Index-linked and cost-plus: the product's recorded benchmark rate. */
-  base?: number;
   /** Gallons delivered before the contract came into FleetPanda. */
   opening?: number;
+  /** Index-linked: the product's own adjustment on the benchmark. */
+  adjustment?: number;
+  /** The product's own margin — split terms price it per product. */
+  artifacts?: PriceArtifact[];
 }
 
 /** What an update can change. */
@@ -102,20 +127,16 @@ export interface Terms {
   /** 0 = no monthly limit. */
   monthlyLimit: number;
   rollover: boolean;
-  /** $/gal; 0 = included in the agreed rate. */
-  freight: number;
-  /** %; 0 = no separate tax charge. */
-  tax: number;
   basis: PriceBasis;
+  /** Index-linked: the daily OPIS benchmark. */
   benchmark: string;
-  /** Index-linked and cost-plus — the benchmark rate as recorded, the day it was read, and the adjustment (cost-plus: margin) on top. */
-  refRate: number;
-  refDate: number | null;
+  /** Index-linked: $/gal on the benchmark — usually a deduction. */
   adjustment: number;
+  comparison: Comparison;
+  /** Charged on top of the fuel price (shared terms; split terms carry their own). */
+  artifacts: PriceArtifact[];
   /** Gallons delivered before the contract came into FleetPanda (shared pool). */
   opening: number;
-  /** "OPIS Low + margin" for the higher-of / lower-of comparison. */
-  compareMargin: number;
   /** Product-specific rates and allocations. */
   split: boolean;
   productTerms: ProductTerm[];
@@ -174,8 +195,6 @@ export interface Contract extends Terms {
   productIds: string[];
   kind: ContractKind;
   followsId: string | null;
-  determination: Determination;
-  comparison: Comparison;
   payment: { type: PaymentType; down: number; installments: number; firstDue: number | null };
   commitment: { at: number | null; contact: string; recorded: boolean };
   owner: string;
@@ -237,11 +256,11 @@ export interface LedgerEntry {
   balance: number;
   from: string | null;
   to: string | null;
-  overagePrice?: Exclude<OverageRule, "block">;
+  overagePrice?: "set";
 }
 
-export type BlockReason = "exhausted" | "monthly" | "pricing";
-export const BLOCK_LABEL: Record<BlockReason, string> = { exhausted: "Allocation exhausted", monthly: "Monthly limit reached", pricing: "Pricing pending" };
+export type BlockReason = "exhausted" | "monthly";
+export const BLOCK_LABEL: Record<BlockReason, string> = { exhausted: "Allocation exhausted", monthly: "Monthly limit reached" };
 
 export interface Blocked {
   line: OrderLine;
@@ -329,6 +348,7 @@ export interface SelectionRule {
   match: "all" | "any";
   conds: Cond[];
   rank: Priority;
+  /** Drawn first, in this order. */
   preferred: string[];
   createdAt: number;
   createdBy: string;
@@ -367,8 +387,6 @@ export function placeOf(shiptoId: string) {
 }
 export const ALL_COUNTIES = [...new Set(Object.values(COUNTIES).flat())].sort();
 
-/** The standard price an overage falls back to — the customer's usual price. */
-export const standardPrice = (productId: string) => Math.round((2.95 + hash(`std${productId}`) * 0.6) * 10000) / 10000;
 
 export const covers = (c: Contract, l: Pick<OrderLine, "customerId" | "shiptoId" | "productId" | "assetId">) => {
   if (c.customerId !== l.customerId || !c.productIds.includes(l.productId)) return false;
@@ -385,21 +403,44 @@ export const covers = (c: Contract, l: Pick<OrderLine, "customerId" | "shiptoId"
 export const isLive = (c: Contract, t: number) => c.start <= t && t <= c.end && (c.terminatedAt === null || t < c.terminatedAt);
 
 /** The terms in force at a time — an applied amendment counts from its date. */
-export function termsAt(c: Contract, t: number): Pick<Terms, "price" | "productTerms"> {
+export function termsAt(c: Contract, t: number): Pick<Terms, "price" | "productTerms" | "adjustment"> {
   let price = c.price;
   let productTerms = c.productTerms;
+  let adjustment = c.adjustment;
   const applied = c.updates.filter((u) => u.status === "applied" && u.type === "amend").sort((a, b) => b.effective - a.effective);
   for (const u of applied) {
     if (t >= u.effective) break;
     if (u.before?.price !== undefined) price = u.before.price;
     if (u.before?.productTerms !== undefined) productTerms = u.before.productTerms;
+    if (u.before?.adjustment !== undefined) adjustment = u.before.adjustment;
   }
-  return { price, productTerms };
+  return { price, productTerms, adjustment };
 }
-const priceFor = (c: Contract, productId: string, t: number) => {
+
+const round4 = (n: number) => Math.round(n * 10000) / 10000;
+const BENCH_SPREAD: Record<string, number> = { "OPIS Low": -0.045, "OPIS Medium": 0, "OPIS Average": 0.006, "OPIS High": 0.048, "OPIS Branded": 0.092 };
+/** The benchmark as posted for a day — a stand-in for the OPIS feed. */
+export function benchmarkRate(benchmark: string, productId: string, t: number) {
+  const d = Math.floor(t / DAY);
+  const base = 2.42 + hash(`p${productId}`) * 0.6;
+  return round4(base + Math.sin(d / 9) * 0.05 + (hash(`${productId}${d}`) - 0.5) * 0.02 + (BENCH_SPREAD[benchmark] ?? 0));
+}
+/**
+ * THE FUEL PRICE FOR A DELIVERY — firm: the contract price; index-linked: the
+ * day's benchmark plus the adjustment, or the higher / lower of that and the
+ * contract price. Pricing artifacts go on top of it.
+ */
+export function priceFor(c: Contract, productId: string, t: number) {
   const x = termsAt(c, t);
-  return c.split ? (x.productTerms.find((p) => p.productId === productId)?.price ?? x.price) : x.price;
-};
+  const pt = c.split ? x.productTerms.find((p) => p.productId === productId) : undefined;
+  const price = pt?.price ?? x.price;
+  if (c.basis === "firm") return price;
+  const idx = round4(benchmarkRate(c.benchmark, productId, t) + (pt ? (pt.adjustment ?? 0) : x.adjustment));
+  return c.comparison === "higher" ? Math.max(price, idx) : c.comparison === "lower" ? Math.min(price, idx) : idx;
+}
+/** The pricing artifacts for a product. */
+export const artifactsOf = (c: Pick<Terms, "split" | "productTerms" | "artifacts">, productId: string) =>
+  c.split ? [...(c.productTerms.find((p) => p.productId === productId)?.artifacts ?? []), ...c.artifacts.filter((a) => a.kind !== "margin")] : c.artifacts;
 
 /** Contracts that sit in one line — same customer, products and reach. */
 export const sameLine = (a: Contract, b: Contract) =>
@@ -430,6 +471,28 @@ export function condMatches(cond: Cond, l: LineLike) {
   }
   return cond.op === "is" ? v === cond.value : v !== cond.value;
 }
+/** The ship-tos a contract reaches — through its assets too, inside its market and county. */
+export function reachOf(c: Contract): string[] {
+  const ids = (c.appliesTo === "shiptos" ? c.shiptoIds : c.appliesTo === "assets" ? c.assetIds.map((a) => state.assets.find((x) => x.id === a)?.shiptoId ?? "").filter(Boolean) : shiptosOfCustomer(c.customerId).map((x) => x.id)).filter(
+    (id) => (!c.market || placeOf(id).market === c.market) && (!c.county || placeOf(id).county === c.county)
+  );
+  return [...new Set(ids)];
+}
+/**
+ * CAN A CONTRACT SERVE A RULE'S ORDERS? — what a rule may prefer (Yash,
+ * 2026-12-22): a rule for OnSite offers OnSite's contracts only. Conditions
+ * still without a value, and gallons, rule nothing out.
+ */
+export function contractFits(c: Contract, conds: Cond[], match: SelectionRule["match"]) {
+  const reach = reachOf(c);
+  const fits = (k: Cond) => {
+    if (k.dim === "gallons") return true;
+    const vals = k.dim === "customer" ? [c.customerId] : k.dim === "product" ? c.productIds : k.dim === "shipto" ? reach : reach.map((id) => placeOf(id)[k.dim as "market" | "county"]);
+    return k.op === "is" ? vals.includes(k.value) : vals.some((v) => v !== k.value);
+  };
+  const set = conds.filter((k) => k.value);
+  return !set.length || (match === "all" ? set.every(fits) : set.some(fits));
+}
 export function ruleFor(rules: SelectionRule[], l: LineLike) {
   return (
     [...rules]
@@ -454,7 +517,6 @@ function orderFor(cands: Contract[], rule: SelectionRule | null, priority: Prior
 interface Settings {
   rules: SelectionRule[];
   priority: Priority;
-  rates: Record<string, number>;
 }
 
 export function allocate(contracts: Contract[], lines: OrderLine[], s: Settings) {
@@ -505,13 +567,10 @@ export function allocate(contracts: Contract[], lines: OrderLine[], s: Settings)
     const kind: EntryKind = line.status === "delivered" ? "delivered" : "reserved";
     const live = contracts.filter((c) => covers(c, line) && isLive(c, line.at));
     if (!live.length) continue;
-    const cands = orderFor(live, ruleFor(s.rules, line), s.priority, left);
-    const lead = cands.find((c) => poolRoom(c, line.productId) > 0) ?? cands[0];
-    /* A DEFERRED PRICE WAITS FOR ITS RATE — the order holds no gallons. */
-    if (line.status === "open" && lead.determination === "deferred" && s.rates[line.id] === undefined) {
-      blocked.push({ line, contractId: lead.id, reason: "pricing", available: Math.max(0, poolRoom(lead, line.productId)) });
-      continue;
-    }
+    /* A PREFERENCE ACTS ON OPEN ORDERS ONLY — a rule changed today never moves
+       gallons already delivered to another contract. */
+    const rule = ruleFor(s.rules, line);
+    const cands = orderFor(live, rule && line.status === "delivered" ? { ...rule, preferred: [] } : rule, s.priority, left);
     let need = line.gallons;
     let prev: string | null = null;
     let monthHit = false;
@@ -525,7 +584,7 @@ export function allocate(contracts: Contract[], lines: OrderLine[], s: Settings)
       if (n <= 0) continue;
       take(c, line, n);
       need -= n;
-      const price = s.rates[line.id] ?? priceFor(c, line.productId, line.at);
+      const price = priceFor(c, line.productId, line.at);
       parts.push({ id: `${line.id}:${c.id}`, contractId: c.id, line, kind, gallons: n, price, balance: poolRoom(c, line.productId), from: prev, to: null });
       prev = c.id;
     }
@@ -549,7 +608,7 @@ export function allocate(contracts: Contract[], lines: OrderLine[], s: Settings)
         line,
         kind: "overage",
         gallons: need,
-        price: last.overage === "contract" ? priceFor(last, line.productId, line.at) : last.overage === "set" ? last.overagePrice : standardPrice(line.productId),
+        price: last.overagePrice,
         balance: 0,
         from: parts.length ? prev : null,
         to: null,
@@ -651,8 +710,11 @@ export function reconOf(line: OrderLine, inv: Invoice | undefined, ledger: Ledge
 
 /** What the agreement comes to — gallons at their price, freight, tax. */
 export function estimateOf(c: Contract) {
-  const fuel = c.split ? c.productTerms.reduce((s, p) => s + p.price * p.gallons, 0) : c.price * c.gallons;
-  return Math.round((fuel + c.freight * c.gallons) * (1 + c.tax / 100) * 100) / 100;
+  /* Index-linked prices at today's benchmark; freight by its program is left out. */
+  const at = Math.max(NOW, c.start);
+  const per = (productId: string) => priceFor(c, productId, at) + artifactsPerGal(artifactsOf(c, productId));
+  const total = c.split ? c.productTerms.reduce((n, p) => n + p.gallons * per(p.productId), 0) : c.gallons * (c.productIds.length ? per(c.productIds[0]) : c.price);
+  return Math.round(total * 100) / 100;
 }
 export interface DueItem {
   id: string;
@@ -747,6 +809,12 @@ function orderLine(p: { customerId: string; shiptoId: string; productId: string;
 
 const USERS = ["Yash J", "Priya Nair", "Cody McLelland", "Deepika Jain"];
 
+/** A seeded contract's artifact, picked from Pricing setup by name. */
+function art(name: string): PriceArtifact {
+  const e = ENTITIES.find((x) => x.name === name)!;
+  return { id: e.id, kind: e.setting as ArtifactKind, name: e.name, value: e.value ?? 0 };
+}
+
 type Seed = Partial<Omit<Contract, "start" | "end">> & Pick<Contract, "customerId" | "productIds" | "price" | "gallons"> & { start: string; end: string; made: string };
 const BLANK_TERMS: Omit<Terms, "price" | "gallons" | "start" | "end"> = {
   overage: "block",
@@ -754,15 +822,12 @@ const BLANK_TERMS: Omit<Terms, "price" | "gallons" | "start" | "end"> = {
   alertAt: 80,
   monthlyLimit: 0,
   rollover: false,
-  freight: 0,
-  tax: 0,
-  basis: "fixed",
+  basis: "firm",
   benchmark: "",
-  refRate: 0,
-  refDate: null,
   adjustment: 0,
+  comparison: "none",
+  artifacts: [],
   opening: 0,
-  compareMargin: 0,
   split: false,
   productTerms: [],
   appliesTo: "customer",
@@ -781,8 +846,6 @@ function contract(n: number, p: Seed): Contract {
     ...BLANK_TERMS,
     kind: "new",
     followsId: null,
-    determination: "agreed",
-    comparison: "contract",
     payment: { type: "deferred", down: 0, installments: 1, firstDue: null },
     commitment: { at: null, contact: "", recorded: false },
     owner: "Pricing team",
@@ -813,6 +876,12 @@ function seed() {
       .forEach((st, i) => assets.push({ id: `TK-${2401 + assets.length}`, customerId: id, shiptoId: st.id, equipment: EQUIPMENT[(assets.length + i) % EQUIPMENT.length], status: "Active" }));
   }
   const panAssets = assets.filter((a) => a.customerId === "panhandle");
+  /* THEN UP TO 24 A CUSTOMER, across its ship-tos — a list the length customers have. */
+  for (const c of CUSTOMERS) {
+    const sts = shiptosOfCustomer(c.id);
+    for (let i = 2; sts.length && i < 24; i++)
+      assets.push({ id: `TK-${2401 + assets.length}`, customerId: c.id, shiptoId: sts[i % sts.length].id, equipment: EQUIPMENT[(i * 3 + Math.floor(i / 4)) % EQUIPMENT.length], status: "Active" });
+  }
   const mustangSts = shiptosOfCustomer("mustang").slice(0, 2).map((s) => s.id);
   const contact = (id: string) => customerOf(id).salesperson.name;
   const contracts: Contract[] = [
@@ -823,35 +892,66 @@ function seed() {
     }),
     contract(1002, { customerId: "onsite", productIds: ["ulsd", "ddt"], price: 2.905, gallons: 25000, start: "2026-12-10", end: "2027-03-31", made: "2026-12-10", kind: "volume", followsId: "ct1001", payment: { type: "prepaid", down: 0, installments: 1, firstDue: null } }),
     contract(1003, {
-      customerId: "adamas", productIds: ["u87"], price: 2.615, gallons: 40000, start: "2026-07-01", end: "2026-12-31", made: "2026-06-24", overage: "contract",
+      customerId: "adamas", productIds: ["u87"], price: 2.615, gallons: 40000, start: "2026-07-01", end: "2026-12-31", made: "2026-06-24", overage: "set", overagePrice: 2.74,
       payment: { type: "budget", down: 20000, installments: 4, firstDue: day("2026-08-01") },
       payments: [{ id: "p1", at: day("2026-07-01"), amount: 20000, reference: "ACH 448812", by: "Priya Nair" }, { id: "p2", at: day("2026-08-03"), amount: 21150, reference: "ACH 451907", by: "Priya Nair" }],
     }),
     contract(1004, { customerId: "mustang", productIds: ["ddt"], price: 2.79, gallons: 30000, start: "2026-08-01", end: "2026-12-31", made: "2026-07-28", appliesTo: "shiptos", shiptoIds: mustangSts }),
     contract(1005, { customerId: "mustang", productIds: ["ddt"], price: 2.835, gallons: 45000, start: "2027-01-01", end: "2027-06-30", made: "2026-12-08", kind: "renewal", followsId: "ct1004", appliesTo: "shiptos", shiptoIds: mustangSts }),
     contract(1006, {
-      customerId: "houma", productIds: ["mgo"], price: 3.12, gallons: 80000, start: "2026-10-01", end: "2027-09-30", made: "2026-09-22", overage: "standard",
-      monthlyLimit: 12000, rollover: true, freight: 0.085, tax: 2.5, payment: { type: "deferred", down: 0, installments: 1, firstDue: null },
+      customerId: "houma", productIds: ["mgo"], price: 3.12, gallons: 80000, start: "2026-10-01", end: "2027-09-30", made: "2026-09-22", overage: "set", overagePrice: 3.29,
+      monthlyLimit: 12000, rollover: true, artifacts: [art("Fleet Contract Margin"), art("Delivery Fee"), art("LA State Excise")], payment: { type: "deferred", down: 0, installments: 1, firstDue: null },
     }),
-    contract(1007, { customerId: "magnolia", productIds: ["b20"], price: 3.04, gallons: 20000, start: "2026-08-15", end: "2027-02-28", made: "2026-08-10", overage: "standard" }),
-    contract(1008, { customerId: "magnolia", productIds: ["b20"], price: 3.085, gallons: 20000, start: "2026-08-15", end: "2027-02-28", made: "2026-11-02", overage: "standard", kind: "volume", followsId: "ct1007" }),
+    contract(1007, { customerId: "magnolia", productIds: ["b20"], price: 3.04, gallons: 20000, start: "2026-08-15", end: "2027-02-28", made: "2026-08-10", overage: "set", overagePrice: 3.19 }),
+    contract(1008, { customerId: "magnolia", productIds: ["b20"], price: 3.085, gallons: 20000, start: "2026-08-15", end: "2027-02-28", made: "2026-11-02", overage: "set", overagePrice: 3.19, kind: "volume", followsId: "ct1007" }),
     contract(1009, {
       customerId: "panhandle", productIds: ["lpg"], price: 1.92, gallons: 50000, start: "2026-10-01", end: "2027-04-30", made: "2026-09-15", overage: "set", overagePrice: 2.05,
       appliesTo: "assets", assetIds: panAssets.map((a) => a.id),
     }),
-    contract(1010, { customerId: "east-tx", productIds: ["dct"], price: 2.88, gallons: 40000, start: "2026-06-01", end: "2026-11-30", made: "2026-05-26" }),
+    contract(1010, { customerId: "east-tx", productIds: ["dct"], basis: "index", benchmark: "OPIS Average", adjustment: 0.04, artifacts: [art("Delivery Fee")], price: 2.88, gallons: 40000, start: "2026-06-01", end: "2026-11-30", made: "2026-05-26" }),
     contract(1011, {
       customerId: "red-stick", productIds: ["u87", "m89"], price: 2.71, gallons: 30000, start: "2026-09-01", end: "2027-02-28", made: "2026-08-25",
-      split: true, opening: 1500, productTerms: [{ productId: "u87", price: 2.71, gallons: 20000, opening: 1500 }, { productId: "m89", price: 2.86, gallons: 10000 }],
+      split: true, opening: 1500,
+      artifacts: [art("Environmental Fee")],
+      productTerms: [
+        { productId: "u87", price: 2.71, gallons: 20000, opening: 1500, artifacts: [art("Standard Rack Margin")] },
+        { productId: "m89", price: 2.86, gallons: 10000, artifacts: [art("Fleet Contract Margin")] },
+      ],
     }),
     contract(1012, { customerId: "san-jacinto", productIds: ["ulsd"], price: 2.86, gallons: 35000, start: "2027-02-01", end: "2027-07-31", made: "2026-12-15", documents: [] }),
     contract(1013, {
       customerId: "gulf-south", productIds: ["ulsd"], price: 2.79, gallons: 45000, start: "2026-11-01", end: "2027-04-30", made: "2026-10-20",
-      determination: "deferred", basis: "index", benchmark: "OPIS Low", refRate: 2.74, refDate: day("2026-10-20"), adjustment: 0.05, comparison: "lower", compareMargin: 0.08,
+      basis: "index", benchmark: "OPIS Low", adjustment: -0.05, comparison: "lower", artifacts: [customArtifact("margin", 0.03), art("Delivery Fee")],
     }),
     contract(1014, { customerId: "hill-country", productIds: ["dct"], price: 2.83, gallons: 48000, start: "2026-10-01", end: "2027-03-31", made: "2026-09-25", monthlyLimit: 8000, market: "Houston" }),
   ];
   const onsiteSts = shiptosOfCustomer("onsite").slice(0, 4).map((s) => s.id);
+  /* MORE FOR THE FIRST TWO CUSTOMERS (Yash, 2026-12-22, for demos) — every
+     status, price basis and reach. Those on a line another contract is already
+     drawing sit behind it, so the balances above stay as they were. */
+  const adamasSts = shiptosOfCustomer("adamas").slice(0, 3).map((s) => s.id);
+  const onsiteAssets = assets.filter((a) => a.customerId === "onsite").slice(0, 5);
+  const adamasAssets = assets.filter((a) => a.customerId === "adamas").slice(0, 6);
+  contracts.push(
+    contract(1015, { customerId: "onsite", productIds: ["ulsd", "ddt"], price: 2.93, gallons: 30000, start: "2026-12-18", end: "2027-04-30", made: "2026-12-18", kind: "volume", followsId: "ct1002" }),
+    contract(1016, { customerId: "onsite", productIds: ["dcb"], price: 2.965, gallons: 36000, start: "2026-10-01", end: "2027-03-31", made: "2026-09-18", overage: "set", overagePrice: 3.08, artifacts: [art("Standard Rack Margin"), art("Delivery Fee")] }),
+    contract(1017, { customerId: "onsite", productIds: ["kero"], price: 3.24, gallons: 15000, start: "2026-11-01", end: "2027-03-31", made: "2026-10-22", appliesTo: "assets", assetIds: onsiteAssets.map((a) => a.id), monthlyLimit: 5000 }),
+    contract(1018, { customerId: "onsite", productIds: ["def"], price: 2.38, gallons: 24000, start: "2026-09-15", end: "2027-09-14", made: "2026-09-08", appliesTo: "shiptos", shiptoIds: onsiteSts.slice(0, 3), basis: "index", benchmark: "OPIS Average", adjustment: -0.03 }),
+    contract(1019, { customerId: "onsite", productIds: ["ulsd", "ddt"], price: 2.71, gallons: 40000, start: "2026-03-01", end: "2026-08-31", made: "2026-02-19" }),
+    contract(1020, { customerId: "onsite", productIds: ["ulsd", "ddt"], price: 2.88, gallons: 65000, start: "2027-05-01", end: "2027-10-31", made: "2026-12-16", kind: "renewal", followsId: "ct1001", documents: [] }),
+    contract(1021, { customerId: "adamas", productIds: ["u87"], price: 2.665, gallons: 50000, start: "2027-01-01", end: "2027-06-30", made: "2026-12-11", kind: "renewal", followsId: "ct1003", overage: "set", overagePrice: 2.79 }),
+    contract(1022, { customerId: "adamas", productIds: ["dct"], price: 2.82, gallons: 60000, start: "2026-09-01", end: "2027-02-28", made: "2026-08-21", basis: "index", benchmark: "OPIS Low", adjustment: -0.04, artifacts: [art("Oilfield Account Margin"), art("Fuel Surcharge")] }),
+    contract(1023, { customerId: "adamas", productIds: ["dct"], price: 2.875, gallons: 25000, start: "2026-12-15", end: "2027-03-31", made: "2026-12-15", kind: "volume", followsId: "ct1022" }),
+    contract(1024, {
+      customerId: "adamas", productIds: ["m89", "p93"], price: 2.94, gallons: 28000, start: "2026-10-15", end: "2027-04-14", made: "2026-10-06", appliesTo: "shiptos", shiptoIds: adamasSts, split: true,
+      productTerms: [
+        { productId: "m89", price: 2.84, gallons: 16000, artifacts: [art("Fleet Contract Margin")] },
+        { productId: "p93", price: 3.02, gallons: 12000, artifacts: [art("Oilfield Account Margin")] },
+      ],
+    }),
+    contract(1025, { customerId: "adamas", productIds: ["ddt"], price: 2.77, gallons: 32000, start: "2026-08-01", end: "2027-01-31", made: "2026-07-24", appliesTo: "assets", assetIds: adamasAssets.map((a) => a.id) }),
+    contract(1026, { customerId: "adamas", productIds: ["u87e"], price: 2.52, gallons: 30000, start: "2026-01-01", end: "2026-06-30", made: "2025-12-18" })
+  );
   const houmaSt = shiptosOfCustomer("houma")[0].id;
   const gulfSt = shiptosOfCustomer("gulf-south")[0].id;
   const hillSts = shiptosOfCustomer("hill-country").filter((s) => placeOf(s.id).market === "Houston").map((s) => s.id);
@@ -877,6 +977,19 @@ function seed() {
     orderLine({ customerId: "hill-country", shiptoId: hill[0], productId: "dct", at: day("2026-12-12") + 9 * 3_600_000, gallons: 3100, status: "delivered" }),
     orderLine({ customerId: "hill-country", shiptoId: hill[0], productId: "dct", at: NOW + 2 * DAY, gallons: 2600 }),
   ];
+  lines.push(
+    ...demand("onsite", ["dcb"], {}, "2026-10-02", "2026-12-19", 21400),
+    ...demand("onsite", ["kero"], { assets: onsiteAssets }, "2026-11-02", "2026-12-18", 6200),
+    ...demand("onsite", ["def"], { shiptoIds: onsiteSts.slice(0, 3) }, "2026-09-16", "2026-12-17", 7800),
+    ...demand("onsite", ["ulsd", "ddt"], {}, "2026-03-02", "2026-08-30", 38600),
+    ...demand("adamas", ["dct"], {}, "2026-09-02", "2026-12-14", 41500),
+    ...demand("adamas", ["m89", "p93"], { shiptoIds: adamasSts }, "2026-10-16", "2026-12-19", 9800),
+    ...demand("adamas", ["ddt"], { assets: adamasAssets }, "2026-08-02", "2026-12-18", 27900),
+    ...demand("adamas", ["u87e"], {}, "2026-01-02", "2026-06-29", 28200),
+    orderLine({ customerId: "onsite", shiptoId: onsiteSts[2], productId: "dcb", at: NOW + 2 * DAY, gallons: 2200 }),
+    orderLine({ customerId: "adamas", shiptoId: adamasSts[0], productId: "dct", at: NOW + DAY, gallons: 3600 }),
+    orderLine({ customerId: "adamas", shiptoId: adamasSts[1], productId: "dct", at: NOW + 3 * DAY, gallons: 2900 })
+  );
   /* SAMPLE HISTORY — a price amendment applied on FC-2026-1001, one waiting
      on FC-2026-1006 for its review, and FC-2026-1011 terminated. */
   const at = (iso: string, h = 15) => day(iso) + h * 3_600_000;
@@ -933,7 +1046,6 @@ interface State {
   rules: SelectionRule[];
   priority: Priority;
   process: Process;
-  rates: Record<string, { price: number; by: string; at: number }>;
   ledger: LedgerEntry[];
   blocked: Blocked[];
   usage: Map<string, Usage>;
@@ -942,8 +1054,7 @@ interface State {
 type Base = Omit<State, "ledger" | "blocked" | "usage" | "invoices">;
 
 function derive(b: Base): State {
-  const rates = Object.fromEntries(Object.entries(b.rates).map(([k, v]) => [k, v.price]));
-  const { ledger, blocked } = allocate(b.contracts, b.lines, { rules: b.rules, priority: b.priority, rates });
+  const { ledger, blocked } = allocate(b.contracts, b.lines, { rules: b.rules, priority: b.priority });
   return { ...b, ledger, blocked, usage: usageOf(b.contracts, ledger, blocked, b.priority), invoices: invoicesOf(b.lines, ledger) };
 }
 
@@ -952,7 +1063,6 @@ let state: State = derive({
   ...start,
   priority: "ending",
   process: { requireReason: true, requireReview: true, reviewerRole: "Pricing manager", requireAck: true },
-  rates: {},
 });
 const listeners = new Set<() => void>();
 const subscribe = (l: () => void) => {
@@ -980,18 +1090,17 @@ export const assetsOfCustomer = (customerId: string) => state.assets.filter((a) 
  */
 export function contractPricing(customerId: string, shiptoId: string, productId: string, t = NOW): { contract: Contract; price: number } | null {
   const line = { customerId, shiptoId, productId, gallons: 0, assetId: null as string | null };
-  const live = state.contracts.filter((c) => covers(c, line) && isLive(c, t) && c.determination === "agreed");
+  const live = state.contracts.filter((c) => covers(c, line) && isLive(c, t));
   if (!live.length) return null;
   const left = (c: Contract) => state.usage.get(c.id)?.available ?? 0;
   const ranked = orderFor(live, ruleFor(state.rules, line), state.priority, left);
   const c = ranked.find((x) => left(x) > 0) ?? ranked[0];
   return { contract: c, price: priceFor(c, productId, t) };
 }
-export const rateOf = (lineId: string) => state.rates[lineId] ?? null;
 
 // ---------------------------------------------------------- formatting --
 
-const money4 = (n: number) => `$${n.toFixed(4)}`;
+const money4 = (n: number) => `${n < 0 ? "−" : ""}$${Math.abs(n).toFixed(4)}`;
 export const fmtDay = (t: number) => new Date(t).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
 export const productTermsText = (pts: ProductTerm[] | undefined) => (pts?.length ? pts.map((p) => `${p.productId.toUpperCase()} ${money4(p.price)} · ${p.gallons.toLocaleString()} gal`).join(", ") : "shared");
 
@@ -1005,15 +1114,12 @@ const TERM_NAME: Record<TermKey, string> = {
   alertAt: "alert at",
   monthlyLimit: "monthly limit",
   rollover: "rollover",
-  freight: "freight",
-  tax: "tax",
   basis: "price basis",
   benchmark: "benchmark",
-  refRate: "reference rate",
-  refDate: "reference date",
-  adjustment: "adjustment",
+  adjustment: "index adjustment",
+  comparison: "price comparison",
+  artifacts: "pricing artifacts",
   opening: "opening delivered",
-  compareMargin: "comparison margin",
   split: "product terms",
   productTerms: "product rates",
   appliesTo: "applies to",
@@ -1027,18 +1133,14 @@ export function termText(k: TermKey, v: unknown): string {
   switch (k) {
     case "price":
     case "overagePrice":
-    case "refRate":
     case "adjustment":
-    case "compareMargin":
       return money4(v as number);
-    case "refDate":
-      return fmtDay(v as number);
+    case "comparison":
+      return comparisonLabel(v as Comparison, "index");
+    case "artifacts":
+      return (v as PriceArtifact[]).length ? (v as PriceArtifact[]).map(artifactText).join(", ") : "None";
     case "opening":
       return `${(v as number).toLocaleString()} gal`;
-    case "freight":
-      return (v as number) ? `${money4(v as number)}/gal` : "Included";
-    case "tax":
-      return (v as number) ? `${v}%` : "None";
     case "gallons":
       return `${(v as number).toLocaleString()} gal`;
     case "monthlyLimit":
@@ -1212,8 +1314,7 @@ export function previewOrder(o: OrderDraft) {
   const rule = ruleFor(state.rules, probe);
   const avail = (c: Contract) => state.usage.get(c.id)?.available ?? 0;
   const linked = orderFor(live, rule, state.priority, avail);
-  const rates = Object.fromEntries(Object.entries(state.rates).map(([k, v]) => [k, v.price]));
-  const out = allocate(state.contracts, [...state.lines, probe], { rules: state.rules, priority: state.priority, rates });
+  const out = allocate(state.contracts, [...state.lines, probe], { rules: state.rules, priority: state.priority });
   const entries = out.ledger.filter((e) => e.line.id === "probe");
   const blocked = out.blocked.find((b) => b.line.id === "probe") ?? null;
   return { linked, rule, entries, blocked };
@@ -1232,12 +1333,6 @@ export function createOrder(o: OrderDraft, by = CURRENT_USER) {
   return { line, blocked, entries };
 }
 
-export function proposeRate(lineId: string, price: number, by = CURRENT_USER) {
-  const b = state.blocked.find((x) => x.line.id === lineId);
-  commit({ rates: { ...state.rates, [lineId]: { price, by, at: NOW } } });
-  if (b) patchContract(b.contractId, (c) => log(c, by, `Rate proposed for order ${b.line.orderId} · ${money4(price)}`));
-}
-
 // ------------------------------------------------------------------ settings --
 
 export function setPriority(p: Priority) {
@@ -1246,10 +1341,31 @@ export function setPriority(p: Priority) {
 export function setProcess(p: Process) {
   commit({ process: p });
 }
+/** What an edit to a rule did, each in words. */
+function ruleChanges(a: SelectionRule, b: Omit<SelectionRule, "id" | "createdAt" | "createdBy" | "audit">): string[] {
+  const same = (x: unknown, y: unknown) => JSON.stringify(x) === JSON.stringify(y);
+  return [
+    a.name !== b.name && `Name: ${b.name}`,
+    a.priority !== b.priority && `Priority: ${b.priority}`,
+    !(same(a.conds, b.conds) && a.match === b.match) && "Conditions changed",
+    a.rank !== b.rank && `Ranked by: ${PRIORITY_LABEL[b.rank].toLowerCase()}`,
+    /* WHAT HAPPENED, no codes or counts (Yash, 2026-12-22) — the table beside it shows the rest. */
+    !same(a.preferred, b.preferred) && `${!a.preferred.length ? "Added" : !b.preferred.length ? "Removed" : "Updated"} contract preference`,
+  ].filter((x): x is string => !!x);
+}
 export function saveRule(r: Omit<SelectionRule, "id" | "createdAt" | "createdBy" | "audit"> & { id?: string }, by = CURRENT_USER) {
   const was = r.id ? state.rules.find((x) => x.id === r.id) : null;
   if (was) {
-    commit({ rules: state.rules.map((x) => (x.id === was.id ? { ...was, ...r, id: was.id, audit: [...was.audit, { at: NOW, by, change: "Rule changed" }] } : x)) });
+    const changes = ruleChanges(was, r);
+    if (!changes.length) return was.id;
+    /* ONE LINE PER THING CHANGED — typing a name is one entry, not one a letter. */
+    const audit = [...was.audit];
+    for (const change of changes) {
+      const last = audit[audit.length - 1];
+      if (last && last.by === by && last.at === NOW && last.change.split(":")[0] === change.split(":")[0]) audit.pop();
+      audit.push({ at: NOW, by, change });
+    }
+    commit({ rules: state.rules.map((x) => (x.id === was.id ? { ...was, ...r, id: was.id, audit } : x)) });
     return was.id;
   }
   const id = `r${Date.now()}`;

@@ -4,7 +4,6 @@ import {
   Ban,
   Calculator,
   CheckCheck,
-  CreditCard,
   Download,
   FilePlus2,
   FileSignature,
@@ -13,6 +12,7 @@ import {
   ListOrdered,
   MoreHorizontal,
   NotebookPen,
+  Pencil,
   PencilLine,
   RefreshCw,
   ScrollText,
@@ -25,6 +25,7 @@ import {
 } from "lucide-react";
 import { AlertBanner, type BannerAlert } from "@/components/ui/alert-banner";
 import { Button } from "@/components/ui/button";
+import { cn } from "@/lib/utils";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Pill } from "@/components/ui/pill";
 import type { CodeDiscTone } from "@/components/ui/code-disc";
@@ -41,6 +42,8 @@ import { RecordViews, type ViewRow, type ViewTab } from "../masterdata/RecordVie
 import { FIGURE_STRIP, Figure, WORK_AREA, useDockedWorkArea } from "../masterdata/sheetParts";
 import { NOW, plural } from "./changeLog";
 import { fitColumns } from "./fitColumns";
+import { CountList, countText } from "./CountList";
+import { ShiptoCount } from "./customerShiptoParts";
 import { InfoFigure } from "./ChangeSheet";
 import { goPricing } from "./pricingNav";
 import { cityOf, customerOf, productOf, shiptoOf, shiptosOfCustomer, stateOf } from "./seed";
@@ -48,8 +51,8 @@ import {
   APPLIES_LABEL,
   BASIS_LABEL,
   BLOCK_LABEL,
-  COMPARISON_LABEL,
-  DETERMINATION_LABEL,
+  benchmarkRate,
+  comparisonLabel,
   ENTRY_LABEL,
   FULFILLMENT_LABEL,
   KIND_LABEL,
@@ -63,6 +66,7 @@ import {
   STEP_LABEL,
   applyUpdate,
   assetOf,
+  reachOf,
   assetsOfCustomer,
   billingOf,
   canDelete,
@@ -70,7 +74,6 @@ import {
   deleteContract,
   fmtDay,
   pendingOf,
-  rateOf,
   reconOf,
   restoreContract,
   reviewUpdate,
@@ -85,7 +88,7 @@ import {
   type TermKey,
   type Usage,
 } from "./contracts";
-import { AckSheet, ContractFormSheet, DocumentSheet, OrderSheet, PaymentSheet, RateSheet, UpdateSheet, gal, money2, money4, type Opened } from "./ContractForms";
+import { AckSheet, ContractFormSheet, DocumentSheet, OrderSheet, PaymentSheet, UpdateSheet, gal, money2, money4, type Opened } from "./ContractForms";
 
 /*
   CONTRACT MANAGEMENT — THE PAGES (Yash, 2026-12-21). A rail item with its
@@ -111,6 +114,13 @@ export const scopeText = (c: Contract) =>
 const placeText = (c: Contract) => `${c.market || "All markets"} · ${c.county || "All counties"}`;
 const cap = (t: string) => t.charAt(0).toUpperCase() + t.slice(1);
 const validText = (c: Pick<Contract, "start" | "end">) => `${fmtDay(c.start)} – ${fmtDay(c.end)}`;
+
+/** WHO A CONTRACT APPLIES TO — the count opens its ship-tos (with address) or its assets. */
+export function AppliesTo({ c, level }: { c: Contract; level: 1 | 2 }) {
+  if (c.appliesTo === "assets")
+    return <CountList one="asset" title={`${c.code} assets`} items={c.assetIds.map((a) => ({ name: a, below: [shiptoOf(assetOf(a)?.shiptoId ?? "")?.name, assetOf(a)?.equipment].filter(Boolean).join(" · ") }))} />;
+  return <ShiptoCount inCell level={level} shiptoIds={reachOf(c)} label={scopeText(c)} title={`${c.code} ship-tos`} />;
+}
 
 /** A page to land on with its filter on — read once by the page. */
 let landing: { key: string; facets: string[]; open?: string } | null = null;
@@ -172,8 +182,7 @@ export function ContractSheets({ open, setOpen }: { open: Opened | null; setOpen
       )}
       {top?.sheet === "update" && <UpdateSheet key={top.id} id={top.id} split={top.split} level={level} onClose={close} />}
       {top?.sheet === "order" && <OrderSheet key={`${top.id}${top.simulate}`} id={top.id} simulate={top.simulate} level={level} onClose={close} />}
-      {top?.sheet === "rate" && <RateSheet key={top.lineId} lineId={top.lineId} level={level} onClose={close} />}
-      {top?.sheet === "payment" && <PaymentSheet id={top.id} level={level} onClose={close} />}
+            {top?.sheet === "payment" && <PaymentSheet id={top.id} level={level} onClose={close} />}
       {top?.sheet === "document" && <DocumentSheet id={top.id} level={level} onClose={close} />}
       {top?.sheet === "ack" && <AckSheet id={top.id} level={level} onClose={close} />}
     </>
@@ -247,7 +256,7 @@ export function ContractsScreen() {
     }
   };
   const linesOf = (c: Contract, k: CKey) =>
-    k === "contract" ? [c.code, KIND_LABEL[c.kind]] : k === "customer" ? [text(c, k), scopeText(c)] : k === "used" ? [text(c, k), "100% used"] : k === "products" ? c.productIds.map((p) => productOf(p).name) : [text(c, k)];
+    k === "contract" ? [c.code, KIND_LABEL[c.kind]] : k === "customer" ? [text(c, k), scopeText(c)] : k === "used" ? [text(c, k), "100% used"] : k === "products" ? [countText(c.productIds.map((p) => productOf(p).name), "product")] : [text(c, k)];
   const columns = React.useMemo(() => fitColumns(CONTRACT_COLUMNS, s.contracts, linesOf, ["status", "alert"]), [s]); // eslint-disable-line react-hooks/exhaustive-deps
   const byAlert = (t: string) => () => setApply({ ids: [`alert:${t}`], n: Date.now() });
 
@@ -270,8 +279,8 @@ export function ContractsScreen() {
             title: `${b.line.orderId} · ${gal(b.line.gallons)} gal ${productOf(b.line.productId).name}`,
             detail: `${c.code} · ${BLOCK_LABEL[b.reason]}`,
             action: (
-              <Button variant="outline" size="xs" onClick={() => (b.reason === "pricing" ? setOpen({ sheet: "rate", lineId: b.line.id }) : setOpen({ sheet: "contract", id: c.id, tab: "orders" }))}>
-                {b.reason === "pricing" ? "Propose rate" : "Review contract"}
+              <Button variant="outline" size="xs" onClick={() => setOpen({ sheet: "contract", id: c.id, tab: "orders" })}>
+                Review contract
               </Button>
             ),
           };
@@ -339,15 +348,8 @@ export function ContractsScreen() {
               </span>
             );
           if (key === "products")
-            return (
-              <span className="flex min-w-0 flex-col">
-                {c.productIds.map((p) => (
-                  <span key={p} className="truncate">
-                    {productOf(p).name}
-                  </span>
-                ))}
-              </span>
-            );
+            return <CountList one="product" title={`${c.code} products`} items={c.productIds.map((p) => productOf(p).name)} />;
+          if (key === "appliesTo") return <AppliesTo c={c} level={1} />;
           if (key === "used")
             return (
               <span className="flex flex-col">
@@ -387,8 +389,9 @@ export function ContractsScreen() {
         facets={facets}
         facetValues={(c, f) => (f === "product" ? c.productIds.map((p) => productOf(p).name) : f === "kind" ? [KIND_LABEL[c.kind]] : f === "appliesTo" ? [APPLIES_LABEL[c.appliesTo]] : [text(c, f as CKey)])}
         above={
-          /* THE ACTIVITY FEED'S STRIP (Yash, 2026-12-21): one bordered strip of InfoFigures, the definition behind ⓘ. */
-          <div className={FIGURE_STRIP}>
+          /* THE ACTIVITY FEED'S STRIP (Yash, 2026-12-21): one bordered strip of InfoFigures, the definition behind ⓘ.
+             Three since Remaining gallons left (Yash, 2026-12-22), so three equal columns. */
+          <div className={cn(FIGURE_STRIP, "grid-cols-3 divide-x lg:grid-cols-3")}>
             <InfoFigure
               label="Active contracts"
               info={<p>Contracts drawing gallons today. Upcoming, next-in-line, exhausted and ended contracts are not counted.</p>}
@@ -404,12 +407,6 @@ export function ContractsScreen() {
               note={`${exhausted.length} exhausted`}
               onOpen={() => setApply({ ids: ["alert:Allocation running low", "alert:Allocation exhausted"], n: Date.now() })}
               openLabel="View contracts"
-            />
-            <InfoFigure
-              label="Remaining gallons"
-              info={<p>Gallons still available on active contracts, after deliveries and the gallons reserved by open orders.</p>}
-              value={gal(active.reduce((n, c) => n + u(c).available, 0))}
-              note={`${plural(active.length, "active contract")}`}
             />
             <InfoFigure
               label="Pending updates"
@@ -471,7 +468,7 @@ export function ContractsScreen() {
                   key: "fuel",
                   heading: "Fuel products",
                   lines: [
-                    { text: productsText(c), level: 1 as const },
+                    { text: countText(c.productIds.map((p) => productOf(p).name), "product"), level: 1 as const },
                     { text: c.split ? "Rates by product" : `${money4(c.price)}/gal`, level: 2 as const },
                     ...(c.split
                       ? c.productTerms.map((p) => ({ text: `${productOf(p.productId).name} · ${money4(p.price)}/gal · ${gal(p.gallons)} gal`, level: 2 as const }))
@@ -511,6 +508,43 @@ export function ContractsScreen() {
 }
 
 /** The acts on a contract — its row ⋯ and its sheet's ⋯ say the same. */
+/** A waiting update's next step — review, acknowledgement, then apply. */
+function StepItem({ c, onAct }: { c: Contract; onAct: (o: Opened) => void }) {
+  const pending = pendingOf(c)!;
+  const step = stepOf(pending);
+  if (step === "review")
+    return (
+      <DropdownMenuItem
+        onSelect={() => {
+          reviewUpdate(c.id);
+          toast.success(`Review recorded · ${pending.reviewRole}`);
+        }}
+      >
+        <CheckCheck />
+        Record review
+      </DropdownMenuItem>
+    );
+  if (step === "acknowledge")
+    return (
+      <DropdownMenuItem onSelect={() => onAct({ sheet: "ack", id: c.id })}>
+        <UserCheck />
+        Record acknowledgement
+      </DropdownMenuItem>
+    );
+  return (
+    <DropdownMenuItem
+      onSelect={() => {
+        if (pending.effective > NOW) return void toast.message(`This update applies from ${fmtDay(pending.effective)}`);
+        applyUpdate(c.id);
+        toast.success(pending.type === "terminate" ? `${c.code} terminated` : `${c.code} updated to version ${c.version + 1}`);
+      }}
+    >
+      {pending.type === "terminate" ? <Ban /> : <PencilLine />}
+      {pending.type === "terminate" ? "Terminate contract" : "Apply update"}
+    </DropdownMenuItem>
+  );
+}
+
 function ContractMenuItems({ c, onAct, inSheet = false }: { c: Contract; onAct: (o: Opened) => void; inSheet?: boolean }) {
   const s = useContracts();
   const st = s.usage.get(c.id)!.status;
@@ -525,6 +559,7 @@ function ContractMenuItems({ c, onAct, inSheet = false }: { c: Contract; onAct: 
           Open
         </DropdownMenuItem>
       )}
+      {pending && <StepItem c={c} onAct={onAct} />}
       <DropdownMenuItem
         onSelect={
           ended
@@ -586,13 +621,15 @@ function ContractMenuItems({ c, onAct, inSheet = false }: { c: Contract; onAct: 
         </>
       )}
       <DropdownMenuSeparator />
-      <DropdownMenuItem onSelect={() => go("pricing-contracts-usage", [`contract:${c.code}`])}>
-        <ListOrdered />
-        View usage
-      </DropdownMenuItem>
-      <DropdownMenuItem onSelect={() => toast.success(`Exporting ${c.code} usage as .csv`)}>
+      {!inSheet && (
+        <DropdownMenuItem onSelect={() => onAct({ sheet: "contract", id: c.id, tab: "usage" })}>
+          <ListOrdered />
+          View allocation
+        </DropdownMenuItem>
+      )}
+      <DropdownMenuItem onSelect={() => toast.success(`Exporting ${c.code} allocation as .csv`)}>
         <Download />
-        Export usage
+        Export allocation
       </DropdownMenuItem>
       <DropdownMenuItem
         variant="destructive"
@@ -652,11 +689,7 @@ const codeOf = (id: string) => contractById(id)?.code ?? id;
 /** Where the rest of a split line went, or where it came from. */
 const splitText = (e: LedgerEntry) =>
   e.kind === "overage"
-    ? e.overagePrice === "contract"
-      ? "At contract price"
-      : e.overagePrice === "set"
-        ? "At overage price"
-        : "At standard price"
+    ? "At overage price"
     : e.to === e.contractId
       ? "Rest as overage"
       : e.to
@@ -733,64 +766,23 @@ function ContractSheet({ id, tab, picked, onClose, onAct }: { id: string; tab?: 
   const c = s.contracts.find((x) => x.id === id);
   const [apply, setApply] = React.useState<{ tab: string; picked: string[]; n: number } | null>(tab ? { tab, picked: picked ?? [], n: Date.now() } : null);
   const [notes, setNotesText] = React.useState(c?.notes ?? "");
-  const tabs = React.useMemo<ViewTab[]>(() => (c ? contractTabs(c, s) : []), [c, s]);
+  const [editNotes, setEditNotes] = React.useState(false);
+  const tabs = React.useMemo<ViewTab[]>(() => (c ? contractTabs(c, s, onAct) : []), [c, s, onAct]);
   if (!c) return null;
   const x = s.usage.get(c.id)!;
   const pending = pendingOf(c);
   const step = pending ? stepOf(pending) : null;
   const peers = s.contracts.filter((p) => sameLine(p, c) && p.terminatedAt === null).sort((a, b) => a.start - b.start || a.createdAt - b.createdAt);
   const follows = c.followsId ? contractById(c.followsId) : null;
-  const bill = billingOf(c, invoicesFor(c, s));
   const entries: TimelineEntry[] = c.audit.map((a) => ({ at: new Date(a.at).toISOString(), by: a.by, changes: [a.change] }));
   const view = (t: string, p: string[] = []) => setApply({ tab: t, picked: p, n: Date.now() });
-  const ended = x.status === "terminated" || x.status === "expired";
 
-  /* THE NEXT ACT — the waiting update's next step; else what this stage asks. */
-  const primary = pending ? (
-    step === "review" ? (
-      <Button
-        onClick={() => {
-          reviewUpdate(c.id);
-          toast.success(`Review recorded · ${pending.reviewRole}`);
-        }}
-      >
-        <CheckCheck />
-        Record review
-      </Button>
-    ) : step === "acknowledge" ? (
-      <Button onClick={() => onAct({ sheet: "ack", id: c.id })}>
-        <UserCheck />
-        Record acknowledgement
-      </Button>
-    ) : (
-      <Button
-        onClick={() => {
-          if (pending.effective > NOW) return void toast.message(`This update applies from ${fmtDay(pending.effective)}`);
-          applyUpdate(c.id);
-          toast.success(pending.type === "terminate" ? `${c.code} terminated` : `${c.code} updated to version ${c.version + 1}`);
-        }}
-      >
-        {pending.type === "terminate" ? <Ban /> : <PencilLine />}
-        {pending.type === "terminate" ? "Terminate contract" : "Apply update"}
-      </Button>
-    )
-  ) : ended ? (
-    <Button onClick={() => onAct({ sheet: "form", kind: "renewal", fromId: c.id })}>
-      <RefreshCw />
-      Renew contract
-    </Button>
-  ) : x.status === "exhausted" ? (
-    <Button onClick={() => onAct({ sheet: "form", kind: "volume", fromId: c.id })}>
-      <FilePlus2 />
-      Additional volume contract
-    </Button>
-  ) : (
-    <Button onClick={() => onAct({ sheet: "order", id: c.id })}>
-      <Truck />
-      Create order
-    </Button>
-  );
-
+  /* Shared artifacts, and each product's own margin when split. */
+  const artVal = (a: { value: number | null }) => (a.value === null ? "By program" : `${money4(a.value)}/gal`);
+  const artRows = [
+    ...(c.split ? c.productTerms.flatMap((p) => (p.artifacts ?? []).map((a) => ({ label: `${productOf(p.productId).name} · ${a.name}`, value: artVal(a) }))) : []),
+    ...c.artifacts.map((a) => ({ label: a.name, value: artVal(a) })),
+  ];
   return (
     <RecordSheet
       size="full"
@@ -823,19 +815,21 @@ function ContractSheet({ id, tab, picked, onClose, onAct }: { id: string; tab?: 
           </DropdownMenuContent>
         </DropdownMenu>
       }
-      footerPrimary={primary}
+      /* EVERY ACT IN ··· FOR NOW (Yash, 2026-12-22 — "Create order isn't the
+         major CTA"): no footer until the PM settles which act leads. */
+      noFooter
       onSubmit={() => {}}
     >
       <div className={FIGURE_STRIP}>
         <Figure label="Contracted" value={gal(c.gallons)} note={plural(c.productIds.length, "fuel product")} onOpen={() => view("products")} openLabel="View products" />
         <Figure label="Delivered" value={gal(x.delivered)} note={`${Math.round((x.delivered / c.gallons) * 100)}% used`} onOpen={() => view("usage", [`entry:${ENTRY_LABEL.delivered}`])} openLabel="View deliveries" />
-        <Figure label="Remaining" value={gal(x.remaining)} note={`${gal(x.reserved)} gal reserved`} onOpen={x.reserved ? () => view("usage", [`entry:${ENTRY_LABEL.reserved}`]) : undefined} openLabel="View open orders" />
+        <Figure label="Remaining" value={gal(x.remaining)} note="Before reservations" />
         <Figure
           label="Available"
           value={gal(x.available)}
-          note={x.blocked ? `${plural(x.blocked, "order")} blocked` : x.overage ? `${gal(x.overage)} gal overage` : `Alert at ${c.alertAt}%`}
-          onOpen={x.blocked ? () => view("orders", ["status:Blocked"]) : x.overage ? () => view("usage", [`entry:${ENTRY_LABEL.overage}`]) : undefined}
-          openLabel={x.blocked ? "View blocked orders" : "View overage"}
+          note={x.blocked ? `${plural(x.blocked, "order")} blocked` : x.reserved ? `${gal(x.reserved)} gal reserved` : x.overage ? `${gal(x.overage)} gal overage` : `Alert at ${c.alertAt}%`}
+          onOpen={x.blocked ? () => view("orders", ["status:Blocked"]) : x.reserved ? () => view("usage", [`entry:${ENTRY_LABEL.reserved}`]) : x.overage ? () => view("usage", [`entry:${ENTRY_LABEL.overage}`]) : undefined}
+          openLabel={x.blocked ? "View blocked orders" : x.reserved ? "View open orders" : "View overage"}
         />
       </div>
       <div ref={work} className={WORK_AREA}>
@@ -853,8 +847,6 @@ function ContractSheet({ id, tab, picked, onClose, onAct }: { id: string; tab?: 
               <RailRow label="Valid from" value={fmtDay(c.start)} />
               <RailRow label="Valid through" value={fmtDay(c.end)} />
               <RailRow label="Market / county" value={placeText(c)} />
-              <RailRow label="Price determination" value={DETERMINATION_LABEL[c.determination]} />
-              <RailRow label="Price comparison" value={c.comparison === "contract" ? COMPARISON_LABEL.contract : `${COMPARISON_LABEL[c.comparison]} ${money4(c.compareMargin)}`} />
               <RailRow label="Commitment" value={c.commitment.at ? `${fmtDay(c.commitment.at)} · ${c.commitment.contact}${c.commitment.recorded ? "" : " · not recorded"}` : "Not recorded"} />
               <RailRow label="Payment terms" value={PAYMENT_LABEL[c.payment.type]} />
               <RailRow label="Owner" value={c.owner} />
@@ -864,48 +856,26 @@ function ContractSheet({ id, tab, picked, onClose, onAct }: { id: string; tab?: 
           </RailCard>
           <RailCard title="Pricing and allocation terms" icon={<Gauge />}>
             <dl className="flex flex-col py-1">
-              <RailRow label="Contract price" value={c.split ? "By product" : `${money4(c.price)}/gal`} />
               <RailRow label="Price basis" value={BASIS_LABEL[c.basis]} />
-              {c.basis === "index" || c.basis === "costplus" ? (
+              {c.basis === "index" && (
                 <>
                   <RailRow label="Benchmark" value={c.benchmark} />
-                  {!c.split && <RailRow label="Reference rate" value={`${money4(c.refRate)}/gal`} />}
-                  <RailRow label="Reference date" value={c.refDate ? fmtDay(c.refDate) : "—"} />
-                  <RailRow label={c.basis === "index" ? "Index adjustment" : "Margin"} value={`${money4(c.adjustment)}/gal`} />
+                  <RailRow label="Today's benchmark" value={c.split ? "By product" : `${money4(benchmarkRate(c.benchmark, c.productIds[0], NOW))}/gal`} />
+                  <RailRow label="Index adjustment" value={c.split ? "By product" : `${money4(c.adjustment)}/gal`} />
+                  <RailRow label="Price comparison" value={comparisonLabel(c.comparison, c.benchmark)} />
                 </>
-              ) : (
-                <RailRow label="Benchmark" value="Not applicable" />
               )}
+              {(c.basis === "firm" || c.comparison !== "none") && <RailRow label="Contract price" value={c.split ? "By product" : `${money4(c.price)}/gal`} />}
+              <RailRow
+                label="Pricing artifacts"
+                value={artRows.length ? plural(artRows.length, "artifact") : "None"}
+                breakdown={artRows.length ? artRows : undefined}
+              />
               {c.opening > 0 && <RailRow label="Opening delivered" value={`${gal(c.opening)} gal`} />}
-              <RailRow label="Freight" value={c.freight ? `${money4(c.freight)}/gal` : "Included in agreed rate"} />
-              <RailRow label="Tax" value={c.tax ? `${c.tax}%` : "No separate tax charge"} />
               <RailRow label="Monthly limit" value={c.monthlyLimit ? `${gal(x.thisMonth)} of ${gal(c.monthlyLimit)} gal this month` : "No monthly limit"} />
               <RailRow label="Rollover" value={c.rollover ? "Enabled" : "Disabled"} />
               <RailRow label="Overage" value={c.overage === "set" ? `${OVERAGE_LABEL.set} · ${money4(c.overagePrice)}` : OVERAGE_LABEL[c.overage]} />
               <RailRow label="Allocation used" value={`${(x.used * 100).toFixed(1)}% · alert at ${c.alertAt}%`} />
-            </dl>
-          </RailCard>
-          <RailCard title="Own driver and common carrier" icon={<Truck />}>
-            <dl className="flex flex-col py-1">
-              {(["own", "carrier"] as const).map((f) => (
-                <RailRow
-                  key={f}
-                  label={FULFILLMENT_LABEL[f]}
-                  value={`${gal(x.byFulfillment[f].delivered)} gal delivered`}
-                  breakdown={[
-                    { label: "Pulled", value: `${gal(x.byFulfillment[f].pulled)} gal` },
-                    { label: "Reserved", value: `${gal(x.byFulfillment[f].reserved)} gal` },
-                  ]}
-                />
-              ))}
-            </dl>
-          </RailCard>
-          <RailCard title="Payments and billing" icon={<CreditCard />}>
-            <dl className="flex flex-col py-1">
-              <RailRow label="Agreement estimate" value={money2(bill.estimate)} />
-              <RailRow label="Recorded payments" value={bill.recorded ? money2(bill.recorded) : "None"} />
-              <RailRow label="Outstanding" value={money2(bill.outstanding)} />
-              <RailRow label="Due now" value={money2(bill.dueNow)} />
             </dl>
           </RailCard>
           {peers.length > 1 && (
@@ -932,9 +902,35 @@ function ContractSheet({ id, tab, picked, onClose, onAct }: { id: string; tab?: 
               </ol>
             </RailCard>
           )}
-          <RailCard title="Notes" icon={<NotebookPen />}>
+          <RailCard
+            title="Notes"
+            icon={<NotebookPen />}
+            action={
+              !editNotes && (
+                <Button variant="ghost" size="icon-sm" aria-label="Edit notes" onClick={() => setEditNotes(true)}>
+                  <Pencil />
+                </Button>
+              )
+            }
+          >
             <div className="p-3">
-              <Textarea rows={3} value={notes} placeholder="Enter notes" aria-label="Notes" onChange={(e) => setNotesText(e.target.value)} onBlur={() => setNotes(c.id, notes.trim())} />
+              {editNotes ? (
+                <Textarea
+                  rows={3}
+                  autoFocus
+                  onFocus={(e) => e.currentTarget.setSelectionRange(e.currentTarget.value.length, e.currentTarget.value.length)}
+                  value={notes}
+                  placeholder="Enter notes"
+                  aria-label="Notes"
+                  onChange={(e) => setNotesText(e.target.value)}
+                  onBlur={() => {
+                    if (notes.trim() !== c.notes) setNotes(c.id, notes.trim());
+                    setEditNotes(false);
+                  }}
+                />
+              ) : (
+                <p className="whitespace-pre-wrap text-sm text-foreground">{c.notes || <span className="text-muted-foreground">No notes</span>}</p>
+              )}
             </div>
           </RailCard>
           <ActivityCard title="History" entries={entries} />
@@ -945,13 +941,30 @@ function ContractSheet({ id, tab, picked, onClose, onAct }: { id: string; tab?: 
 }
 
 /** The contract's tables — its ledger, orders, products, places, updates, money and papers. */
-function contractTabs(c: Contract, s: ReturnType<typeof useContracts>): ViewTab[] {
+function contractTabs(c: Contract, s: ReturnType<typeof useContracts>, onAct: (o: Opened) => void): ViewTab[] {
   const x = s.usage.get(c.id)!;
   const mine = s.ledger.filter((e) => e.contractId === c.id).sort((a, b) => a.line.at - b.line.at || (a.kind === "overage" ? 1 : -1));
   const usageCols = USAGE_COLUMNS.filter((k) => k.key !== "contract" && k.key !== "customer");
+  /* ALLOCATION (Yash, 2026-12-22 — the mock's tab): the usage ledger, the
+     driver / carrier split above it, Simulate order beside the gear. */
+  const fl = x.byFulfillment;
   const usage: ViewTab = {
     key: "usage",
-    label: "Usage",
+    label: "Allocation",
+    action: (
+      <Button variant="outline" size="sm" onClick={() => onAct({ sheet: "order", id: c.id, simulate: true })}>
+        <Calculator />
+        Simulate order
+      </Button>
+    ),
+    above: () => (
+      <div className={FIGURE_STRIP}>
+        <Figure label="Own driver" value={`${gal(fl.own.delivered)} gal`} note={`${gal(fl.own.pulled)} pulled · ${gal(fl.own.reserved)} reserved`} />
+        <Figure label="Common carrier" value={`${gal(fl.carrier.delivered)} gal`} note={`${gal(fl.carrier.pulled)} pulled · ${gal(fl.carrier.reserved)} reserved`} />
+        <Figure label="Opening delivered" value={`${gal(c.opening)} gal`} note={`As of ${fmtDay(c.start)}`} />
+        <Figure label="Overage delivered" value={`${gal(x.overage)} gal`} note={OVERAGE_LABEL[c.overage]} />
+      </div>
+    ),
     noun: "usage entries",
     one: "usage entry",
     columns: fitColumns(usageCols as ListColumn<string>[], mine, (e, k) => [usageText(e, k as UKey, s)], ["entry", "recon"]),
@@ -990,6 +1003,8 @@ function contractTabs(c: Contract, s: ReturnType<typeof useContracts>): ViewTab[
   type O = { id: string; line: LedgerEntry["line"]; delivered: number; reserved: number; status: string; reason: string };
   const byLine = new Map<string, O>();
   for (const e of mine) {
+    /* The opening balance is gallons from before FleetPanda, not an order. */
+    if (e.line.id.startsWith("open-")) continue;
     const o = byLine.get(e.line.id) ?? { id: e.line.id, line: e.line, delivered: 0, reserved: 0, status: "", reason: "Contract checks clear" };
     if (e.kind === "delivered") o.delivered += e.gallons;
     else if (e.kind === "reserved") o.reserved += e.gallons;
@@ -997,8 +1012,7 @@ function contractTabs(c: Contract, s: ReturnType<typeof useContracts>): ViewTab[
     byLine.set(e.line.id, o);
   }
   for (const b of s.blocked.filter((y) => y.contractId === c.id)) {
-    const r = rateOf(b.line.id);
-    byLine.set(b.line.id, { id: b.line.id, line: b.line, delivered: 0, reserved: 0, status: "Blocked", reason: r ? `Rate proposed · ${money4(r.price)}` : BLOCK_LABEL[b.reason] });
+    byLine.set(b.line.id, { id: b.line.id, line: b.line, delivered: 0, reserved: 0, status: "Blocked", reason: BLOCK_LABEL[b.reason] });
   }
   const orders = [...byLine.values()].sort((a, b) => b.line.at - a.line.at);
   const orderTab: ViewTab = {
@@ -1008,6 +1022,7 @@ function contractTabs(c: Contract, s: ReturnType<typeof useContracts>): ViewTab[
     one: "order",
     columns: [
       { key: "order", label: "Order", width: 120, sortable: true },
+      { key: "status", label: "Allocation status", width: 140, sortable: true },
       { key: "fulfillment", label: "Fulfillment", width: 140, sortable: true },
       { key: "carrier", label: "Driver / carrier", width: 180, sortable: true },
       { key: "product", label: "Product", width: 170, sortable: true },
@@ -1019,7 +1034,6 @@ function contractTabs(c: Contract, s: ReturnType<typeof useContracts>): ViewTab[
       { key: "reserved", label: "Reserved (gal)", width: 120, sortable: true },
       { key: "delivered", label: "Delivered (gal)", width: 120, sortable: true },
       { key: "bol", label: "BOL number", width: 130, sortable: true },
-      { key: "status", label: "Allocation status", width: 140, sortable: true },
       { key: "reason", label: "Blocked reason", width: 190, sortable: true },
       { key: "documents", label: "Documents", width: 130 },
     ],
@@ -1215,7 +1229,23 @@ function contractTabs(c: Contract, s: ReturnType<typeof useContracts>): ViewTab[
   ].sort((a, b) => a.at - b.at);
   const payments: ViewTab = {
     key: "payments",
-    label: "Payments",
+    label: "Payments and billing",
+    action: (
+      <Button variant="outline" size="sm" onClick={() => onAct({ sheet: "payment", id: c.id })}>
+        <Wallet />
+        Record payment
+      </Button>
+    ),
+    above: () => (
+      <div>
+        <div className={FIGURE_STRIP}>
+          <Figure label="Agreement estimate" value={money2(bill.estimate)} note={PAYMENT_LABEL[c.payment.type]} />
+          <Figure label="Recorded payments" value={bill.recorded ? money2(bill.recorded) : "None"} note={plural(c.payments.length, "payment")} />
+          <Figure label="Outstanding" value={money2(bill.outstanding)} note={`${bill.estimate ? Math.round((bill.recorded / bill.estimate) * 100) : 0}% paid`} />
+          <Figure label="Due now" value={money2(bill.dueNow)} note={plural(bill.schedule.filter((d) => d.due <= NOW).length, "instalment")} />
+        </div>
+      </div>
+    ),
     noun: "payments",
     one: "payment",
     columns: [

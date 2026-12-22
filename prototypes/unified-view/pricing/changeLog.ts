@@ -103,6 +103,11 @@ const ADDER_SEED: [string, number, string][] = [
   ["Hurricane Season Surcharge", 0.04, "Gulf Coast storm-season supply cost"],
   ["Winter Blend Adder", 0.025, "Winterized diesel premium"],
   ["River Access Adder", 0.02, "Barge and river-access drops"],
+  ["Cold Flow Additive", 0.018, "Anti-gel treatment, Nov–Mar"],
+  ["Lubricity Additive", 0.012, "Treatment for ultra-low sulfur diesel"],
+  ["Premium Detergent Adder", 0.035, "Top-tier gasoline detergent"],
+  ["Remote Location Adder", 0.045, "Drops past 100 miles of a terminal"],
+  ["Dyed Diesel Handling", 0.01, "Dye injection and segregation"],
 ];
 const RATE_TYPES = ["OPIS Rack Avg", "OPIS Rack Low", "OPIS Rack High", "Contract Rack", "Spot"];
 /* The seeded history's nine markets; four more OPIS cities (Yash,

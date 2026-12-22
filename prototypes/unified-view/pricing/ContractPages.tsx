@@ -1,8 +1,8 @@
 import * as React from "react";
 import { toast } from "sonner";
-import { Ban, FileSignature, ListOrdered, MoreHorizontal, Pencil, Printer, ScrollText, Tag, Trash2, Workflow } from "lucide-react";
+import { cn } from "@/lib/utils";
+import { Ban, FileSignature, ListOrdered, MoreHorizontal, Pencil, Printer, ScrollText, Trash2, Workflow } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Combobox } from "@/components/ui/combobox";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Label } from "@/components/ui/label";
 import { Pill } from "@/components/ui/pill";
@@ -13,29 +13,31 @@ import { SheetField, SheetSection, SheetSectionInset } from "@/components/side-s
 import { TableCellInput, TableCellSelect, TableRowRemove } from "@/components/form-layout/table-cells";
 import { HangingAdd } from "../HangingAdd";
 import type { ListColumn } from "../ListTable";
-import type { ListFacet } from "../ListFilters";
 import { CELL, RecordSheet } from "../RecordSheet";
 import { ActivityCard, SheetRail } from "../SheetCards";
+import { useReorder } from "../SalesSettingsScreen";
 import { SettingsPage } from "../SettingsPage";
 import { StandardList } from "../StandardList";
+import { SelectionTabsMultiSelect } from "./SelectionTabsMultiSelect";
 import { fitColumns } from "./fitColumns";
-import { CUSTOMERS, PRODUCTS, SHIPTOS, customerOf, productOf, shiptoOf } from "./seed";
+import { CountList, countText } from "./CountList";
+import { CUSTOMERS, PRODUCTS, SHIPTOS, customerOf, productOf, shiptoOf, shiptosOfCustomer } from "./seed";
 import {
   ALL_COUNTIES,
   BLOCK_LABEL,
   DIM_LABEL,
-  ENTRY_LABEL,
   MARKETS,
   OP_LABEL,
   PRIORITY_LABEL,
   REVIEWER_ROLES,
+  STATUS_LABEL,
   assetOf,
   condMatches as condMatchesLine,
   contractById,
+  contractFits,
   deleteRule,
   fmtDay,
   opsOf,
-  rateOf,
   restoreRule,
   saveRule,
   setPriority,
@@ -45,75 +47,20 @@ import {
   type Cond,
   type Contract,
   type Dim,
-  type LedgerEntry,
   type Priority,
   type Process,
   type SelectionRule,
 } from "./contracts";
-import { ContractSheets, USAGE_COLUMNS, alertOf, scopeText, usageCell, usageText, useLanding, type UKey } from "./ContractScreens";
-import { Choice, SwitchRow, gal, money4, type Opened } from "./ContractForms";
+import { ContractSheets, alertOf, AppliesTo } from "./ContractScreens";
+import { CheckRow, Choice, SwitchRow, gal, pickRows, type Opened } from "./ContractForms";
 
 /*
   THE OTHER CONTRACT PAGES (Yash, 2026-12-21) — from the Lovable mock:
-  Usage (every contract's ledger), Blocked orders, Delivery balances (the
+  Blocked orders, Delivery balances (the
   printable per contract × location × product balance), Selection rules and
-  Settings (contract priority and the update process).
+  Settings (contract priority and the update process). Usage lives in each
+  contract's Usage tab (Yash, 2026-12-22).
 */
-
-// -------------------------------------------------------------------- usage --
-
-export function ContractUsageScreen() {
-  const s = useContracts();
-  const landed = useLanding("pricing-contracts-usage");
-  const [open, setOpen] = React.useState<Opened | null>(null);
-  const rows = React.useMemo(() => [...s.ledger].sort((a, b) => b.line.at - a.line.at), [s.ledger]);
-  const t = (e: LedgerEntry, k: UKey) => usageText(e, k, s);
-  const columns = React.useMemo(() => fitColumns(USAGE_COLUMNS, rows.slice(0, 60), (e, k) => [usageText(e, k, s)], ["entry", "recon"]), [rows]); // eslint-disable-line react-hooks/exhaustive-deps
-  const opts = (k: UKey) => [...new Set(rows.map((e) => t(e, k)))].sort();
-  const facets: ListFacet[] = [
-    { key: "customer", label: "Customer", options: opts("customer") },
-    { key: "shipto", label: "Ship-to", options: opts("shipto") },
-    { key: "product", label: "Product", options: opts("product") },
-    { key: "contract", label: "Contract", options: opts("contract") },
-    { key: "entry", label: "Entry", options: Object.values(ENTRY_LABEL) },
-    { key: "fulfillment", label: "Fulfillment", options: opts("fulfillment") },
-    { key: "recon", label: "Reconciliation", options: opts("recon").filter((x) => x !== "—") },
-    { key: "split", label: "Split", options: ["Split", "Not split"] },
-  ];
-  const month = (e: LedgerEntry) => new Date(e.line.at).toLocaleDateString("en-US", { month: "long", year: "numeric" });
-  return (
-    <>
-      <StandardList<LedgerEntry, UKey>
-        rows={rows}
-        columns={columns}
-        defaultHidden={["carrier", "bol"]}
-        rowId={(e) => e.id}
-        text={t}
-        sortValue={(e, key) => (key === "date" ? e.line.at : key === "gallons" ? e.gallons : key === "price" ? e.price : key === "amount" ? e.gallons * e.price : key === "balance" ? e.balance : undefined)}
-        renderCell={(e, key) => usageCell(e, key, s)}
-        facets={facets}
-        facetValues={(e, f) => (f === "split" ? [e.from || e.to ? "Split" : "Not split"] : [t(e, f as UKey)])}
-        applyFacets={landed}
-        groupDims={[
-          { key: "contract", label: "Contract", hides: "contract", valuesOf: (e: LedgerEntry) => [t(e, "contract")] },
-          { key: "customer", label: "Customer", hides: "customer", valuesOf: (e: LedgerEntry) => [t(e, "customer")] },
-          { key: "product", label: "Product", hides: "product", valuesOf: (e: LedgerEntry) => [t(e, "product")] },
-          { key: "entry", label: "Entry", hides: "entry", order: Object.values(ENTRY_LABEL), valuesOf: (e: LedgerEntry) => [ENTRY_LABEL[e.kind]] },
-          { key: "recon", label: "Reconciliation", hides: "recon", valuesOf: (e: LedgerEntry) => [t(e, "recon")] },
-          { key: "month", label: "Month", valuesOf: (e: LedgerEntry) => [month(e)] },
-        ]}
-        storageKey="pricing-contracts-usage"
-        noun="usage entries"
-        nounOne="usage entry"
-        searchPlaceholder="Search usage…"
-        onOpen={(e) => setOpen({ sheet: "contract", id: e.contractId })}
-        openLabel={(e) => `Open ${t(e, "contract")}`}
-        emptyIcon={<ListOrdered />}
-      />
-      <ContractSheets open={open} setOpen={setOpen} />
-    </>
-  );
-}
 
 // ----------------------------------------------------------- blocked orders --
 
@@ -136,7 +83,6 @@ export function BlockedOrdersScreen() {
   const s = useContracts();
   const [open, setOpen] = React.useState<Opened | null>(null);
   const text = (b: Blocked, k: BKey): string => {
-    const r = rateOf(b.line.id);
     switch (k) {
       case "order":
         return b.line.orderId;
@@ -157,7 +103,7 @@ export function BlockedOrdersScreen() {
       case "reason":
         return BLOCK_LABEL[b.reason];
       case "resolution":
-        return r ? `Rate proposed · ${money4(r.price)}` : b.reason === "pricing" ? "Propose rate" : b.reason === "monthly" ? "Next month or more volume" : "Add volume or renew";
+        return b.reason === "monthly" ? "Next month or more volume" : "Add volume or renew";
       default:
         return "";
     }
@@ -165,7 +111,6 @@ export function BlockedOrdersScreen() {
   const columns = React.useMemo(() => fitColumns(BLOCKED_COLUMNS, s.blocked, (b, k) => [text(b, k)], ["readiness"]), [s]); // eslint-disable-line react-hooks/exhaustive-deps
   const act = (b: Blocked) => {
     const c = contractById(b.contractId)!;
-    if (b.reason === "pricing") return setOpen({ sheet: "rate", lineId: b.line.id });
     if (b.reason === "exhausted") return setOpen({ sheet: "form", kind: "volume", fromId: c.id });
     return setOpen({ sheet: "contract", id: c.id, tab: "orders", picked: ["status:Blocked"] });
   };
@@ -189,7 +134,7 @@ export function BlockedOrdersScreen() {
                   act(b);
                 }}
               >
-                {b.reason === "pricing" ? "Propose rate" : b.reason === "exhausted" ? "Add volume" : "Review contract"}
+                {b.reason === "exhausted" ? "Add volume" : "Review contract"}
               </Button>
             );
           const t = text(b, k);
@@ -210,10 +155,6 @@ export function BlockedOrdersScreen() {
               <DropdownMenuItem onSelect={() => setOpen({ sheet: "contract", id: b.contractId, tab: "orders", picked: ["status:Blocked"] })}>
                 <ScrollText />
                 Open contract
-              </DropdownMenuItem>
-              <DropdownMenuItem onSelect={() => (b.reason === "pricing" ? setOpen({ sheet: "rate", lineId: b.line.id }) : toast.message("Only a deferred-price order takes a proposed rate."))}>
-                <Tag />
-                Propose rate
               </DropdownMenuItem>
               <DropdownMenuItem onSelect={() => setOpen({ sheet: "form", kind: "volume", fromId: b.contractId })}>
                 <FileSignature />
@@ -280,7 +221,6 @@ const READY_KIND: Record<string, "success" | "caution" | "critical" | "info" | "
   "Allocation available": "success",
   "Allocation running low": "caution",
   "Allocation exhausted": "critical",
-  "Pricing pending": "caution",
   "Next in line": "info",
   "Not started": "info",
 };
@@ -295,7 +235,6 @@ export function DeliveryBalancesScreen() {
       if (u.status === "expired" || u.status === "terminated") continue;
       const places =
         c.appliesTo === "customer" ? ["All ship-tos"] : c.appliesTo === "shiptos" ? c.shiptoIds.map((id) => shiptoOf(id).name) : c.assetIds.map((a) => `${shiptoOf(assetOf(a)!.shiptoId).name} · ${a}`);
-      const pricing = s.blocked.some((b) => b.contractId === c.id && b.reason === "pricing");
       for (const place of places)
         for (const p of c.productIds) {
           const pu = u.byProduct.get(p)!;
@@ -306,9 +245,7 @@ export function DeliveryBalancesScreen() {
                 ? "Next in line"
                 : pu.available <= 0
                   ? "Allocation exhausted"
-                  : pricing
-                    ? "Pricing pending"
-                    : alertOf(c, u)?.text === "Allocation running low"
+                  : alertOf(c, u)?.text === "Allocation running low"
                       ? "Allocation running low"
                       : "Allocation available";
           out.push({
@@ -407,7 +344,7 @@ const valueOptions = (d: Dim): { names: string[]; toName: (v: string) => string;
 };
 export const condText = (c: Cond) => `${DIM_LABEL[c.dim]} ${OP_LABEL[c.op]} ${c.dim === "gallons" ? `${gal(Number(c.value))} gal` : valueOptions(c.dim).toName(c.value)}`;
 const ifText = (r: SelectionRule) => r.conds.map(condText).join(r.match === "all" ? " and " : " or ");
-const thenText = (r: SelectionRule) => `${PRIORITY_LABEL[r.rank]}${r.preferred.length ? ` · ${r.preferred.map((id) => contractById(id)?.code ?? id).join(", ")} first` : ""}`;
+const thenText = (r: SelectionRule) => `${PRIORITY_LABEL[r.rank]}${r.preferred.length ? ` · ${countText(r.preferred.map((id) => contractById(id)?.code ?? id), "contract")} first` : ""}`;
 
 type RKey = "priority" | "name" | "if" | "then" | "orders" | "by" | "actions";
 const RULE_COLUMNS: ListColumn<RKey>[] = [
@@ -437,6 +374,14 @@ export function SelectionRulesScreen() {
         sortValue={(r, k) => (k === "priority" ? r.priority : k === "orders" ? matched(r) : undefined)}
         renderCell={(r, k) => {
           const t = text(r, k);
+          if (k === "then" && r.preferred.length > 1)
+            return (
+              <span className="block truncate">
+                {`${PRIORITY_LABEL[r.rank]} · `}
+                <CountList one="contract" title={`${r.name}: preferred contracts`} items={r.preferred.map((id) => ({ name: contractById(id)?.code ?? id, below: customerOf(contractById(id)?.customerId ?? "")?.name }))} />
+                {" first"}
+              </span>
+            );
           return (
             <span className="block truncate tabular-nums" title={t}>
               {t}
@@ -486,26 +431,159 @@ export function SelectionRulesScreen() {
 }
 
 
+const fitsRule = (conds: Cond[], match: "all" | "any") => (id: string) => {
+  const c = contractById(id);
+  return !!c && contractFits(c, conds, match);
+};
+
+/**
+ * PREFERRED CONTRACTS ARE ONE TABLE (Yash, 2026-12-22): add a row, pick the
+ * contract, its details follow. Rows drag into the order they draw in (UX-61).
+ */
+function PreferredContracts({ rows, onRows, options, oneCustomer }: { rows: string[]; onRows: (next: string[]) => void; options: Contract[]; /** The rule is for one customer: its name isn't repeated. */ oneCustomer: boolean }) {
+  const s = useContracts();
+  const [addedRow, setAddedRow] = React.useState<number | null>(null);
+  const picked = rows.map((x) => (x ? contractById(x) : null)).filter((x): x is Contract => !!x);
+  const { rowProps, grip } = useReorder(picked, (c) => c.id, (next) => onRows([...next.map((c) => c.id), ...rows.filter((x) => !x)]));
+  /* WHAT HELPS YOU CHOOSE (Yash, 2026-12-22) — where it stands, until when, at what price. */
+  const pickText = (c: Contract) => {
+    const st = s.usage.get(c.id)?.status ?? "active";
+    const price = c.basis === "index" ? "Index-linked" : c.split ? "Price by product" : `$${c.price.toFixed(4)}`;
+    return [STATUS_LABEL[st], st === "upcoming" ? `Starts ${fmtDay(c.start)}` : `Ends ${fmtDay(c.end)}`, price].join(" · ");
+  };
+  const about = Object.fromEntries(options.map((c) => [c.id, { label: c.code, end: `${gal(s.usage.get(c.id)?.available ?? 0)} gal`, lines: [...(oneCustomer ? [] : [customerOf(c.customerId).name]), pickText(c)] }]));
+  const TH = "px-3 py-2.5 text-left text-sm font-medium";
+  return (
+    <SheetSection
+      title="Preferred contracts first"
+      id="rule-preferred"
+      flush
+      hanging={
+        /* Gone once every contract that fits is in the table. */
+        rows.length < options.length ? (
+          <HangingAdd
+            label="Add contract"
+            onClick={() => {
+              setAddedRow(rows.length);
+              onRows([...rows, ""]);
+            }}
+          />
+        ) : undefined
+      }
+    >
+      <table className="w-full table-fixed border-collapse">
+        <colgroup>
+          <col style={{ width: CELL.check }} />
+          {/* Equal columns (Yash, 2026-12-22) — counts are short, none needs the slack. */}
+          <col />
+          {!oneCustomer && <col />}
+          <col />
+          <col />
+          <col />
+          <col style={{ width: CELL.bin }} />
+        </colgroup>
+        <thead>
+          <tr className="border-b border-border bg-fp-table-header">
+            <th aria-hidden className={TH} />
+            <th className={TH}>Contract</th>
+            {!oneCustomer && <th className={TH}>Customer</th>}
+            <th className={TH}>Products</th>
+            <th className={TH}>Applies to</th>
+            <th className={TH}>Available (gal)</th>
+            <th aria-hidden className="bg-fp-table-header" />
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((id, i) => {
+            const c = id ? contractById(id) : null;
+            const drag = c ? rowProps(c.id) : null;
+            return (
+              <tr key={id || `blank-${i}`} className={cn("group/row h-11 border-b border-border last:border-b-0", drag?.className)} onDragOver={drag?.onDragOver} onDrop={drag?.onDrop}>
+                <td className="p-0 text-center">{c && grip(c.id, c.code)}</td>
+                <td className="relative p-0">
+                  <SelectionTabsMultiSelect
+                    autoFocus={addedRow === i}
+                    display={c?.code ?? ""}
+                    wide
+                    values={rows.filter(Boolean)}
+                    options={options.map((x) => x.id)}
+                    about={about}
+                    placeholder="Select contract"
+                    unitLabel="contract"
+                    emptyText="No contracts match the rule's conditions."
+                    aria-label={`Contract ${i + 1}`}
+                    onChange={(ids) => onRows(pickRows(rows, i, ids))}
+                  />
+                </td>
+                {!oneCustomer && (
+                  <td className="truncate px-3 text-sm" title={c ? customerOf(c.customerId).name : undefined}>
+                    {c ? customerOf(c.customerId).name : ""}
+                  </td>
+                )}
+                <td className="truncate px-3 text-sm">
+                  {c && <CountList one="product" title={`${c.code} products`} items={c.productIds.map((p) => productOf(p).name)} />}
+                </td>
+                <td className="truncate px-3 text-sm">
+                  {c && <AppliesTo c={c} level={2} />}
+                </td>
+                <td className="px-3 text-sm tabular-nums">{c ? gal(s.usage.get(c.id)?.available ?? 0) : ""}</td>
+                <td className="relative p-0 text-center">
+                  {(c || rows.length > 1) && <TableRowRemove aria-label={`Remove ${c?.code ?? "row"}`} onRemove={() => onRows(rows.filter((_, k) => k !== i))} />}
+                </td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+    </SheetSection>
+  );
+}
+
 function RuleSheet({ id, onClose }: { id: string | null; onClose: () => void }) {
   const s = useContracts();
   const was = id ? s.rules.find((r) => r.id === id) ?? null : null;
   const [r, setR] = React.useState<Omit<SelectionRule, "id" | "createdAt" | "createdBy" | "audit">>(() =>
     was
-      ? { name: was.name, priority: was.priority, match: was.match, conds: was.conds, rank: was.rank, preferred: was.preferred }
+      ? { name: was.name, priority: was.priority, match: was.match, conds: was.conds, rank: was.rank, preferred: was.preferred.filter(fitsRule(was.conds, was.match)) }
       : { name: "", priority: (Math.max(0, ...s.rules.map((x) => x.priority)) || 0) + 1, match: "all", conds: [{ dim: "customer", op: "is", value: "" }], rank: s.priority, preferred: [] }
   );
   /* AN OPEN RULE SAVES AS IT CHANGES; a new one waits for Create rule. */
-  const patch = (p: Partial<typeof r>) =>
-    setR((x) => {
-      const next = { ...x, ...p };
-      if (was && next.name.trim() && next.conds.every((c) => c.value)) saveRule({ ...next, id: was.id });
-      return next;
-    });
-  const setCond = (i: number, c: Partial<Cond>) => patch({ conds: r.conds.map((x, k) => (k === i ? { ...x, ...c } : x)) });
+  const patch = (p: Partial<typeof r>) => {
+    const next = { ...r, ...p };
+    setR(next);
+    if (was && next.name.trim() && next.conds.every((c) => c.value)) saveRule({ ...next, id: was.id });
+  };
+  /* PREFERRING CONTRACTS IS A CHOICE (Yash, 2026-12-22) — ticked on, then its
+     table. Unticked, the rule drops them; the rows stay while the sheet is
+     open, so ticking again brings them back. */
+  const [prefer, setPrefer] = React.useState(r.preferred.length > 0);
+  const [rows, setRows] = React.useState<string[]>(() => (r.preferred.length ? r.preferred : [""]));
+  const turn = (v: boolean) => {
+    setPrefer(v);
+    patch({ preferred: v ? rows.filter(Boolean) : [] });
+  };
+  const onRows = (next: string[]) => {
+    setRows(next.length ? next : [""]);
+    patch({ preferred: next.filter(Boolean) });
+  };
+  /* THEY FOLLOW THE CONDITIONS — a contract they rule out leaves the table. */
+  const withFit = (conds: Cond[], match: "all" | "any") => {
+    const fits = fitsRule(conds, match);
+    const had = rows.filter(Boolean);
+    const keep = had.filter(fits);
+    const gone = had.length - keep.length;
+    if (gone && prefer) toast.message(`${gone === 1 ? "1 preferred contract" : `${gone} preferred contracts`} removed: outside the rule's conditions`);
+    setRows(keep.length ? keep : [""]);
+    return { conds, preferred: prefer ? keep : [] };
+  };
+  const setCond = (i: number, c: Partial<Cond>) => patch({ ...withFit(r.conds.map((x, k) => (k === i ? { ...x, ...c } : x)), r.match) });
   const live = s.contracts.filter((c) => {
     const st = s.usage.get(c.id)!.status;
-    return st !== "expired" && st !== "terminated";
+    return ((st !== "expired" && st !== "terminated") || r.preferred.includes(c.id)) && contractFits(c, r.conds, r.match);
   });
+  /* A ship-to condition offers the rule's customer's ship-tos, each with its address. */
+  const ofCustomer = r.match === "all" ? r.conds.find((c) => c.dim === "customer" && c.op === "is" && c.value)?.value : undefined;
+  const sites = ofCustomer ? shiptosOfCustomer(ofCustomer) : SHIPTOS;
   const missing = [
     !r.name.trim() && { key: "n", label: "Enter a rule name", target: "rule-what" },
     r.conds.some((c) => !c.value) && { key: "c", label: "Complete each condition", target: "rule-if" },
@@ -517,7 +595,7 @@ function RuleSheet({ id, onClose }: { id: string | null; onClose: () => void }) 
       open
       onOpenChange={(v) => !v && onClose()}
       mode={was ? "edit" : "create"}
-      fit={{ tables: [[64, CELL.pick, CELL.pick, CELL.name, CELL.bin]], rail: !!was }}
+      fit={{ tables: [[64, CELL.pick, CELL.pick, CELL.name, CELL.bin], [CELL.check, CELL.pick, CELL.name, CELL.name, CELL.pick, CELL.number + 20, CELL.bin]], rail: !!was }}
       createTitle="Create rule"
       editTitle={was?.name ?? ""}
       createAction="Create rule"
@@ -559,7 +637,7 @@ function RuleSheet({ id, onClose }: { id: string | null; onClose: () => void }) 
             }
           >
             <SheetSectionInset className="border-b border-border">
-              <RadioGroup value={r.match} onValueChange={(v) => patch({ match: v as "all" | "any" })} className="flex gap-6" aria-label="Match">
+              <RadioGroup value={r.match} onValueChange={(v) => patch({ match: v as "all" | "any", ...withFit(r.conds, v as "all" | "any") })} className="flex gap-6" aria-label="Match">
                 {(
                   [
                     ["all", "All conditions (AND)"],
@@ -621,7 +699,18 @@ function RuleSheet({ id, onClose }: { id: string | null; onClose: () => void }) 
                         />
                       </td>
                       <td className="relative p-0">
-                        {vo ? (
+                        {c.dim === "shipto" ? (
+                          <SelectionTabsMultiSelect
+                            single
+                            values={c.value ? [c.value] : []}
+                            options={sites.map((x) => x.id)}
+                            about={Object.fromEntries(sites.map((x) => [x.id, { label: x.name, lines: [x.address] }]))}
+                            display={c.value ? shiptoOf(c.value).name : ""}
+                            placeholder="Select ship-to"
+                            aria-label={`Value ${i + 1}`}
+                            onChange={([v]) => setCond(i, { value: v })}
+                          />
+                        ) : vo ? (
                           /* ONE VALUE — "is" compares against one value; another value is another condition. */
                           <TableCellSelect
                             value={vo.toName(c.value)}
@@ -634,8 +723,8 @@ function RuleSheet({ id, onClose }: { id: string | null; onClose: () => void }) 
                           <TableCellInput numeric suffix="gal" value={c.value} placeholder="0" aria-label={`Value ${i + 1}`} onChange={(v) => setCond(i, { value: v.replace(/[^\d]/g, "") })} />
                         )}
                       </td>
-                      <td className="p-0 text-center">
-                        {r.conds.length > 1 && <TableRowRemove aria-label={`Remove ${DIM_LABEL[c.dim].toLowerCase()} condition`} onRemove={() => patch({ conds: r.conds.filter((_, k) => k !== i) })} />}
+                      <td className="relative p-0 text-center">
+                        {r.conds.length > 1 && <TableRowRemove aria-label={`Remove ${DIM_LABEL[c.dim].toLowerCase()} condition`} onRemove={() => patch(withFit(r.conds.filter((_, k) => k !== i), r.match))} />}
                       </td>
                     </tr>
                   );
@@ -645,37 +734,18 @@ function RuleSheet({ id, onClose }: { id: string | null; onClose: () => void }) 
           </SheetSection>
           <SheetSection title="Then" id="rule-then">
             <div className="flex flex-col gap-5">
-              <SheetField label="Rank eligible contracts by">
-                <Choice<Priority> value={r.rank} labels={PRIORITY_LABEL} onChange={(rank) => patch({ rank })} label="Rank by" />
-              </SheetField>
-              <SheetField label="Preferred contracts first">
-                <Combobox
-                  className="w-full"
-                  value=""
-                  options={live.filter((c) => !r.preferred.includes(c.id)).map((c) => `${c.code} · ${customerOf(c.customerId).name}`)}
-                  placeholder="Add a contract"
-                  onValueChange={(v) => {
-                    const c = live.find((x) => v.startsWith(x.code));
-                    if (c) patch({ preferred: [...r.preferred, c.id] });
-                  }}
-                  aria-label="Preferred contracts"
-                />
-                {r.preferred.length > 0 && (
-                  <ol className="mt-2 flex flex-col gap-1">
-                    {r.preferred.map((pid, i) => (
-                      <li key={pid} className="flex items-center justify-between gap-3 rounded-md border border-border px-3 py-1.5 text-sm">
-                        <span>{`${i + 1}. ${contractById(pid)?.code ?? pid} · ${scopeText(contractById(pid)!)}`}</span>
-                        <TableRowRemove layout="inline" aria-label={`Remove ${contractById(pid)?.code}`} onRemove={() => patch({ preferred: r.preferred.filter((x) => x !== pid) })} />
-                      </li>
-                    ))}
-                  </ol>
-                )}
-              </SheetField>
+              <div className="grid grid-cols-2 gap-x-6">
+                <SheetField label="Rank eligible contracts by">
+                  <Choice<Priority> value={r.rank} labels={PRIORITY_LABEL} onChange={(rank) => patch({ rank })} label="Rank by" />
+                </SheetField>
+              </div>
+              <CheckRow label="Prefer some contracts first" checked={prefer} onChange={turn} />
             </div>
           </SheetSection>
+          {prefer && <PreferredContracts rows={rows} onRows={onRows} options={live} oneCustomer={!!ofCustomer} />}
         </div>
         {was && (
-          <SheetRail>
+          <SheetRail className="lg:w-(--fp-rail-w) lg:shrink-0">
             <ActivityCard title="History" entries={was.audit.map((a) => ({ at: new Date(a.at).toISOString(), by: a.by, changes: [a.change] }))} />
           </SheetRail>
         )}

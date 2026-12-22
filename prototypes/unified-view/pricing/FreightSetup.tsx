@@ -47,6 +47,7 @@ import { factsOf } from "./pricingConfig";
 import { VENDORS, useHubMap } from "./fees";
 import { HistorySheet, type HistoryItem } from "./HistorySheet";
 import { fitColumns } from "./fitColumns";
+import { CountList, countText } from "./CountList";
 import { CATEGORIES, CUSTOMERS, PRODUCTS, SHIPTOS, shiptoOf, stateOf } from "./seed";
 import { customerIn, inTenant, useTenant } from "./tenant";
 import { ALL_STATES, COUNTIES, STATE_CODES, STATE_NAME, type JurisdictionRow } from "./taxes";
@@ -485,13 +486,11 @@ function OriginList({ onOpen, onHistory }: { onOpen: (id: string | null) => void
     key === "name"
       ? o.name
       : key === "plants"
-        ? o.plants.length <= 2
-          ? o.plants.join(", ")
-          : `${o.plants.slice(0, 2).join(", ")} +${o.plants.length - 2}`
+        ? o.plants.join(", ")
         : key === "lanes"
           ? String(lanesFrom(store.freights, o.name))
           : "";
-  const columns = React.useMemo(() => fitColumns(ORIGIN_COLUMNS, store.origins, (o, k) => [text(o, k)], []), [store.origins]); // eslint-disable-line react-hooks/exhaustive-deps
+  const columns = React.useMemo(() => fitColumns(ORIGIN_COLUMNS, store.origins, (o, k) => [k === "plants" ? countText(o.plants, "location") : text(o, k)], []), [store.origins]); // eslint-disable-line react-hooks/exhaustive-deps
   return (
     <StandardList<OriginGroup, OK>
       rows={store.origins}
@@ -499,7 +498,7 @@ function OriginList({ onOpen, onHistory }: { onOpen: (id: string | null) => void
       rowId={(o) => o.id}
       text={text}
       sortValue={(o, k) => (k === "plants" ? o.plants.length : k === "lanes" ? lanesFrom(store.freights, o.name) : undefined)}
-      renderCell={(o, key) => (key === "plants" ? <TwoLineCell title={text(o, key)} description={o.plants.slice(0, 3).join(", ")} /> : text(o, key))}
+      renderCell={(o, key) => (key === "plants" ? <CountList one="location" title={`${o.name}: terminals and bulk plants`} items={o.plants} /> : text(o, key))}
       rowMenu={(o) => (
         <DropdownMenu>
           <DropdownMenuTrigger asChild>

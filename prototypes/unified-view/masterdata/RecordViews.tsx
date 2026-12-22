@@ -66,6 +66,8 @@ export interface ViewTab {
   /** Draws the view instead of a table (no column tools, no pages). */
   custom?: (rows: ViewRow[]) => React.ReactNode;
   /** Over the table — e.g. the activity log's type tiles. */
+  /** The view's own act, beside the settings gear (Pricing, 2026-12-22). */
+  action?: React.ReactNode;
   above?: (ctx: { all: ViewRow[]; picked: (facet: string) => string[]; toggle: (facet: string, value: string) => void }) => React.ReactNode;
   /** A cell the default (plain text, status pill) does not draw. */
   renderCell?: (r: ViewRow, key: string) => React.ReactNode | undefined;
@@ -282,6 +284,7 @@ export function RecordViews({
           }}
           searchPlaceholder={searchPlaceholder}
           quickFilters={quickFilters}
+          beforeTools={def.action}
           filters={
             <ListFilters
               facets={facets}

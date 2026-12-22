@@ -21,6 +21,8 @@ import {
   type Edit,
   type Entity,
   type EntityMap,
+  marginText,
+  marginValue,
 } from "./changeLog";
 import { customerOf, registerVolume, shiptoOf, type ShipTo } from "./seed";
 import { currentTenant, customerIn, useTenant, type TenantId } from "./tenant";
@@ -36,6 +38,14 @@ import { MARKET_POINT, cityOfMarket, rankMarkets, townPoint, type Candidate, typ
   first.
 */
 
+export type MarginFrom = "customer" | "shipto" | "hub";
+export interface MarginSource {
+  from: MarginFrom;
+  /** $/gal by hub; a hub with no entry has none. */
+  hubs: Record<string, string>;
+}
+export const MARGIN_FROM_LABEL: Record<MarginFrom, string> = { customer: "Customer pricing", shipto: "Ship-to pricing", hub: "Hub pricing" };
+
 interface State {
   rows: ConfigRow[];
   /** VENDOR PRICING (Yash, 2026-12-16) — the 3PL records, one per first-party
@@ -47,6 +57,9 @@ interface State {
   /** Customers' own pricing records, set up on Customer pricing before any
    *  ship-to inherits them. */
   customerOwn: Record<string, ConfigRow>;
+  /** Where a customer's margins come from, and its margin per hub, by the
+   *  customer's own-record key (Yash, 2026-12-22). */
+  marginSource: Record<string, MarginSource>;
   /** Pricing setup's own fields, by entity id (status, address, hubs, rate shape). */
   meta: Record<string, SetupMeta>;
   /** A setup record's own activity — what changed besides its price (the
@@ -136,7 +149,7 @@ const SEED_META = (): Record<string, SetupMeta> => {
   }
   return out;
 };
-let state: State = { rows: SEED.rows, tplRows: seedTplRows(SEED.rows), entities: [...SEED.entities, VENDOR_RATE], changes: SEED.changes, customerOwn: {}, meta: {}, audit: seedAudit(SEED.entities, SEED.changes), feeChanges: [], feeEnts: [], taxChanges: [], shiptoMode: {}, nearestOn: true, locationTaxOn: { all: true, agriland: true, rolfson: true }, marketVia: {}, points: {}, jobs: {}, tick: 0 };
+let state: State = { rows: SEED.rows, tplRows: seedTplRows(SEED.rows), entities: [...SEED.entities, VENDOR_RATE], changes: SEED.changes, customerOwn: {}, marginSource: {}, meta: {}, audit: seedAudit(SEED.entities, SEED.changes), feeChanges: [], feeEnts: [], taxChanges: [], shiptoMode: {}, nearestOn: true, locationTaxOn: { all: true, agriland: true, rolfson: true }, marketVia: {}, points: {}, jobs: {}, tick: 0 };
 const listeners = new Set<() => void>();
 const set = (next: Partial<State>) => {
   state = { ...state, ...next };
@@ -688,6 +701,50 @@ export const nearestMarketFor = (shiptoId: string): string | null => nearestFrom
 /* Off for the tenant, every customer is on its own market. */
 export const modeOf = (customerId: string, s: Pick<State, "shiptoMode"> = state): ShiptoMode => (state.nearestOn ? s.shiptoMode[customerId] ?? "customer" : "customer");
 
+/**
+ * MARGIN SOURCE AND MARGINS BY HUB (Yash, 2026-12-22) — saved as they are
+ * typed. One open sheet is one change, rewritten as it is edited and dropped
+ * when it ends where it started. `log` is off while the customer has no
+ * pricing yet. Returns the change's id.
+ */
+export function saveMarginSource(customerId: string, channel: Channel, before: MarginSource, after: MarginSource, changeId: string | null, log: boolean): string | null {
+  const s = state;
+  const marginSource = { ...s.marginSource, [ownKeyOf(customerId, channel)]: after };
+  const moved = [...new Set([...Object.keys(before.hubs), ...Object.keys(after.hubs)])].filter((h) => marginValue(before.hubs[h]) !== marginValue(after.hubs[h]));
+  const note = [
+    before.from !== after.from ? `Margin source: ${MARGIN_FROM_LABEL[before.from]} → ${MARGIN_FROM_LABEL[after.from]}` : null,
+    moved.length ? `Margins by hub · ${moved.map((h) => `${h}: ${marginText(before.hubs[h])} → ${marginText(after.hubs[h])}/gal`).join(" · ")}` : null,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+  const without = s.changes.filter((c) => c.id !== changeId);
+  if (!log || !note) {
+    set({ marginSource, changes: without });
+    return null;
+  }
+  const prev = s.changes.find((c) => c.id === changeId);
+  const id = prev?.id ?? nextId(s);
+  const t = prev?.madeAt ?? nowOf(s) + 60_000;
+  const rec: ChangeRecord = {
+    id,
+    title: note,
+    edits: [],
+    source: "customer",
+    by: CURRENT_USER,
+    madeAt: t,
+    effectiveAt: t,
+    status: "applied",
+    noChange: 0,
+    lines: [],
+    orders: [],
+    customerId,
+    note,
+    channel: channel === "3pl" ? "3pl" : undefined,
+  };
+  set({ marginSource, changes: [rec, ...without], tick: prev ? s.tick : s.tick + 1 });
+  return id;
+}
+
 /** THE TENANT SETTING (Yash, 2026-12-03) — logged like every other change. */
 export function setNearestOn(on: boolean): void {
   const s = state;
@@ -1200,6 +1257,7 @@ export function useChangeLog() {
     tplRows,
     tenant,
     customerOwn: s.customerOwn,
+    marginSource: s.marginSource,
     entities: s.entities,
     meta: s.meta,
     audit: s.audit,

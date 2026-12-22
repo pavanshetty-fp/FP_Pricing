@@ -41,14 +41,14 @@ import {
 import { useTaxes } from "./taxes";
 import { ApplicableTaxesSection } from "./TaxExemptions";
 import { inTenant } from "./tenant";
-import { VENDOR_BASE, VENDOR_RATE_ID, defaultVendors, fpIdOf, marginRange, ownFor, rangeText } from "./vendorPricing";
+import { VENDOR_BASE, VENDOR_RATE_ID, defaultVendors, fpIdOf, marginRange, ownFor, ownKeyOf, rangeText } from "./vendorPricing";
 import { VENDORS } from "./vendors";
 import type { PassThrough, VendorMarginRow } from "./changeLog";
 import { HangingAdd } from "../HangingAdd";
 import { NO_PASS, PassThroughSection, markupText, passNote } from "./PassThrough";
 import { BreakdownPopover } from "../BreakdownCard";
 import { SelectionTabsMultiSelect } from "./SelectionTabsMultiSelect";
-import { addEntity, configureTplShiptos, configureShiptos, metaOf, existingOff, jobFor, jobMessage, modeOf, nearestFrom, saveDraftMarket, shiptoPoint, savePricing, setShiptoMode, useChangeLog } from "./changeLogStore";
+import { addEntity, configureTplShiptos, configureShiptos, metaOf, existingOff, jobFor, MARGIN_FROM_LABEL, jobMessage, modeOf, nearestFrom, saveDraftMarket, saveMarginSource, type MarginFrom, type MarginSource, shiptoPoint, savePricing, setShiptoMode, useChangeLog } from "./changeLogStore";
 import { PendingStrip, attend } from "../PendingStrip";
 import { Progress } from "@/components/ui/progress";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -98,12 +98,7 @@ const LISTS: { setting: ListSetting; title: string; add: string; search: string 
    sets it here. FEES LEFT THIS CHOICE (Yash, 2026-11-24): a fee reaches its
    customers, hubs and ship-tos by its own scope (Pricing setup › Fee); this
    sheet only removes one or puts it back. */
-type Source = "customer" | "shipto" | "hub";
-const SOURCES: [Source, string][] = [
-  ["customer", "Customer pricing"],
-  ["shipto", "Ship-to pricing"],
-  ["hub", "Hub pricing"],
-];
+const SOURCES = Object.entries(MARGIN_FROM_LABEL) as [MarginFrom, string][];
 const SETTINGS: Setting[] = ["rateType", "market", "adder", "margin", "tax", "fee"];
 /* NEAREST MARKET IS THE FIRST MARKET (Yash, 2026-12-03) — with the tenant
    setting on, a customer's Market list always opens on it; any other market
@@ -266,7 +261,25 @@ function PricingSheetBody({
     else NEAREST_DRAFTS.delete(keyOf(target));
   };
   const changeId = React.useRef<string | null>(null);
-  const saveState = useDraftSaveState(draft);
+  /* MARGIN SOURCE AND MARGINS BY HUB (Yash, 2026-12-22) — saved with the
+     customer, on the same autosave; a close mid-word saves too. */
+  const [margins, setMargins] = React.useState<MarginSource>(() => (target.kind === "customer" ? log0.marginSource[ownKeyOf(target.customerId, tpl ? "3pl" : "first")] : undefined) ?? { from: "customer", hubs: {} });
+  const source = margins.from;
+  const marginsBefore = React.useRef(margins);
+  const marginsSaved = React.useRef(margins);
+  const marginsChange = React.useRef<string | null>(null);
+  const saveMargins = React.useRef(() => {});
+  saveMargins.current = () => {
+    if (lock || target.kind !== "customer" || margins === marginsSaved.current) return;
+    marginsSaved.current = margins;
+    marginsChange.current = saveMarginSource(target.customerId, tpl ? "3pl" : "first", marginsBefore.current, margins, marginsChange.current, configured);
+  };
+  React.useEffect(() => {
+    const t = window.setTimeout(() => saveMargins.current(), 600);
+    return () => window.clearTimeout(t);
+  }, [margins]);
+  React.useEffect(() => () => saveMargins.current(), []);
+  const saveState = useDraftSaveState(React.useMemo(() => ({ draft, margins }), [draft, margins]));
 
   const rowIds = isRow ? [target.rowId] : found.customerRows;
   const editsFor = React.useCallback(
@@ -447,7 +460,6 @@ function PricingSheetBody({
      change log does not record them. */
   const [byCategory, setByCategory] = React.useState(false);
   const [categories, setCategories] = React.useState<string[]>([]);
-  const [source, setSource] = React.useState<Source>("customer");
   const [maxPricing, setMaxPricing] = React.useState(false);
   const [poc, setPoc] = React.useState("");
   const [deliveryWindow, setWindow] = React.useState({ from: "", to: "" });
@@ -526,7 +538,6 @@ function PricingSheetBody({
   const allShiptos = customerId ? uniq(log.rows.filter((r) => r.customerId === customerId).map((r) => r.shiptoId)).length : 0;
   const nearestOption = { value: NEAREST, description: `${plural(allShiptos, "ship-to")} each get the market closest to their location` };
   /* MARGINS BY HUB — a customer priced from hubs sets a margin per hub. */
-  const [hubMargins, setHubMargins] = React.useState<Record<string, string>>({});
   const setMargin = (v: string) => setDraft((d) => ({ ...d, margin: v ? [v] : [] }));
   const [hubQuery, setHubQuery] = React.useState("");
   /* A CUSTOMER WITH NO SHIP-TO HERE (another tenant's) still opens — no blank sheet. */
@@ -734,7 +745,7 @@ function PricingSheetBody({
           </LockedArea>
           {!isRow && (
             <SheetSection title="Margin source">
-              <RadioGroup value={source} onValueChange={(v) => setSource(v as Source)} className="flex gap-6">
+              <RadioGroup value={source} onValueChange={(v) => setMargins((m) => ({ ...m, from: v as MarginFrom }))} className="flex gap-6">
                 {SOURCES.map(([v, text]) => (
                   <div key={v} className="flex items-center gap-2">
                     <RadioGroupItem value={v} id={`source-${v}`} />
@@ -798,9 +809,9 @@ function PricingSheetBody({
                           <TableCellInput
                             numeric
                             prefix="$"
-                            value={hubMargins[h] ?? ""}
+                            value={margins.hubs[h] ?? ""}
                             placeholder="0.00"
-                            onChange={(v) => setHubMargins((m) => ({ ...m, [h]: cleanMargin(v) }))}
+                            onChange={(v) => setMargins((m) => ({ ...m, hubs: { ...m.hubs, [h]: cleanMargin(v) } }))}
                             aria-label={`Margin for ${h}`}
                           />
                         </td>

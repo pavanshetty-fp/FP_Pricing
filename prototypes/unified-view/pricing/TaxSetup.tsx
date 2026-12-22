@@ -48,7 +48,7 @@ import { HistorySheet, type HistoryItem } from "./HistorySheet";
 import { exemptCustomersOf, reasonText, useExemptions } from "./exemptions";
 import { CertCell, ExemptionSheet } from "./TaxExemptions";
 import { TaxHolidaysSection } from "./TaxHolidays";
-import { adoptDrafts, applyCut, countsOf, cutBy, dropDrafts, fmtUntil, holidayAuditOf, newDraftTaxId, useHolidays } from "./holidays";
+import { adoptDrafts, applyCut, countsOf, cutBy, dropDrafts, fmtUntil, holidayAuditOf, newDraftTaxId, reliefText, useHolidays } from "./holidays";
 import { fitColumns } from "./fitColumns";
 import {
   ALL_STATES,
@@ -392,7 +392,7 @@ function TaxSheet({ id, from, onClose }: { id: string | null; from?: string; onC
         creating ? undefined : (
           <span className="flex items-center gap-1.5">
             {d.active ? <Pill kind="success">Active</Pill> : <Pill>Deactivated</Pill>}
-            {located && hc?.current && <Pill kind="caution">{`On holiday · until ${fmtUntil(hc.current.end)}`}</Pill>}
+            {located && hc?.current && <Pill kind="caution">{["On holiday", hc.current.relief.mode !== "suspend" && reliefText(hc.current.relief, d), fmtUntil(hc.current.end)].filter(Boolean).join(" · ")}</Pill>}
             <DraftStatusChip tone="neutral" label="Draft" saveState={saveState} showStatus={false} />
           </span>
         )

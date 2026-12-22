@@ -1031,6 +1031,19 @@
         "id": "v1-card-untouched",
         "status": "asserted"
       }
+    },
+    {
+      "id": "M-079",
+      "date": "2026-12-22",
+      "title": "Saw a load-2 order sitting at card 2 and explained it away instead of fixing it",
+      "where": "Load planning · fuel — V3 orders column",
+      "foundBy": "pavan",
+      "pattern": "seen-not-fixed",
+      "why": "He asked for the first three orders to fill the open truck. My own screenshot showed card 2 was a 4,800 gal order marked \"Starts load 2\" on a 2,800 gal bobtail, and I called it \"correct and honest\" in the reply rather than treating it as the miss. I had also logged the underlying ranking question as an unanswered Doubt weeks earlier and left it. Two fixes followed once he repeated himself: an order larger than the room sinks with the fuel the rig cannot carry, before distance; and \"the first three orders\" means the first three rows, not the first row of three time bands.",
+      "check": {
+        "id": "first-three-fill-the-truck",
+        "status": "built"
+      }
     }
   ]
 }

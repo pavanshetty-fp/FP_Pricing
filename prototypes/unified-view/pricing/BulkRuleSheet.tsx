@@ -67,7 +67,6 @@ import {
   createRule,
   createTemplate,
   defOf,
-  dynMargin,
   lastRun,
   matchRows,
   previewRule,
@@ -172,7 +171,7 @@ function WhatChanged({
   if (!ready.length || !rows.length) return null;
   const withValue = (id: string) => {
     const e = ents.get(id);
-    return typeof e?.value === "number" && !e.dynamic ? `${e.name}: ${money(e.value)}` : (e?.name ?? id);
+    return typeof e?.value === "number" ? `${e.name}: ${money(e.value)}` : (e?.name ?? id);
   };
   const text = (c: ChangeRow) => {
     if (c.action === "add" || c.action === "remove" || c.action === "replace") return c.entityIds.map(withValue).join(", ");
@@ -1627,13 +1626,13 @@ function TargetSection({
 /* --------------------------------------------------------------- change -- */
 
 type EntityLite = { id: string; setting: string; name: string; value?: number; desc?: string };
-const ENTITY_SETTING: Record<Exclude<ChangeSetting, "base">, string> = { rateType: "rateType", market: "market", margin: "margin", fee: "fee", tax: "tax", adder: "adder", freight: "freight" };
+const ENTITY_SETTING: Record<Exclude<ChangeSetting, "base" | "margin">, string> = { rateType: "rateType", market: "market", fee: "fee", tax: "tax", adder: "adder", freight: "freight" };
 
 /** THEN CHANGE — one row per change: the setting, what to do to it, the
  *  value; all land together, in one update per price. A list setting takes
  *  Add and Remove side by side — one row each — and an item cannot be both;
  *  Set or Replace says it all and stands alone (Yash, 2026-11-18). Each fee,
- *  tax, margin or adder is picked with its rate and description. */
+ *  tax or adder is picked with its rate and description. */
 function ChangeSection({ changes, onChange, entities }: { changes: ChangeRow[]; onChange: (c: ChangeRow[]) => void; entities: EntityLite[] }) {
   const [added, setAdded] = React.useState<number | null>(null);
   const setRow = (i: number, patch: Partial<ChangeRow>) => onChange(changes.map((c, k) => (k === i ? { ...c, ...patch } : c)));
@@ -1678,8 +1677,8 @@ function ChangeSection({ changes, onChange, entities }: { changes: ChangeRow[]; 
         <tbody>
           {changes.map((c, i) => {
             const others = changes.filter((_, k) => k !== i);
-            const kind = valueKind(c.setting, c.action);
-            const own = c.setting && c.setting !== "base" ? entities.filter((e) => e.setting === ENTITY_SETTING[c.setting as Exclude<ChangeSetting, "base">]) : [];
+            const kind = valueKind(c.setting);
+            const own = c.setting && c.setting !== "base" && c.setting !== "margin" ? entities.filter((e) => e.setting === ENTITY_SETTING[c.setting as Exclude<ChangeSetting, "base" | "margin">]) : [];
             /* A MARKET IS SET TO ONE MARKET, OR TO NEAREST MARKET — first. */
             const choices = c.setting === "market" ? [{ id: NEAREST_ID, setting: "market", name: NEAREST_MARKET }, ...own] : own;
             /* AN ITEM IS ADDED OR REMOVED, NOT BOTH. */
@@ -2769,7 +2768,7 @@ function Breakdown({ row, ents, lines, priceAfter }: { row: ConfigRow; ents: Ent
   const now: [string, string][] = [
     ["Rate type", row.configured ? ents.get(row.rateType)?.name ?? "—" : "Not set"],
     ["Base price", row.configured ? money(row.base) : "Not set"],
-    ["Margin", row.configured ? money((dynMargin(row) ?? 0) + readSetting(row, "margin", ents).value) : "Not set"],
+    ["Margin", row.configured ? money(readSetting(row, "margin", ents).value) : "Not set"],
     ["Fees", row.configured ? money(readSetting(row, "fee", ents).value) : "—"],
     ["Taxes", row.configured ? money(readSetting(row, "tax", ents).value) : "—"],
     ["Adders", row.configured ? money(readSetting(row, "adder", ents).value) : "—"],

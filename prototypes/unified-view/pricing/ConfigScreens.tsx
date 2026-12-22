@@ -19,7 +19,7 @@ import { ShiptoCount } from "./customerShiptoParts";
 import { TERM_ICONS } from "@/components/ui/term-icons";
 import type { GroupDim } from "@/components/tables-layout";
 import { TwoLineCell, type ListColumn } from "../ListTable";
-import { customerOf, effectivePrice, fmtWhen, plural, productOf, readSetting, shiptoOf, uniq, type ConfigRow, type Setting } from "./changeLog";
+import { customerOf, effectivePrice, fmtWhen, marginText, marginValue, plural, productOf, readSetting, shiptoOf, uniq, type ConfigRow, type Setting } from "./changeLog";
 import { MODE_LABEL, customerRecordFor, jobFor, jobMessage, metaOf, modeOf, resetToCustomer, resetToDefault, useChangeLog, type MarketJob } from "./changeLogStore";
 
 /** MARKETS BEING UPDATED on the list's banner (Yash, 2026-12-03) — as a bulk run's. */
@@ -54,6 +54,7 @@ import {
   ownFor,
   rangeText,
   vendorMarginLines,
+  vendorMarginTexts,
   type Channel,
   type ModeView,
 } from "./vendorPricing";
@@ -181,9 +182,9 @@ export const CONTRACT_APPLIED = "Contract";
 
 const VIA_FACET = { system: "Nearest market", manual: "Manual" } as const;
 
-const LIST_SETTING: Record<string, Setting | undefined> = { fee: "fee", margin: "margin", tax: "tax", adders: "adder" };
+const LIST_SETTING: Record<string, Setting | undefined> = { fee: "fee", tax: "tax", adders: "adder" };
 
-/** A fee, margin, tax or adder cell: the amounts, then the count — press the
+/** A fee, tax or adder cell: the amounts, then the count — press the
  *  count for which ones apply (the shared breakdown card; ON CLICK, Pavan
  *  2026-10-14 — one way everywhere). */
 function ListValueCell({ row, setting, title, count }: { row: ConfigRow; setting: Setting; title: string; count: string }) {
@@ -216,8 +217,7 @@ function ListValueCell({ row, setting, title, count }: { row: ConfigRow; setting
  *  pressed, each vendor and what it gets (the mock's hover, as the shared
  *  breakdown card on click). */
 function VendorMarginCell({ row, title, count }: { row: ConfigRow; title: string; count: string }) {
-  const { entityMap } = useChangeLog();
-  const lines = vendorMarginLines(row, entityMap);
+  const lines = vendorMarginLines(row);
   return (
     <div className="flex min-w-0 flex-col">
       <span className="truncate text-sm text-foreground tabular-nums">{title}</span>
@@ -225,7 +225,7 @@ function VendorMarginCell({ row, title, count }: { row: ConfigRow; title: string
         <BreakdownPopover
           label={`Show the ${count}`}
           className="rounded-sm"
-          card={{ title: "Margin by vendor", rows: lines.map((x) => ({ label: x.who, sub: x.names, value: perGal(x.value) })) }}
+          card={{ title: "Margin by vendor", rows: lines.map((x) => ({ label: x.who, value: perGal(x.value) })) }}
           trigger={<span className="text-xs text-muted-foreground underline decoration-dotted underline-offset-2">{count}</span>}
         />
       </span>
@@ -297,7 +297,7 @@ export function ShiptoPricingScreen() {
   const onTop = React.useCallback(
     (r: ConfigRow) => {
       const rest = effective(r) - r.base - readSetting(r, "margin", ents).value;
-      const m = marginRange(r, ents);
+      const m = marginRange(r);
       return `Vendor + ${rangeText(m.min + rest, m.max + rest)}`;
     },
     [effective, ents]
@@ -345,11 +345,11 @@ export function ShiptoPricingScreen() {
         case "margin": {
           if (dash) return ["—"];
           if (isVendorRate(r)) {
-            const m = marginRange(r, ents);
-            return [rangeText(m.min, m.max), plural(marginRowCount(r), "margin")];
+            const m = marginRange(r);
+            const n = marginRowCount(r);
+            return n > 1 ? [rangeText(m.min, m.max), plural(n, "margin")] : [perGal(m.min)];
           }
-          const c = listCell(r, "margin", ents, "margin", "margins");
-          return [c.values, c.count];
+          return [perGal(marginValue(r.margin))];
         }
         case "tax": {
           if (dash) return ["—"];
@@ -380,8 +380,8 @@ export function ShiptoPricingScreen() {
       ? isVendorRate(r) ? -1 : r.base
       : key === "fee"
         ? (r.configured ? feeOf(r).perGal : -1)
-        : key === "margin" && isVendorRate(r)
-          ? marginRange(r, ents).min
+        : key === "margin"
+          ? (r.configured ? (isVendorRate(r) ? marginRange(r).min : marginValue(r.margin)) : -1)
           : key === "effective"
             ? (r.configured ? (isVendorRate(r) ? effective(r) - r.base : effective(r)) : -1)
             : key === "lastDelivery"
@@ -396,7 +396,7 @@ export function ShiptoPricingScreen() {
     category: (r) => [facts.get(r.id)!.category],
     rateType: (r) => (r.configured ? [readSetting(r, "rateType", ents).text] : []),
     market: (r) => (r.configured || r.market ? [readSetting(r, "market", ents).text] : []),
-    margin: (r) => uniq([...readSetting(r, "margin", ents).ids, ...(r.vendorMargins ?? []).flatMap((x) => x.margins)]).map((id) => ents.get(id)?.name ?? ""),
+    margin: (r) => (!r.configured ? [] : isVendorRate(r) ? vendorMarginTexts(r) : [marginText(r.margin)]),
     fee: (r) => rowFees(feeRow(r)).filter((x) => x.state === "applied").map((x) => x.fee.name),
     tax: (r) => readSetting(r, "tax", ents).ids.map((id) => ents.get(id)?.name ?? ""),
     hub: (r) => [hubOfShipto(r.shiptoId)],
@@ -425,7 +425,7 @@ export function ShiptoPricingScreen() {
       return <FeeCellButton perGal={c.perGal} count={c.count} groups={c.groups} label={`${productOf(r.productId).name} at ${shiptoOf(r.shiptoId).name}`} onOpen={() => setFeeTarget({ kind: "row", rowId: fpIdOf(r.id) })} />;
     }
     if (key === "channel") return <Pill>{l[0]}</Pill>;
-    if (key === "margin" && r.configured && isVendorRate(r)) return <VendorMarginCell row={r} title={l[0]} count={l[1]} />;
+    if (key === "margin" && l.length > 1) return <VendorMarginCell row={r} title={l[0]} count={l[1]} />;
     if (key === "freight")
       return (
         <ShiptoFreightCell
@@ -448,7 +448,6 @@ export function ShiptoPricingScreen() {
     switch (key) {
       case "shipto":
       case "fee":
-      case "margin":
       case "tax":
       case "adders":
         return l.length > 1 ? <TwoLineCell title={l[0]} description={l[1]} /> : <span className="text-muted-foreground">—</span>;
@@ -712,11 +711,11 @@ export function CustomerPricingScreen() {
         case "margin": {
           if (!r) return ["—"];
           if (isVendorRate(r)) {
-            const m = marginRange(r, ents);
-            return [rangeText(m.min, m.max), plural(marginRowCount(r), "margin")];
+            const m = marginRange(r);
+            const n = marginRowCount(r);
+            return n > 1 ? [rangeText(m.min, m.max), plural(n, "margin")] : [perGal(m.min)];
           }
-          const x = listCell(r, "margin", ents, "margin", "margins");
-          return [x.values, x.count];
+          return [perGal(marginValue(r.margin))];
         }
         case "tax": {
           if (!r) return ["—"];
@@ -739,13 +738,13 @@ export function CustomerPricingScreen() {
     channel: (c) => [CHANNEL_LABEL[c.channel]],
     rateType: (c) => (c.record ? [readSetting(c.record, "rateType", ents).text] : []),
     market: (c) => (c.channel === "first" && modeOf(c.customerId, log) !== "customer" ? [MODE_LABEL[modeOf(c.customerId, log)]] : c.record ? [readSetting(c.record, "market", ents).text] : []),
-    margin: (c) => (c.record ? readSetting(c.record, "margin", ents).ids.map((id) => ents.get(id)?.name ?? "") : []),
+    margin: (c) => (!c.record ? [] : isVendorRate(c.record) ? vendorMarginTexts(c.record) : [marginText(c.record.margin)]),
     status: (c) => [statusOf(c)],
   };
   const renderCell = (c: CustRow, key: CKey) => {
     const l = lines(c, key);
     if (key === "channel") return <Pill>{l[0]}</Pill>;
-    if (key === "margin" && c.record && isVendorRate(c.record)) return <VendorMarginCell row={c.record} title={l[0]} count={l[1]} />;
+    if (key === "margin" && l.length > 1 && c.record) return <VendorMarginCell row={c.record} title={l[0]} count={l[1]} />;
     if (key === "fee" && c.record) {
       const x = custFees(c.customerId);
       return <FeeCellButton perGal={x.perGal} count={x.count} groups={x.groups} label={customerOf(c.customerId).name} onOpen={() => setFeeTarget({ kind: "customer", customerId: c.customerId })} />;
@@ -758,7 +757,6 @@ export function CustomerPricingScreen() {
       case "freight":
         return <CustomerFreightCell list={custFreight(c.customerId)} label={customerOf(c.customerId).name} />;
       case "fee":
-      case "margin":
       case "tax":
       case "adders":
         return l.length > 1 ? <TwoLineCell title={l[0]} description={l[1]} /> : <span className="text-muted-foreground">—</span>;
@@ -794,7 +792,7 @@ export function CustomerPricingScreen() {
         pairOf={mode === "both" ? customerPair : undefined}
         pairCells={["customer"]}
         lines={lines}
-        sortValue={(c, key) => (key === "shiptos" ? c.shiptos : key === "discount" ? c.record?.discount ?? -1 : undefined)}
+        sortValue={(c, key) => (key === "shiptos" ? c.shiptos : key === "discount" ? c.record?.discount ?? -1 : key === "margin" ? (c.record ? (isVendorRate(c.record) ? marginRange(c.record).min : marginValue(c.record.margin)) : -1) : undefined)}
         renderCell={renderCell}
         pillColumns={["status", "channel"]}
         facets={[

@@ -1,6 +1,6 @@
 import * as React from "react";
 import { toast } from "sonner";
-import { Building2, Copy, History, MoreHorizontal, Pencil, Percent, Power, Tag } from "lucide-react";
+import { Building2, Copy, History, MoreHorizontal, Pencil, Power, Tag } from "lucide-react";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -12,23 +12,12 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
-import { Combobox } from "@/components/ui/combobox";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
 import { Pill } from "@/components/ui/pill";
-import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { SheetField, SheetSection } from "@/components/side-sheet/parts";
-import {
-  TableCellInput,
-  TableCellMultiSelect,
-  TableCellSelect,
-  TableRequiredLabel,
-  TableRowRemove,
-} from "@/components/form-layout/table-cells";
-import { HangingAdd } from "../HangingAdd";
 import type { ListColumn } from "../ListTable";
 import type { ListFacet } from "../ListFilters";
 import { RecordSheet, useDraftSaveState, DraftStatusChip } from "../RecordSheet";
@@ -45,25 +34,19 @@ import {
   setSetupActive,
   updateSetup,
   useChangeLog,
-  type MarginProductRow,
   type SetupAudit,
   type SetupMeta,
-  type VolumeTier,
 } from "./changeLogStore";
 import { fitColumns } from "./fitColumns";
-import { HUBS, perGal } from "./pricingConfig";
+import { HUBS } from "./pricingConfig";
 import { LocationMap } from "../../customer-portal/LocationMap";
-import { CATEGORIES, PRODUCTS } from "./seed";
 
 /*
-  PRICING SETUP — RATE TYPE, MARKET, MARGIN (Yash, 2026-11-17). The dev
-  site's three setup pages, on the standard list and the record sheet:
+  PRICING SETUP — RATE TYPE, MARKET (Yash, 2026-11-17). The dev
+  site's setup pages, on the standard list and the record sheet:
 
   · Rate type — name, description, shown on Today's pricing, status.
   · Market — name, market address, hubs, status.
-  · Margin — name, description, applied to all products or to specific ones
-    (category · products · type · rate per row), fixed or volume-based
-    (start · end · rate per tier), status.
 
   Row ⋯: Edit, Duplicate, Deactivate / Activate. Add opens a create sheet
   (its footer creates it); an existing record's sheet autosaves (UV
@@ -71,14 +54,13 @@ import { CATEGORIES, PRODUCTS } from "./seed";
   its price changes from the change log, and every other edit made on it.
 */
 
-type Kind = "rateType" | "market" | "margin";
+type Kind = "rateType" | "market";
 const KIND: Record<Kind, { noun: string; many: string; title: string; icon: React.ReactNode }> = {
   rateType: { noun: "rate type", many: "rate types", title: "Rate type", icon: <Tag /> },
   market: { noun: "market", many: "markets", title: "Market", icon: <Building2 /> },
-  margin: { noun: "margin", many: "margins", title: "Margin", icon: <Percent /> },
 };
 
-type K = "name" | "desc" | "todays" | "address" | "hubs" | "applies" | "type" | "rate" | "status" | "actions";
+type K = "name" | "desc" | "todays" | "address" | "hubs" | "status" | "actions";
 
 const COLUMNS: Record<Kind, ListColumn<K>[]> = {
   rateType: [
@@ -95,30 +77,12 @@ const COLUMNS: Record<Kind, ListColumn<K>[]> = {
     { key: "status", label: "Status", width: 120, sortable: true },
     { key: "actions", label: "", width: 44 },
   ],
-  margin: [
-    { key: "name", label: "Name", width: 220, sortable: true },
-    { key: "desc", label: "Description", width: 240, sortable: true },
-    { key: "applies", label: "Applied to products", width: 170, sortable: true },
-    { key: "type", label: "Type", width: 120, sortable: true },
-    { key: "rate", label: "Rate", width: 120, sortable: true },
-    { key: "status", label: "Status", width: 120, sortable: true },
-    { key: "actions", label: "", width: 44 },
-  ],
 };
 
 const statusText = (m: SetupMeta) => (m.active ? "Active" : "Deactivated");
 /* A MARKET WITHOUT A LOCATION IS NEVER PICKED by the nearest-market lookup
    (Yash, 2026-12-02) — the Location filter finds them. */
 const locationSet = (m: SetupMeta) => (m.point ? "Set" : "Not set");
-const rateText = (e: Entity, m: SetupMeta) =>
-  m.rateKind === "volume"
-    ? `${m.tiers?.length ?? 0} tiers`
-    : m.appliesTo === "specific"
-      ? `${m.productRows?.length ?? 0} rates`
-      : m.unit === "%"
-        ? `${e.value ?? 0}%`
-        : perGal(e.value ?? 0);
-
 function cellText(e: Entity, m: SetupMeta, key: K): string {
   switch (key) {
     case "name":
@@ -131,12 +95,6 @@ function cellText(e: Entity, m: SetupMeta, key: K): string {
       return m.address || "—";
     case "hubs":
       return m.hubs?.join(", ") || "—";
-    case "applies":
-      return m.appliesTo === "specific" ? `${new Set((m.productRows ?? []).flatMap((r) => r.products)).size} products` : "All products";
-    case "type":
-      return m.rateKind === "volume" ? "Volume based" : "Fixed";
-    case "rate":
-      return rateText(e, m);
     case "status":
       return statusText(m);
     default:
@@ -146,7 +104,6 @@ function cellText(e: Entity, m: SetupMeta, key: K): string {
 
 export const RateTypeSetupScreen = () => <SetupScreen kind="rateType" />;
 export const MarketSetupScreen = () => <SetupScreen kind="market" />;
-export const MarginSetupScreen = () => <SetupScreen kind="margin" />;
 
 function SetupScreen({ kind }: { kind: Kind }) {
   const log = useChangeLog();
@@ -160,7 +117,7 @@ function SetupScreen({ kind }: { kind: Kind }) {
     () => fitColumns(COLUMNS[kind], rows.slice(0, 25), (e, key) => [cellText(e, metaOf(e, log.meta), key)], ["status"]),
     [rows, log.meta, kind]
   );
-  const facetKeys: K[] = kind === "margin" ? ["status", "type", "applies"] : kind === "rateType" ? ["status", "todays"] : ["status", "address"];
+  const facetKeys: K[] = kind === "rateType" ? ["status", "todays"] : ["status", "address"];
   const facetOf = (e: Entity, key: K) => (key === "address" ? locationSet(meta(e)) : cellText(e, meta(e), key));
   const facets: ListFacet[] = facetKeys.map((key) => ({
     key,
@@ -274,14 +231,11 @@ interface Draft {
 const blankMeta = (kind: Kind): SetupMeta =>
   kind === "rateType"
     ? { active: true, showInTodays: true }
-    : kind === "market"
-      ? { active: true, address: "", point: null, hubs: [] }
-      : { active: true, appliesTo: "all", rateKind: "fixed", unit: "$/gal", tiers: [{ from: 0, to: null, rate: 0 }], productRows: [] };
+    : { active: true, address: "", point: null, hubs: [] };
 
 const list = (xs: string[] | undefined) => (xs?.length ? xs.join(", ") : "none");
 
-/** What an open sheet changed, as the record's activity says it. The rate of a
- *  fixed margin is left out — the change log carries it. */
+/** What an open sheet changed, as the record's activity says it. */
 function diffOf(a: Draft, b: Draft): string[] {
   const out: string[] = [];
   if (a.name !== b.name) out.push(`Name: ${a.name} → ${b.name}`);
@@ -293,22 +247,8 @@ function diffOf(a: Draft, b: Draft): string[] {
   if ((m0.address ?? "") !== (m1.address ?? "") || JSON.stringify(m0.point ?? null) !== JSON.stringify(m1.point ?? null))
     out.push(`Location: ${m1.address || (m1.point ? `${m1.point.lat}, ${m1.point.lng}` : "none")}`);
   if (list(m0.hubs) !== list(m1.hubs)) out.push(`Hubs: ${list(m1.hubs)}`);
-  if (m0.appliesTo !== m1.appliesTo) out.push(`Applied to: ${m1.appliesTo === "specific" ? "specific products" : "all products"}`);
-  if (m0.rateKind !== m1.rateKind) out.push(`Type: ${m1.rateKind === "volume" ? "volume based" : "fixed"}`);
-  if (m0.unit !== m1.unit) out.push(`Unit: ${m1.unit}`);
-  if (JSON.stringify(m0.tiers) !== JSON.stringify(m1.tiers) && m1.rateKind === "volume") out.push("Volume tiers changed");
-  if (JSON.stringify(m0.productRows) !== JSON.stringify(m1.productRows) && m1.appliesTo === "specific") out.push("Product rates changed");
   return out;
 }
-
-/** A margin's one rate, as the sheet reads it: the first product row's, the
- *  first tier's, or the fixed rate. */
-const rateOf = (d: Draft) =>
-  d.meta.appliesTo === "specific"
-    ? (d.meta.productRows?.[0]?.rate ?? 0)
-    : d.meta.rateKind === "volume"
-      ? (d.meta.tiers?.[0]?.rate ?? 0)
-      : Number(d.value) || 0;
 
 /** The record's own fields that moved, old → new, for the Activity feed. */
 function fieldsOf(a: Draft, b: Draft): { field: SetupField; from: string; to: string }[] {
@@ -371,17 +311,11 @@ function SetupSheet({
         action: "Updated",
       });
       /* EVERY EDIT IS A CHANGE IN THE ACTIVITY FEED (Yash, 2026-11-18) —
-         the rate (any margin rate kind) with its price impact, and each
-         field, reaching the ship-tos that use this record. */
-      const amount = rateOf(d);
+         each field, reaching the ship-tos that use this record. */
       changeId.current = saveSetupChange({
         changeId: changeId.current,
         id: id!,
         fields: fieldsOf(start, d),
-        value:
-          kind === "margin" && Number.isFinite(amount)
-            ? { base: rateOf(start), amount, products: d.meta.appliesTo === "specific" ? d.meta.productRows?.[0]?.products : undefined }
-            : undefined,
       });
     }, 600);
     return () => window.clearTimeout(t);
@@ -389,17 +323,11 @@ function SetupSheet({
 
   const missing = [
     !d.name.trim() && { key: "name", label: "Enter a name", target: "setup-details" },
-    kind === "margin" &&
-      d.meta.appliesTo === "all" &&
-      d.meta.rateKind === "fixed" &&
-      (d.value.trim() === "" || !Number.isFinite(Number(d.value))) && { key: "rate", label: "Enter a rate", target: "setup-rate" },
-    kind === "margin" && d.meta.appliesTo === "specific" && !(d.meta.productRows ?? []).some((r) => r.products.length) && { key: "rows", label: "Add a product", target: "setup-rate" },
   ].filter(Boolean) as { key: string; label: string; target: string }[];
 
   const create = () => {
     if (missing.length) return;
-    const value = kind === "margin" ? (d.meta.appliesTo === "specific" ? (d.meta.productRows?.[0]?.rate ?? 0) : d.meta.rateKind === "volume" ? (d.meta.tiers?.[0]?.rate ?? 0) : Number(d.value)) : undefined;
-    createSetup(kind, d.name.trim(), d.desc.trim() || undefined, value, d.meta);
+    createSetup(kind, d.name.trim(), d.desc.trim() || undefined, undefined, d.meta);
     toast.success(`${d.name.trim()} created`);
     onClose();
   };
@@ -456,7 +384,6 @@ function SetupSheet({
         )}
         <SwitchRow label="Active" checked={d.meta.active} onChange={(v) => (!v && !creating ? setConfirmOff(true) : setMeta({ active: v }))} />
       </SheetSection>
-      {kind === "margin" && <MarginRate d={d} setD={setD} setMeta={setMeta} />}
     </div>
   );
 
@@ -466,7 +393,6 @@ function SetupSheet({
       onOpenChange={(v) => !v && onClose()}
       mode={creating ? "create" : "edit"}
       size={creating ? "form" : "data"}
-      fit={kind === "margin" ? { tables: [[200, 220, 140, 140, 52]], rail: !creating } : undefined}
       createTitle={`Add ${k.noun}`}
       editTitle={d.name || k.title}
       createAction={`Create ${k.noun}`}
@@ -521,236 +447,6 @@ function SwitchRow({ label, checked, onChange }: { label: string; checked: boole
   );
 }
 
-/* ------------------------------------------------------------ margin rate -- */
-
-function Choice<T extends string>({ id, value, options, onChange }: { id: string; value: T; options: [T, string][]; onChange: (v: T) => void }) {
-  return (
-    <RadioGroup value={value} onValueChange={(v) => onChange(v as T)} className="flex gap-6">
-      {options.map(([v, text]) => (
-        <div key={v} className="flex items-center gap-2">
-          <RadioGroupItem value={v} id={`${id}-${v}`} />
-          <Label htmlFor={`${id}-${v}`} className="font-normal">
-            {text}
-          </Label>
-        </div>
-      ))}
-    </RadioGroup>
-  );
-}
-
-const TH = "px-3 py-2.5 text-left";
-
-function MarginRate({
-  d,
-  setD,
-  setMeta,
-}: {
-  d: Draft;
-  setD: React.Dispatch<React.SetStateAction<Draft>>;
-  setMeta: (p: Partial<SetupMeta>) => void;
-}) {
-  const m = d.meta;
-  const rows = m.productRows ?? [];
-  const tiers = m.tiers ?? [];
-  const setRow = (i: number, patch: Partial<MarginProductRow>) => setMeta({ productRows: rows.map((r, j) => (j === i ? { ...r, ...patch } : r)) });
-  const setTier = (i: number, patch: Partial<VolumeTier>) => setMeta({ tiers: tiers.map((t, j) => (j === i ? { ...t, ...patch } : t)) });
-  const num = (v: string) => (v.trim() === "" ? 0 : Number(v) || 0);
-  /* THE ROW JUST ADDED takes focus (DS ui §10f "Rows"). */
-  const [added, setAdded] = React.useState<{ table: "rows" | "tiers"; i: number } | null>(null);
-
-  return (
-    <>
-      <SheetSection title="Apply margin to">
-        <Choice
-          id="applies"
-          value={m.appliesTo ?? "all"}
-          options={[
-            ["all", "All products"],
-            ["specific", "Specific products"],
-          ]}
-          onChange={(appliesTo) => setMeta({ appliesTo, productRows: appliesTo === "specific" && !rows.length ? [{ category: "", products: [], kind: "Fixed", rate: 0 }] : rows })}
-        />
-      </SheetSection>
-
-      {m.appliesTo === "specific" ? (
-        <SheetSection
-          title="Rates by product"
-          id="setup-rate"
-          flush
-          hanging={
-            <HangingAdd
-              label="Add products"
-              onClick={() => {
-                setAdded({ table: "rows", i: rows.length });
-                setMeta({ productRows: [...rows, { category: "", products: [], kind: "Fixed", rate: 0 }] });
-              }}
-            />
-          }
-        >
-          <table className="w-full table-fixed border-collapse">
-            <colgroup>
-              <col className="w-[26%]" />
-              <col className="w-[30%]" />
-              <col className="w-[20%]" />
-              <col />
-              <col className="w-[52px]" />
-            </colgroup>
-            <thead>
-              <tr className="border-b border-border bg-fp-table-header">
-                <th className={TH}>
-                  <TableRequiredLabel required>Product category</TableRequiredLabel>
-                </th>
-                <th className={TH}>
-                  <TableRequiredLabel required>Products</TableRequiredLabel>
-                </th>
-                <th className={TH}>
-                  <TableRequiredLabel required>Type</TableRequiredLabel>
-                </th>
-                <th className={TH}>
-                  <TableRequiredLabel required>Rate ($/gal)</TableRequiredLabel>
-                </th>
-                <th aria-hidden className="sticky right-0 z-10 border-l border-border bg-fp-table-header" />
-              </tr>
-            </thead>
-            <tbody>
-              {rows.map((r, i) => {
-                const cat = CATEGORIES.find((c) => c.name === r.category);
-                const opts = PRODUCTS.filter((p) => !cat || p.categoryId === cat.id).map((p) => p.name);
-                return (
-                  <tr key={i} className="group/row h-11 border-b border-border last:border-b-0">
-                    <td className="relative p-0">
-                      {/* ONE VALUE — a row is one category; its several products are picked in the next cell. */}
-                      <TableCellSelect
-                        value={r.category}
-                        options={CATEGORIES.map((c) => c.name)}
-                        placeholder="Select category"
-                        autoFocus={added?.table === "rows" && added.i === i}
-                        aria-label={`Category, row ${i + 1}`}
-                        onChange={(category) => setRow(i, { category, products: [] })}
-                      />
-                    </td>
-                    <td className="relative p-0">
-                      <TableCellMultiSelect
-                        values={r.products}
-                        options={opts}
-                        placeholder="Select products"
-                        unitLabel="product"
-                        aria-label={`Products, row ${i + 1}`}
-                        onChange={(products) => setRow(i, { products })}
-                      />
-                    </td>
-                    <td className="relative p-0">
-                      {/* ONE VALUE — a row's rate is either fixed or volume based. */}
-                      <TableCellSelect
-                        value={r.kind}
-                        options={["Fixed", "Volume based"]}
-                        aria-label={`Type, row ${i + 1}`}
-                        onChange={(kind) => setRow(i, { kind: kind as MarginProductRow["kind"] })}
-                      />
-                    </td>
-                    <td className="relative p-0">
-                      <TableCellInput numeric value={String(r.rate)} aria-label={`Rate, row ${i + 1}`} onChange={(v) => setRow(i, { rate: num(v) })} />
-                    </td>
-                    <td className="sticky right-0 z-10 border-l border-border bg-popover p-0 text-center">
-                      {rows.length > 1 && <TableRowRemove aria-label={`Remove ${r.category || `product rate ${i + 1}`}`} onRemove={() => setMeta({ productRows: rows.filter((_, j) => j !== i) })} />}
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </SheetSection>
-      ) : (
-        <>
-          <SheetSection title="Rate details" id="setup-rate">
-            <Choice
-              id="rate-kind"
-              value={m.rateKind ?? "fixed"}
-              options={[
-                ["fixed", "Fixed"],
-                ["volume", "Volume based"],
-              ]}
-              onChange={(rateKind) => setMeta({ rateKind, tiers: rateKind === "volume" && !tiers.length ? [{ from: 0, to: null, rate: 0 }] : tiers })}
-            />
-            {m.rateKind !== "volume" && (
-              <div className="grid grid-cols-[minmax(0,1fr)_140px] gap-4">
-                <SheetField label="Rate" required>
-                  <Input inputMode="decimal" value={d.value} onChange={(e) => setD((x) => ({ ...x, value: e.target.value }))} placeholder="0.0000" />
-                </SheetField>
-                <SheetField label="Unit">
-                  <Combobox className="w-full" value={m.unit ?? "$/gal"} options={["$/gal", "%"]} onValueChange={(u) => setMeta({ unit: u as SetupMeta["unit"] })} aria-label="Unit" />
-                </SheetField>
-              </div>
-            )}
-          </SheetSection>
-          {m.rateKind === "volume" && (
-            <SheetSection
-              title="Volume tiers"
-              flush
-              hanging={
-                <HangingAdd
-                  label="Add tier"
-                  onClick={() => {
-                    setAdded({ table: "tiers", i: tiers.length });
-                    setMeta({ tiers: [...tiers, { from: (tiers[tiers.length - 1]?.to ?? 0) + 1, to: null, rate: 0 }] });
-                  }}
-                />
-              }
-            >
-              <table className="w-full table-fixed border-collapse">
-                <colgroup>
-                  <col />
-                  <col />
-                  <col />
-                  <col className="w-[52px]" />
-                </colgroup>
-                <thead>
-                  <tr className="border-b border-border bg-fp-table-header">
-                    <th className={TH}>
-                      <TableRequiredLabel required>Start volume (gal)</TableRequiredLabel>
-                    </th>
-                    <th className={TH}>
-                      <TableRequiredLabel>End volume (gal)</TableRequiredLabel>
-                    </th>
-                    <th className={TH}>
-                      <TableRequiredLabel required>Rate ($/gal)</TableRequiredLabel>
-                    </th>
-                    <th aria-hidden className="sticky right-0 z-10 border-l border-border bg-fp-table-header" />
-                  </tr>
-                </thead>
-                <tbody>
-                  {tiers.map((t, i) => (
-                    <tr key={i} className="group/row h-11 border-b border-border last:border-b-0">
-                      <td className="relative p-0">
-                        <TableCellInput numeric autoFocus={added?.table === "tiers" && added.i === i} value={String(t.from)} aria-label={`Start volume, tier ${i + 1}`} onChange={(v) => setTier(i, { from: num(v) })} />
-                      </td>
-                      <td className="relative p-0">
-                        <TableCellInput
-                          numeric
-                          placeholder="No end"
-                          value={t.to === null ? "" : String(t.to)}
-                          aria-label={`End volume, tier ${i + 1}`}
-                          onChange={(v) => setTier(i, { to: v.trim() === "" ? null : num(v) })}
-                        />
-                      </td>
-                      <td className="relative p-0">
-                        <TableCellInput numeric value={String(t.rate)} aria-label={`Rate, tier ${i + 1}`} onChange={(v) => setTier(i, { rate: num(v) })} />
-                      </td>
-                      <td className="sticky right-0 z-10 border-l border-border bg-popover p-0 text-center">
-                        {tiers.length > 1 && <TableRowRemove aria-label={`Remove tier ${i + 1}`} onRemove={() => setMeta({ tiers: tiers.filter((_, j) => j !== i) })} />}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </SheetSection>
-          )}
-        </>
-      )}
-    </>
-  );
-}
-
 /* --------------------------------------------------------- the activity -- */
 
 interface ActivityItem {
@@ -780,7 +476,7 @@ function activityOf(id: string, changes: ChangeRecord[], audit: SetupAudit[] | u
 }
 
 
-/** DEACTIVATE ASKS FIRST — a margin, rate type or market in use stops being
+/** DEACTIVATE ASKS FIRST — a rate type or market in use stops being
  *  offered for new pricing. Activate does not ask. */
 function DeactivateDialog({
   kind,

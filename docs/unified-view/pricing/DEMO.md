@@ -37,7 +37,7 @@ Sales › Orders and 3PL Delivery Orders).
 |---|---|---|
 | The **banner** on top ("N prices failed to update"), with ‹ 1 of 3 › | "What needs you comes first: failed prices, scheduled changes that hit the same prices, and today's schedule." | FPDS alert banner: one place for attention, filters the list on press |
 | Press **View details** | The list narrows to the partly failed change, and the button becomes *Clear filter* | The banner applies a real filter, shown as a chip |
-| The **Change** column: "Fleet Contract Margin **+3** → $0.21/gal", then hover the **+3** | "Names, not counts. Hover lists the rest." | Same "+N" chip as Service Work orders |
+| The **Change** column: "Margin: $0.17 → $0.21/gal", then hover a fee list's **+N** | "The value before and after. Hover lists the rest." | Same "+N" chip as Service Work orders |
 | **Ship-tos affected** ("42 ship-tos · 120 prices · Gulf Coast Fleet") | "A *price* is one ship-to × one product. A bulk change moves many." | Explain this once; people will ask |
 | **Filters** | Customer, Ship-to and Product come first, then Action, Entity, Made via, Status, Made by | Same filter order on every Pricing page |
 | **Group by** → Customer, then the date window ‹ › | Grouping and a date range, like every list | List template; this is not the table-only standard list |

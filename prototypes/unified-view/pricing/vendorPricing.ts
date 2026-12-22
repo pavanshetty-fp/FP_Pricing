@@ -1,5 +1,5 @@
 import { CUSTOMERS } from "./seed";
-import type { ConfigRow, Entity, EntityMap, VendorMarginRow } from "./changeLog";
+import { marginText, marginValue, type ConfigRow, type Entity, type VendorMarginRow } from "./changeLog";
 import { VENDORS } from "./vendors";
 
 /*
@@ -68,10 +68,10 @@ export const servedBy3pl = (shiptoId: string) => hash(`src${shiptoId}`) > 0.8;
    plus one vendor, and a default plus a group. */
 const VENDOR_ROWS: Omit<VendorMarginRow, "id">[][] = [
   [],
-  [{ vendors: ["FCOIN"], margins: ["m-fleet-contract-margin"] }],
-  [{ vendors: ["Atlas Petroleum", "Bayline Fuel Supply", "Cardinal Energy"], margins: ["m-oilfield-account-margin", "m-freight-recovery-margin"] }],
+  [{ vendors: ["FCOIN"], margin: "0.18" }],
+  [{ vendors: ["Atlas Petroleum", "Bayline Fuel Supply", "Cardinal Energy"], margin: "0.25" }],
   [],
-  [{ vendors: ["Star Transport"], margins: ["m-standard-rack-margin"] }],
+  [{ vendors: ["Star Transport"], margin: "0.15" }],
 ];
 
 /** The 3PL twin of every first-party record. Ship-tos a 3PL serves are
@@ -80,7 +80,7 @@ const VENDOR_ROWS: Omit<VendorMarginRow, "id">[][] = [
 export function seedTplRows(fp: ConfigRow[]): ConfigRow[] {
   return fp.map((r) => {
     const id = tplIdOf(r.id);
-    const blank: ConfigRow = { ...r, id, channel: "3pl", rateType: "", market: "", margins: [], fees: [], taxes: [], adders: [], discount: 0, applied: "shipto", configured: false };
+    const blank: ConfigRow = { ...r, id, channel: "3pl", rateType: "", market: "", margin: "", fees: [], taxes: [], adders: [], discount: 0, applied: "shipto", configured: false };
     if (!r.configured || !servedBy3pl(r.shiptoId)) return blank;
     /* HUB PRICING ON 3PL, AS ON DEV (Yash, 2026-12-17) — one hub setup, no
        channel: a 3PL record inherits from its hub like a first-party one,
@@ -100,13 +100,11 @@ export function seedTplRows(fp: ConfigRow[]): ConfigRow[] {
 
 // ------------------------------------------------------------ per vendor --
 
-const sum = (ids: string[], ents: EntityMap) => ids.reduce((t, id) => t + (ents.get(id)?.value ?? 0), 0);
+type Margins = Pick<ConfigRow, "margin" | "vendorMargins">;
 
-/** The margins one vendor gets: its own row if one names it, else the default. */
-export function marginsForVendor(r: Pick<ConfigRow, "margins" | "vendorMargins">, vendor: string): { ids: string[]; own: boolean } {
-  const hit = (r.vendorMargins ?? []).find((x) => x.vendors.includes(vendor) && x.margins.length);
-  return hit ? { ids: hit.margins, own: true } : { ids: r.margins, own: false };
-}
+/** The margin one vendor gets, $/gal: its own row's if one names it, else the default. */
+export const marginForVendor = (r: Margins, vendor: string) =>
+  marginValue(((r.vendorMargins ?? []).find((x) => x.vendors.includes(vendor)) ?? r).margin);
 
 /** Vendors the default row still covers. */
 export function defaultVendors(rows: VendorMarginRow[] | undefined): string[] {
@@ -114,30 +112,21 @@ export function defaultVendors(rows: VendorMarginRow[] | undefined): string[] {
   return VENDORS.filter((v) => !named.has(v));
 }
 
-/** Every vendor's margin, $/gal — one line each, or one "All vendors" line
- *  when they all land on the same margins. */
-export function vendorMarginLines(r: Pick<ConfigRow, "margins" | "vendorMargins">, ents: EntityMap): { who: string; names: string; value: number }[] {
-  const named = (r.vendorMargins ?? []).some((x) => x.vendors.length && x.margins.length);
-  const name = (ids: string[]) => (ids.length ? ids.map((id) => ents.get(id)?.name ?? id).join(", ") : "None");
-  if (!named) return [{ who: "All vendors", names: name(r.margins), value: sum(r.margins, ents) }];
-  return VENDORS.map((v) => {
-    const m = marginsForVendor(r, v).ids;
-    return { who: v, names: name(m), value: sum(m, ents) };
-  });
-}
+/** Every vendor's margin, $/gal. */
+export const vendorMarginLines = (r: Margins) => VENDORS.map((v) => ({ who: v, value: marginForVendor(r, v) }));
 
 /** Min and max margin across vendors, $/gal. */
-export function marginRange(r: Pick<ConfigRow, "margins" | "vendorMargins">, ents: EntityMap): { min: number; max: number } {
-  const vals = VENDORS.map((v) => sum(marginsForVendor(r, v).ids, ents));
+export function marginRange(r: Margins): { min: number; max: number } {
+  const vals = VENDORS.map((v) => marginForVendor(r, v));
   return { min: Math.min(...vals), max: Math.max(...vals) };
 }
 
+/** The margins across a record's vendors, as the filter lists them. */
+export const vendorMarginTexts = (r: Margins) => [...new Set(VENDORS.map((v) => marginText(String(marginForVendor(r, v)))))];
+
 /** How many margin rows apply — the default (while it covers a vendor) and
- *  each vendor-specific row with vendors and margins. */
-export function marginRowCount(r: Pick<ConfigRow, "margins" | "vendorMargins">): number {
-  const own = (r.vendorMargins ?? []).filter((x) => x.vendors.length && x.margins.length).length;
-  return own + (r.margins.length && defaultVendors(r.vendorMargins).length ? 1 : 0);
-}
+ *  each vendor-specific row that names a vendor. */
+export const marginRowCount = (r: Margins) => (r.vendorMargins ?? []).filter((x) => x.vendors.length).length + (defaultVendors(r.vendorMargins).length ? 1 : 0);
 
 export const money4 = (v: number) => `$${v.toFixed(4)}`;
 /** "$0.1500" or "$0.1500 – $0.2200". */

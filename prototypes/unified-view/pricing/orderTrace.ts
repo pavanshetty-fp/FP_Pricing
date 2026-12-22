@@ -1,6 +1,7 @@
 import {
   DAY,
   IS_LIST,
+  marginValue,
   NOW,
   SETTING_LABEL,
   customerOf,
@@ -124,7 +125,7 @@ const at = (daysAgo: number, h: number, m: number) => {
 
 const tookEffect = (c: ChangeRecord) => c.status === "applied" || c.status === "partlyFailed" || c.status === "undone";
 const isValueEdit = (l: ImpactLine) => l.beforeIds[0] === l.afterIds[0] && l.before.includes(" · ");
-const LIST_KEY = { margin: "margins", fee: "fees", tax: "taxes", adder: "adders" } as const;
+const LIST_KEY = { fee: "fees", tax: "taxes", adder: "adders" } as const;
 const GROUP: Record<Setting, TraceComponent["group"]> = {
   margin: "Margin",
   fee: "Fee",
@@ -175,7 +176,7 @@ export function buildOrders(
   let n = 0;
   const byShipto = new Map<string, ConfigRow[]>();
   for (const r of rows) if (r.configured) byShipto.set(r.shiptoId, [...(byShipto.get(r.shiptoId) ?? []), r]);
-  /* A PRODUCT'S PRICE PER GALLON — base, margins, adders and taxes as set. */
+  /* A PRODUCT'S PRICE PER GALLON — base, margin, adders and taxes as set. */
   /* A LIVE CONTRACT PRICES THE FUEL FIRST — its price replaces the base. */
   const contractAt = (r: ConfigRow, t: number) => (r.channel === "3pl" ? null : contractPricing(r.customerId, r.shiptoId, r.productId, t));
   const partsOfRow = (r: ConfigRow, g: number, t: number) => {
@@ -184,7 +185,7 @@ export function buildOrders(
     const k = contractAt(r, t);
     const list = [
       k ? { key: "base", group: "Contract price", name: k.contract.code, perGal: k.price } : { key: "base", group: "Base price", name: `${rt}${mk ? ` · ${mk}` : ""}`, perGal: r.base },
-      ...r.margins.map((id) => ({ key: `margin-${id}`, group: "Margin", name: ents.get(id)?.name ?? id, perGal: ents.get(id)?.value ?? 0 })),
+      ...(marginValue(r.margin) ? [{ key: "margin", group: "Margin", name: "Margin", perGal: marginValue(r.margin) }] : []),
       ...r.adders.map((id) => ({ key: `adder-${id}`, group: "Adder", name: ents.get(id)?.name ?? id, perGal: ents.get(id)?.value ?? 0 })),
       ...(r.discount ? [{ key: "discount", group: "Discount", name: "Customer discount", perGal: -r.discount }] : []),
     ];
@@ -245,6 +246,7 @@ export function buildOrders(
           .sort((a, b) => a.c.effectiveAt - b.c.effectiveAt)[0];
         if (later) return later.l.beforeIds;
         if (IS_LIST[s]) return row[LIST_KEY[s as keyof typeof LIST_KEY]];
+        if (s === "margin") return row.margin ? [row.margin] : [];
         return [s === "rateType" ? row.rateType : row.market].filter(Boolean);
       };
       const histOf = (s: Setting, id?: string): TraceHistory[] =>
@@ -290,15 +292,17 @@ export function buildOrders(
       /* FEES FROM THE FEE RULE ENGINE when it is given (Yash, 2026-11-24). */
       (feesFor ? (["margin", "adder", "tax"] as Setting[]) : (["margin", "fee", "adder", "tax"] as Setting[])).forEach((s) =>
         idsAt(s).forEach((id) => {
-          const v = valueAt(id, deliveredAt);
+          const margin = s === "margin";
+          const v = margin ? marginValue(id) : valueAt(id, deliveredAt);
+          if (margin && !v) return;
           components.push({
-            key: `${s}-${id}`,
+            key: margin ? "margin" : `${s}-${id}`,
             group: GROUP[s],
-            name: ents.get(id)?.name ?? id,
+            name: margin ? "Margin" : (ents.get(id)?.name ?? id),
             how: `Fixed ${money3(v)} / gal × ${gallons.toLocaleString()} gal`,
             perGal: v,
             amount: v * gallons,
-            history: histOf(s, id),
+            history: histOf(s, margin ? undefined : id),
           });
         })
       );

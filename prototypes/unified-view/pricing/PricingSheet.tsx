@@ -9,6 +9,7 @@ import { useFreight } from "./freight";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Combobox } from "@/components/ui/combobox";
+import { InputGroup, InputGroupAddon, InputGroupInput, InputGroupText } from "@/components/ui/input-group";
 import { Pill } from "@/components/ui/pill";
 import { Label } from "@/components/ui/label";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
@@ -17,12 +18,16 @@ import { SheetField, SheetSection } from "@/components/side-sheet/parts";
 import { PocCard } from "../PocDetails";
 import { CELL, DraftStatusChip, RecordSheet, useDraftSaveState } from "../RecordSheet";
 import { ActivityCard, RailRow, SheetRail, SummaryCard, type TimelineEntry } from "../SheetCards";
-import { TableCellMultiSelect, TableRowRemove } from "@/components/form-layout/table-cells";
+import { TableCellInput, TableRowRemove } from "@/components/form-layout/table-cells";
 import { TokenMultiSelect } from "../TokenMultiSelect";
 import {
   SETTING_LABEL,
   changeSummary,
+  cleanMargin,
   customerOf,
+  marginOf,
+  marginText,
+  marginValue,
   plural,
   productOf,
   readSetting,
@@ -82,8 +87,8 @@ import { miles } from "./nearestMarket";
 
 /* The production form's order (dev site, 2026-11-17): Details, then margin,
    tax and fee, then adders. */
-const LISTS: { setting: Setting; title: string; add: string; search: string }[] = [
-  { setting: "margin", title: "Margin", add: "Add margins", search: "Search margins…" },
+type ListSetting = "fee" | "tax" | "adder";
+const LISTS: { setting: ListSetting; title: string; add: string; search: string }[] = [
   { setting: "tax", title: "Tax", add: "Add taxes", search: "Search taxes…" },
   { setting: "fee", title: "Fee", add: "Add fees", search: "Search fees…" },
   { setting: "adder", title: "Adders", add: "Add adders", search: "Search adders…" },
@@ -127,7 +132,7 @@ function withDraft(r: ConfigRow, d: Draft, vendorMargins?: VendorMarginRow[], pa
     passThrough: d.rateType[0] === VENDOR_RATE_ID ? passThrough ?? r.passThrough : undefined,
     rateType: d.rateType[0] ?? "",
     market: d.market[0] ?? "",
-    margins: d.margin,
+    margin: d.margin.length && d.margin[0].trim() ? marginOf(d.margin[0]) : "",
     fees: d.fee,
     taxes: d.tax,
     adders: d.adder,
@@ -231,7 +236,7 @@ function PricingSheetBody({
   });
   const [configured, setConfigured] = React.useState(found.configured);
   /* VENDOR-SPECIFIC MARGINS (Vendor pricing) — rows beside the draft's
-     default margins; written with them. */
+     default margin; written with it. */
   const [vendorRows, setVendorRows] = React.useState<VendorMarginRow[]>(() =>
     found.configured ? (found.record?.vendorMargins ?? []) : (VENDOR_DRAFTS.get(keyOf(target)) ?? [])
   );
@@ -244,9 +249,9 @@ function PricingSheetBody({
   );
   const passBefore = React.useRef(found.configured ? found.record?.passThrough : undefined);
   const vendorArg = () => {
-    const rows = onVendor ? vendorRows.filter((r) => r.vendors.length || r.margins.length) : undefined;
+    const rows = onVendor ? vendorRows.filter((r) => r.vendors.length || r.margin).map((r) => ({ ...r, margin: r.margin && marginOf(r.margin) })) : undefined;
     const moved = !sameRows(rows, vendorBefore.current);
-    const text = (r: VendorMarginRow) => `${r.vendors.join(", ") || "No vendor"}: ${r.margins.map((id) => ents.get(id)?.name ?? id).join(", ") || "None"}`;
+    const text = (r: VendorMarginRow) => `${r.vendors.join(", ") || "No vendor"}: ${marginText(r.margin)}/gal`;
     const passThrough = onVendor ? pass : undefined;
     const notes = [moved ? `Vendor margins · ${rows?.length ? rows.map(text).join(" · ") : "None"}` : null, onVendor ? passNote(pass, passBefore.current) : null].filter(Boolean);
     return { rows, passThrough, note: notes.length ? notes.join(" · ") : null };
@@ -273,8 +278,11 @@ function PricingSheetBody({
         const added = now.filter((id) => !was.includes(id));
         const removed = was.filter((id) => !now.includes(id));
         if (!added.length && !removed.length) continue;
+        /* A MARGIN IS ITS VALUE — "0.180" is the "0.18" it was. */
+        if (s === "margin" && marginValue(was[0]) === marginValue(now[0])) continue;
         const base = { setting: s, rowIds, via: isRow ? undefined : ("customer" as const), configure: configure || undefined };
-        if (s === "rateType" || s === "market") out.push({ ...base, operation: "set", entityIds: now });
+        if (s === "margin") out.push({ ...base, operation: "set", entityIds: [marginOf(now[0])] });
+        else if (s === "rateType" || s === "market") out.push({ ...base, operation: "set", entityIds: now });
         else if (!removed.length) out.push({ ...base, operation: "add", entityIds: added });
         else if (!added.length) out.push({ ...base, operation: "remove", entityIds: removed });
         else out.push({ ...base, operation: "replace", entityIds: now });
@@ -384,7 +392,7 @@ function PricingSheetBody({
   const base = byContract ? byContract.price : isRow && now.rateType && !onVendor ? sample.base : null;
   const effective = (base ?? 0) + part("margin") + part("fee") + part("tax") + part("adder") - now.discount;
   /* VENDOR PRICING — the vendor's base, and a margin per vendor: a range. */
-  const vRange = marginRange({ margins: draft.margin, vendorMargins: vendorRows }, ents);
+  const vRange = marginRange({ margin: draft.margin[0] ?? "", vendorMargins: vendorRows });
   const vRest = part("fee") + part("tax") + part("adder") - now.discount;
 
   /* A DEACTIVATED TAX IS NOT OFFERED (Yash, 2026-12-05) — Pricing setup › Tax. */
@@ -443,7 +451,7 @@ function PricingSheetBody({
   const [maxPricing, setMaxPricing] = React.useState(false);
   const [poc, setPoc] = React.useState("");
   const [deliveryWindow, setWindow] = React.useState({ from: "", to: "" });
-  const [creating, setCreating] = React.useState<Setting | null>(null);
+  const [creating, setCreating] = React.useState<ListSetting | null>(null);
   /* SHIP-TO PRICING — the pick holds at once (autosave); moving the
      ship-tos already set up is asked after, and logged on its own. */
   const customerId = isRow ? null : (target as { customerId: string }).customerId;
@@ -517,8 +525,9 @@ function PricingSheetBody({
   const reach = customerId && mode === "customer" ? uniq(log.rows.filter((r) => found.customerRows.includes(r.id)).map((r) => r.shiptoId)).length : 0;
   const allShiptos = customerId ? uniq(log.rows.filter((r) => r.customerId === customerId).map((r) => r.shiptoId)).length : 0;
   const nearestOption = { value: NEAREST, description: `${plural(allShiptos, "ship-to")} each get the market closest to their location` };
-  /* MARGINS BY HUB — a customer priced from hubs sets margins per hub. */
-  const [hubPicks, setHubPicks] = React.useState<Record<string, { margin: string[] }>>({});
+  /* MARGINS BY HUB — a customer priced from hubs sets a margin per hub. */
+  const [hubMargins, setHubMargins] = React.useState<Record<string, string>>({});
+  const setMargin = (v: string) => setDraft((d) => ({ ...d, margin: v ? [v] : [] }));
   const [hubQuery, setHubQuery] = React.useState("");
   /* A CUSTOMER WITH NO SHIP-TO HERE (another tenant's) still opens — no blank sheet. */
   const pocRow = isRow ? live! : log.rows.find((r) => r.customerId === (target as { customerId: string }).customerId);
@@ -747,18 +756,22 @@ function PricingSheetBody({
             </SheetSection>
           )}
           {/* MARGIN, THEN TAX, THEN FEE (Yash, 2026-11-24) — a customer priced
-              from hubs sets its margins per hub right under the source. */}
+              from hubs sets its margin per hub right under the source. */}
           {onVendor && (isRow || source === "customer") ? (
             <VendorMarginTable
-              defaults={draft.margin}
+              value={draft.margin[0] ?? ""}
               rows={vendorRows}
-              options={names("margin").map((e) => ({ id: e.id, name: e.name }))}
-              onDefaults={(ids) => setDraft((d) => ({ ...d, margin: ids }))}
+              onValue={setMargin}
               onRows={setVendorRows}
-              onNew={() => setCreating("margin")}
             />
           ) : (
-            LISTS.filter((l) => l.setting === "margin" && (isRow || source === "customer")).map(listSection)
+            (isRow || source === "customer") && (
+              <SheetSection title="Margin">
+                <div className="grid grid-cols-2 gap-4">
+                  <MarginInput value={draft.margin[0] ?? ""} onChange={setMargin} />
+                </div>
+              </SheetSection>
+            )
           )}
           {onVendor && <PassThroughSection value={pass} onChange={setPass} />}
           {!isRow && source === "hub" && (
@@ -774,7 +787,7 @@ function PricingSheetBody({
                   <thead className="sticky top-0 z-10 bg-muted text-left text-xs text-muted-foreground">
                     <tr>
                       <th className="text-left w-1/3 px-3 py-2 font-medium">Hub</th>
-                      <th className="text-left border-l border-border px-3 py-2 font-medium">Margins</th>
+                      <th className="text-left border-l border-border px-3 py-2 font-medium">Margin ($/gal)</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -782,18 +795,13 @@ function PricingSheetBody({
                       <tr key={h} className="border-t border-border align-middle">
                         <td className="px-3 py-3">{h}</td>
                         <td className="relative border-l border-border p-0">
-                          <TableCellMultiSelect
-                            allOption="All margins"
-                            values={hubPicks[h]?.margin ?? []}
-                            /* WHAT IS APPLIED COMES FIRST when the list reopens. */
-                            options={[
-                              ...(hubPicks[h]?.margin ?? []).filter((n) => !n.startsWith("All ")),
-                              ...names("margin").map((e) => e.name).filter((n) => !(hubPicks[h]?.margin ?? []).includes(n)),
-                            ]}
-                            placeholder="Select margins"
-                            unitLabel="margin"
-                            onChange={(next) => setHubPicks((m) => ({ ...m, [h]: { margin: next } }))}
-                            aria-label={`Margins for ${h}`}
+                          <TableCellInput
+                            numeric
+                            prefix="$"
+                            value={hubMargins[h] ?? ""}
+                            placeholder="0.00"
+                            onChange={(v) => setHubMargins((m) => ({ ...m, [h]: cleanMargin(v) }))}
+                            aria-label={`Margin for ${h}`}
                           />
                         </td>
                       </tr>
@@ -919,10 +927,10 @@ function PricingSheetBody({
   );
 }
 
-const NEW_NOUN: Partial<Record<Setting, string>> = { margin: "margin", fee: "fee", tax: "tax", adder: "adder" };
+const NEW_NOUN: Record<ListSetting, string> = { fee: "fee", tax: "tax", adder: "adder" };
 
 /**
- * + NEW (Yash, 2026-11-17) — make a margin, fee, tax or adder without leaving
+ * + NEW (Yash, 2026-11-17) — make a fee, tax or adder without leaving
  * the pricing: a second sheet over this one, its name and amount; on create it
  * joins Pricing setup and is picked here.
  */
@@ -931,16 +939,16 @@ function NewEntitySheet({
   onClose,
   onCreated,
 }: {
-  setting: Setting | null;
+  setting: ListSetting | null;
   onClose: () => void;
-  onCreated: (s: Setting, id: string) => void;
+  onCreated: (s: ListSetting, id: string) => void;
 }) {
   const [f, setF] = React.useState({ name: "", amount: "", desc: "" });
   React.useEffect(() => {
     if (setting) setF({ name: "", amount: "", desc: "" });
   }, [setting]);
   if (!setting) return null;
-  const noun = NEW_NOUN[setting] ?? "";
+  const noun = NEW_NOUN[setting];
   const amount = Number(f.amount);
   const missing = [
     !f.name.trim() && { key: "name", label: "Enter a name", target: "new-entity" },
@@ -1014,64 +1022,54 @@ function LockedArea({ message, children }: { message: string | null; children: R
   );
 }
 
+/** The margin on a record: one typed $/gal value (Yash, 2026-12-22). */
+function MarginInput({ value, onChange }: { value: string; onChange: (v: string) => void }) {
+  return (
+    <InputGroup>
+      <InputGroupInput inputMode="decimal" value={value} placeholder="0.00" aria-label="Margin ($/gal)" onChange={(e) => onChange(cleanMargin(e.target.value))} />
+      <InputGroupAddon align="inline-end">
+        <InputGroupText>$/gal</InputGroupText>
+      </InputGroupAddon>
+    </InputGroup>
+  );
+}
+
 /**
  * MARGIN BY VENDOR (Vendor pricing, Yash 2026-12-16) — the mock's margin
  * table: a Default row every vendor gets, then vendor-specific rows that take
- * named vendors onto their own margins. A row can stack several margins; a
- * vendor sits on one row at most. In the Margins-by-hub table's form.
+ * named vendors onto their own margin, typed in $/gal (2026-12-22). A vendor
+ * sits on one row at most. In the Margins-by-hub table's form.
  */
 function VendorMarginTable({
-  defaults,
+  value,
   rows,
-  options,
-  onDefaults,
+  onValue,
   onRows,
-  onNew,
 }: {
-  defaults: string[];
+  value: string;
   rows: VendorMarginRow[];
-  options: { id: string; name: string }[];
-  onDefaults: (ids: string[]) => void;
+  onValue: (v: string) => void;
   onRows: (rows: VendorMarginRow[]) => void;
-  onNew: () => void;
 }) {
-  const nameOf = (id: string) => options.find((o) => o.id === id)?.name ?? id;
-  const idsOf = (names: string[]) => names.map((n) => options.find((o) => o.name === n)?.id).filter((x): x is string => !!x);
   const patch = (id: string, p: Partial<VendorMarginRow>) => onRows(rows.map((r) => (r.id === id ? { ...r, ...p } : r)));
   /* A VENDOR ON ANOTHER ROW shows ticked and unselectable, not hidden (UX-103). */
   const takenBy = (id: string) => rows.filter((r) => r.id !== id).flatMap((r) => r.vendors);
   const left = defaultVendors(rows).length;
-  const marginNames = options.map((o) => o.name);
-  /* THE SAME PICKER AS TAX SETUP (Yash, 2026-12-16) — the cell names what is
-     picked, the list has All · Selected · Unselected. */
-  const marginCell = (values: string[], onChange: (ids: string[]) => void, label: string) => (
-    <SelectionTabsMultiSelect
-      values={values.map(nameOf)}
-      options={marginNames}
-      placeholder="Select margins"
-      unitLabel="margin"
-      onChange={(next) => onChange(idsOf(next))}
-      aria-label={label}
-    />
+  const marginCell = (v: string, onChange: (v: string) => void, label: string) => (
+    <TableCellInput numeric prefix="$" value={v} placeholder="0.00" onChange={(x) => onChange(cleanMargin(x))} aria-label={label} />
   );
   return (
     <SheetSection
       title="Margin"
       flush
-      action={
-        <Button variant="ghost" size="sm" onClick={onNew}>
-          <Plus />
-          New
-        </Button>
-      }
       /* THE ADD HANGS OFF THE TABLE (FPDS Hanging add), as on every table that grows. */
-      hanging={<HangingAdd label="Add vendor margin" disabled={!left} onClick={() => onRows([...rows, { id: `vm-${Date.now()}`, vendors: [], margins: [] }])} />}
+      hanging={<HangingAdd label="Add vendor margin" disabled={!left} onClick={() => onRows([...rows, { id: `vm-${Date.now()}`, vendors: [], margin: "" }])} />}
     >
       <table className="w-full table-fixed text-sm">
         <thead className="bg-muted text-left text-xs text-muted-foreground">
           <tr>
             <th className="w-2/5 px-3 py-2 text-left font-medium">Vendors</th>
-            <th className="border-l border-border px-3 py-2 text-left font-medium">Margins</th>
+            <th className="border-l border-border px-3 py-2 text-left font-medium">Margin ($/gal)</th>
             <th className="w-11 text-left" aria-label="Remove" />
           </tr>
         </thead>
@@ -1090,7 +1088,7 @@ function VendorMarginTable({
                 />
               </span>
             </td>
-            <td className="relative border-l border-border p-0">{marginCell(defaults, onDefaults, "Default margins")}</td>
+            <td className="relative border-l border-border p-0">{marginCell(value, onValue, "Default margin")}</td>
             <td />
           </tr>
           {rows.map((r, i) => (
@@ -1107,7 +1105,7 @@ function VendorMarginTable({
                   autoFocus={!r.vendors.length && i === rows.length - 1}
                 />
               </td>
-              <td className="relative border-l border-border p-0">{marginCell(r.margins, (margins) => patch(r.id, { margins }), `Margins on row ${i + 1}`)}</td>
+              <td className="relative border-l border-border p-0">{marginCell(r.margin, (margin) => patch(r.id, { margin }), `Margin on row ${i + 1}`)}</td>
               <td className="relative p-0 text-center">
                 <TableRowRemove aria-label={r.vendors.length ? `Remove ${r.vendors.join(", ")}` : `Remove vendor margin ${i + 1}`} onRemove={() => onRows(rows.filter((x) => x.id !== r.id))} />
               </td>

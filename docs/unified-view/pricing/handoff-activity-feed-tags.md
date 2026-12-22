@@ -62,10 +62,10 @@ the artifact is assigned to it.
 | Replaced (list or single value) | `{Artifact}: before → after` | Tax: LA Parish Sales Tax → Federal Excise, TX State Excise |
 | Nothing before | before is **Not set** | Rate type: Not set → OPIS Rack Avg |
 | Artifact value edit | `{name}: before → after` | LA Parish Sales Tax: $0.0050 → $0.0350 |
-| Artifact rename | `Name: before → after` | Name: Contractor Rack Margin → Contractor Margin |
+| Artifact rename | `Name: before → after` | Name: Fuel Surcharge → Fuel Surcharge Fee |
 | Artifact other field | `{name}: {field} before → after` | Lake Charles: hubs Lake Charles hub → Lake Charles hub, Sulphur hub |
 | Activated / Deactivated | `{name}` | OPIS Rack High |
-| Several edits | `{Artifact} {action}: …` joined by ` · ` | Tax assigned: LUST Fee · Fees unassigned: Delivery Fee · Margin updated: Standard Rack Margin → Fleet Contract Margin |
+| Several edits | `{Artifact} {action}: …` joined by ` · ` | Tax assigned: LUST Fee · Fees unassigned: Delivery Fee · Margin updated: $0.15 → $0.18/gal |
 | Configured | `{Artifact} assigned: names` joined by ` · ` | Rate type assigned: OPIS Rack Avg · Market assigned: Houston · Fees assigned: Delivery Fee |
 | Undo | `Undo: ` + the undone change's text | Undo: Market: Beaumont → Beaumont |
 

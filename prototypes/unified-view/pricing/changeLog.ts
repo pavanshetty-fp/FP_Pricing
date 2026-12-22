@@ -52,31 +52,35 @@ export const SETTING_LABEL: Record<Setting, string> = {
 /** Settings priced per gallon carry a value; rate type and market are names. */
 export const HAS_VALUE: Record<Setting, boolean> = { margin: true, fee: true, tax: true, rateType: false, market: false, adder: true };
 /** Settings a row holds several of. */
-export const IS_LIST: Record<Setting, boolean> = { margin: true, fee: true, tax: true, rateType: false, market: false, adder: true };
-const ROW_KEY = { margin: "margins", fee: "fees", tax: "taxes", adder: "adders" } as const;
+export const IS_LIST: Record<Setting, boolean> = { margin: false, fee: true, tax: true, rateType: false, market: false, adder: true };
+const ROW_KEY = { fee: "fees", tax: "taxes", adder: "adders" } as const;
 
 export interface Entity {
   id: string;
   setting: Setting;
   name: string;
-  /** $/gal, for margin, fee, tax and adder. */
+  /** $/gal, for fee, tax and adder. */
   value?: number;
   desc?: string;
-  /** A margin created from a typed value, named by it. */
-  dynamic?: boolean;
 }
 
-const MARGIN_SEED: [string, number, string][] = [
-  ["Standard Rack Margin", 0.15, "Default margin for rack-priced accounts"],
-  ["Fleet Contract Margin", 0.18, "Contracted fleet accounts on the Gulf Coast"],
-  ["Ag Co-op Margin", 0.12, "Agricultural co-operative members"],
-  ["Oilfield Account Margin", 0.22, "Well-service and frac accounts in the Permian"],
-  ["Marine Bunker Margin", 0.26, "Dockside and offshore marine deliveries"],
-  ["Contractor Margin", 0.16, "Construction and aggregates contractors"],
-  ["Municipal Bid Margin", 0.1, "Awarded city and county bids"],
-  ["Freight Recovery Margin", 0.03, "Recovers freight on remote drops"],
-  ["Winter Fleet Margin", 0.21, "Seasonal fleet accounts, Nov–Feb"],
-];
+/* MARGIN IS A TYPED VALUE (Yash, 2026-12-22) — $/gal on the record, not an
+   artifact picked from Pricing setup. Kept as typed; blank is $0.00. */
+const MARGIN_RATES = ["0.15", "0.18", "0.12", "0.22", "0.26", "0.16", "0.1", "0.03", "0.21"];
+/** A typed margin as a number; blank is 0. */
+export const marginValue = (v: string | undefined) => Math.round((Number(v) || 0) * 10000) / 10000;
+/** A typed margin as the record keeps it: "0.180" → "0.18". */
+export const marginOf = (v: string | number | undefined) => String(marginValue(String(v ?? "")));
+/** "0.21" → "$0.21", at the precision typed. */
+export const marginText = (v: string | undefined) => {
+  const n = marginValue(v);
+  return `${n < 0 ? "−" : ""}$${Math.abs(n).toFixed(Math.max(2, (String(n).split(".")[1] ?? "").length))}`;
+};
+/** What a margin input lets through: digits and one point, so never negative. */
+export const cleanMargin = (v: string) => v.replace(/[^0-9.]/g, "").replace(/(\..*)\./g, "$1");
+/** An entity's name; a margin's is its value. */
+const nameFor = (s: Setting, id: string, ents: EntityMap) => (s === "margin" ? marginText(id) : (ents.get(id)?.name ?? id));
+
 const FEE_SEED: [string, number, string][] = [
   ["Environmental Fee", 0.02, "State environmental recovery"],
   ["Delivery Fee", 0.05, "Per-gallon delivery charge"],
@@ -129,7 +133,6 @@ const ent = (setting: Setting, prefix: string) => ([name, value, desc]: [string,
   ({ id: `${prefix}-${slug(name)}`, setting, name, value, desc });
 
 export const ENTITIES: Entity[] = [
-  ...MARGIN_SEED.map(ent("margin", "m")),
   ...FEE_SEED.map(ent("fee", "f")),
   ...TAX_SEED.map(ent("tax", "t")),
   ...ADDER_SEED.map(ent("adder", "a")),
@@ -139,12 +142,6 @@ export const ENTITIES: Entity[] = [
 
 export const money = (n: number, dp = 4) => `${n < 0 ? "−" : ""}$${Math.abs(n).toFixed(dp)}`;
 export const cents = (n: number) => `${n >= 0 ? "+" : "−"}${Math.round(Math.abs(n) * 1000) / 10}¢`;
-/** "$0.40": a dynamic margin's name is its value, at the precision typed. */
-export const dynamicName = (v: number) => {
-  const s = String(Number(v.toFixed(4)));
-  return `$${Number(s).toFixed(Math.max(2, (s.split(".")[1] ?? "").length))}`;
-};
-
 // ---------------------------------------------------------- configuration --
 
 export type AppliedFrom = "shipto" | "customer" | "hub";
@@ -156,7 +153,8 @@ export interface ConfigRow {
   productId: string;
   rateType: string;
   market: string;
-  margins: string[];
+  /** $/gal, as typed. */
+  margin: string;
   fees: string[];
   taxes: string[];
   adders: string[];
@@ -169,7 +167,7 @@ export interface ConfigRow {
   base: number;
   /** VENDOR PRICING (Yash, 2026-12-16) — a 3PL record; absent on first party. */
   channel?: "3pl";
-  /** Vendor pricing only: margins for named vendors. `margins` is the
+  /** Vendor pricing only: margins for named vendors. `margin` is the
    *  default every other vendor gets. */
   vendorMargins?: VendorMarginRow[];
   /** PASS-THROUGH (Vendor pricing, Phase 2) — the vendor's fees and tax billed
@@ -192,7 +190,8 @@ export interface PassThrough {
 export interface VendorMarginRow {
   id: string;
   vendors: string[];
-  margins: string[];
+  /** $/gal, as typed; blank is $0.00. */
+  margin: string;
 }
 
 const MARKET_BY_STATE: Record<string, string[]> = {
@@ -202,19 +201,19 @@ const MARKET_BY_STATE: Record<string, string[]> = {
   NM: ["k-midland"],
   AL: ["k-mobile"],
 };
-const CUSTOMER_MARGIN: Record<string, string> = {
-  onsite: "m-contractor-margin",
-  adamas: "m-oilfield-account-margin",
-  mustang: "m-oilfield-account-margin",
-  gulf: "m-fleet-contract-margin",
-  bayou: "m-contractor-margin",
-  lonestar: "m-standard-rack-margin",
-  pelican: "m-marine-bunker-margin",
-  redriver: "m-contractor-margin",
-  "delta-ag": "m-ag-co-op-margin",
-  permian: "m-oilfield-account-margin",
-  coastal: "m-municipal-bid-margin",
-  natchez: "m-standard-rack-margin",
+const CUSTOMER_MARGIN: Record<string, number> = {
+  onsite: 0.16,
+  adamas: 0.22,
+  mustang: 0.22,
+  gulf: 0.18,
+  bayou: 0.16,
+  lonestar: 0.15,
+  pelican: 0.26,
+  redriver: 0.16,
+  "delta-ag": 0.12,
+  permian: 0.22,
+  coastal: 0.1,
+  natchez: 0.15,
 };
 
 /** The first two ShipTos on Configuration (OnSite): every case lands on them. */
@@ -248,7 +247,7 @@ function seedRows(): ConfigRow[] {
     const extra = own < 4 ? (CONTRACT_PRODUCTS[s.customerId] ?? []).filter((id) => !picks.some((p) => p.id === id)).map((id) => PRODUCTS.find((p) => p.id === id)!).filter(Boolean) : [];
     return [...picks, ...extra].map((p): ConfigRow => {
       const id = `${s.id}~${p.id}`;
-      const margin = CUSTOMER_MARGIN[s.customerId] ?? "m-standard-rack-margin";
+      const margin = CUSTOMER_MARGIN[s.customerId] ?? 0.15;
       return {
         id,
         customerId: s.customerId,
@@ -256,7 +255,7 @@ function seedRows(): ConfigRow[] {
         productId: p.id,
         rateType: setUp(s) ? "r-opis-rack-avg" : `r-${slug(pick(RATE_TYPES.slice(0, 4), `rt${id}`))}`,
         market: setUp(s) ? "k-midland" : pick(MARKET_BY_STATE[st] ?? ["k-houston"], `mk${s.id}`),
-        margins: hash(`fr${s.id}`) > 0.78 ? [margin, "m-freight-recovery-margin"] : [margin],
+        margin: marginOf(hash(`fr${s.id}`) > 0.78 ? margin + 0.03 : margin),
         fees: hash(`fd${id}`) > 0.55 ? ["f-environmental-fee", "f-delivery-fee"] : ["f-environmental-fee"],
         taxes: ["t-federal-excise", `t-${st.toLowerCase()}-state-excise`, ...(st === "LA" ? ["t-la-inspection-fee"] : [])].filter((t) => TAX_SEED.some(([nm]) => `t-${slug(nm)}` === t)),
         adders: s.customerId === "gulf" || s.customerId === "pelican" ? ["a-hurricane-season-surcharge"] : [],
@@ -307,7 +306,7 @@ const OP_ACTION: Record<Operation, Action> = {
   edit: "Updated",
   create: "Added",
 };
-/* A SETUP RECORD'S OWN FIELDS (Yash, 2026-11-18) — a margin, rate type or
+/* A SETUP RECORD'S OWN FIELDS (Yash, 2026-11-18) — a rate type or
    market renamed, re-described, its hubs or address moved, shown on or off
    Today's pricing, or switched off. Every such edit is a change in the
    Activity feed; it reaches the ship-tos that use the record. */
@@ -374,8 +373,6 @@ export interface Edit {
   field?: SetupField;
   from?: string;
   to?: string;
-  /** Edit: a margin's rate for these products only. */
-  products?: string[];
 }
 
 /** Where the change was made. */
@@ -487,6 +484,7 @@ export function readSetting(row: ConfigRow, setting: Setting, ents: EntityMap): 
       value: list.reduce((n, x) => n + (x.value ?? 0), 0),
     };
   }
+  if (setting === "margin") return row.margin === "" ? { text: "None", ids: [], value: 0 } : { text: marginText(row.margin), ids: [marginOf(row.margin)], value: marginValue(row.margin) };
   const id = setting === "rateType" ? row.rateType : row.market;
   if (!id) return { text: "—", ids: [], value: 0 };
   return { text: ents.get(id)?.name ?? "—", ids: [id], value: 0 };
@@ -499,17 +497,6 @@ export const effectivePrice = (row: ConfigRow, ents: EntityMap) =>
   readSetting(row, "tax", ents).value +
   readSetting(row, "adder", ents).value -
   row.discount;
-
-/** The dynamic margin for a value, created if it doesn't exist yet. */
-export function dynamicMargin(value: number, ents: EntityMap): Entity {
-  const v = Math.max(0, Math.round(value * 10000) / 10000);
-  const name = dynamicName(v);
-  const found = [...ents.values()].find((x) => x.setting === "margin" && x.name === name);
-  if (found) return found;
-  const m: Entity = { id: `m-dyn-${slug(name)}`, setting: "margin", name, value: v, dynamic: true, desc: "Created from Configuration" };
-  ents.set(m.id, m);
-  return m;
-}
 
 /** The row after one edit. */
 export function applyEdit(row: ConfigRow, e: Edit): ConfigRow {
@@ -574,9 +561,7 @@ export function project(rows: ConfigRow[], edits: Edit[], ents: EntityMap, befor
       const ent0 = (before ?? ents).get(e.entityIds[0]);
       const ent1 = ents.get(e.entityIds[0]);
       if (!ent0 || !ent1 || ent0.value === ent1.value) continue;
-      for (const row of rowsUsing(rows, e.entityIds[0], e.setting).filter(
-        (r) => !e.products || e.products.includes(r.productId) || e.products.includes(productOf(r.productId).name)
-      )) {
+      for (const row of rowsUsing(rows, e.entityIds[0], e.setting)) {
         lines.push({
           ...lineBase(row, e.setting),
           before: `${ent0.name} · ${money(ent0.value ?? 0)}`,
@@ -658,7 +643,7 @@ export function ordersFor(lines: ImpactLine[], rows: Map<string, ConfigRow>, at:
 }
 
 export function editTitle(e: Edit, ents: EntityMap): string {
-  const names = e.entityIds.map((id) => ents.get(id)?.name ?? id).join(", ");
+  const names = e.entityIds.map((id) => nameFor(e.setting, id, ents)).join(", ");
   const s = SETTING_LABEL[e.setting];
   if (e.field === "name") return `${e.from} renamed to ${e.to}`;
   if (e.field === "active") return `${names} ${e.to === "Inactive" ? "deactivated" : "activated"}`;
@@ -706,7 +691,6 @@ const at = (daysAgo: number, h: number, m = 0) => {
   d.setHours(h, m, 0, 0);
   return d.getTime();
 };
-const marginIds = MARGIN_SEED.map(([n]) => `m-${slug(n)}`);
 
 /** A steady background of everyday changes over the last ~120 days. */
 function backgroundPlans(): Plan[] {
@@ -727,13 +711,12 @@ function backgroundPlans(): Plan[] {
           at: time,
           by,
           source: "shiptoInline",
-          edits: (rows, ents) => {
+          edits: (rows) => {
             // The demo ShipTos carry only their curated cases.
             const row = pick(rows.filter((r) => r.customerId === cust && !DEMO_SHIPTOS.includes(r.shiptoId)), `row${seed}`);
             if (kind === "margin") {
-              const cur = readSetting(row, "margin", ents).value;
-              const m = dynamicMargin(cur + (hash(`dir${seed}`) > 0.4 ? 1 : -1) * pick([0.005, 0.01, 0.02], `a${seed}`), ents);
-              return [{ setting: "margin", operation: "replace", entityIds: [m.id], rowIds: [row.id] }];
+              const to = Math.max(0, marginValue(row.margin) + (hash(`dir${seed}`) > 0.4 ? 1 : -1) * pick([0.005, 0.01, 0.02], `a${seed}`));
+              return [{ setting: "margin", operation: "set", entityIds: [marginOf(to)], rowIds: [row.id] }];
             }
             if (kind === "fee")
               return [
@@ -768,7 +751,7 @@ function backgroundPlans(): Plan[] {
           source: hash(`src${seed}`) > 0.9 ? "import" : "shiptoBulk",
           edits: (rows) => {
             const ids = rowsOf(rows, (r) => custs.includes(r.customerId) && (!cat || catOf(r) === cat) && !DEMO_SHIPTOS.includes(r.shiptoId));
-            const margin: Edit = { setting: "margin", operation: hash(`mo${seed}`) > 0.6 ? "add" : "replace", entityIds: [pick(marginIds, `me${seed}`)], rowIds: ids };
+            const margin: Edit = { setting: "margin", operation: "set", entityIds: [pick(MARGIN_RATES, `me${seed}`)], rowIds: ids };
             const market: Edit = { setting: "market", operation: "set", entityIds: [`k-${slug(pick(SEED_MARKETS, `km${seed}`))}`], rowIds: ids };
             if (kind === "margin") return [margin];
             if (kind === "pair") return [{ setting: "rateType", operation: "set", entityIds: [pick(["r-contract-rack", "r-opis-rack-low"], `pr${seed}`)], rowIds: ids }, market];
@@ -788,9 +771,7 @@ function backgroundPlans(): Plan[] {
       } else {
         // Pricing Setup: an entity's own value.
         // Routine value edits stay off the entities every demo row carries.
-        const id = hash(`sk${seed}`) > 0.75
-          ? pick(["m-municipal-bid-margin", "m-marine-bunker-margin", "m-oilfield-account-margin", "m-ag-co-op-margin"], `se${seed}`)
-          : pick(["f-small-drop-fee", "f-inspection-fee", "f-fuel-surcharge", "t-la-parish-sales-tax", "t-lust-fee", "a-river-access-adder", "a-winter-blend-adder"], `sf${seed}`);
+        const id = pick(["f-small-drop-fee", "f-inspection-fee", "f-fuel-surcharge", "t-la-parish-sales-tax", "t-lust-fee", "a-river-access-adder", "a-winter-blend-adder"], `sf${seed}`);
         out.push({
           at: time,
           by,
@@ -826,7 +807,7 @@ function storyPlans(): Plan[] {
   return [
     // Same weekday last week, for the stat comparison.
     { at: at(7, 9, 5), by: "Priya Nair", source: "shiptoBulk", edits: one("fee", "add", ["f-fuel-surcharge"], cust(["mustang", "bayou", "redriver", "coastal", "lonestar"])) },
-    { at: at(7, 13, 20), by: "Cody McLelland", source: "shiptoInline", edits: one("margin", "add", ["m-freight-recovery-margin"], (r) => cust("bayou")(r).slice(0, 1)) },
+    { at: at(7, 13, 20), by: "Cody McLelland", source: "shiptoInline", edits: one("margin", "set", ["0.19"], (r) => cust("bayou")(r).slice(0, 1)) },
     // ---- Every case, for the demo. Inline ones land on Creole County Road 12 Depot
     // (OnSite), so its ShipTo history shows them all.
     { at: at(40, 9, 10), by: "Yash J", source: "setup", edits: () => [{ setting: "tax", operation: "create", entityIds: ["t-la-parish-sales-tax"], rowIds: [] }] },
@@ -838,14 +819,13 @@ function storyPlans(): Plan[] {
     { at: at(34, 9, 0), by: "Yash J", source: "shiptoInline", edits: one("adder", "add", ["a-river-access-adder"], (r) => demo(r)) },
     { at: at(20, 13, 10), by: "Priya Nair", source: "setup", edits: () => [{ setting: "adder", operation: "edit", entityIds: ["a-river-access-adder"], amount: 0.03, rowIds: [] }] },
     { at: at(12, 15, 40), by: "Marcus Hale", source: "shiptoInline", edits: one("adder", "remove", ["a-river-access-adder"], (r) => demo(r).slice(1, 2)) },
-    { at: at(18, 10, 20), by: "Valarie Rogers", source: "shiptoInline", edits: one("margin", "add", ["m-freight-recovery-margin"], (r) => demo(r).slice(0, 1)) },
-    { at: at(11, 9, 5), by: "Cody McLelland", source: "shiptoInline", edits: one("margin", "remove", ["m-freight-recovery-margin"], (r) => demo(r).slice(0, 1)) },
+    { at: at(18, 10, 20), by: "Valarie Rogers", source: "shiptoInline", edits: one("margin", "set", ["0.2"], (r) => demo(r).slice(0, 1)) },
+    { at: at(11, 9, 5), by: "Cody McLelland", source: "shiptoInline", edits: one("margin", "set", ["0.17"], (r) => demo(r).slice(0, 1)) },
     { at: at(16, 11, 0), by: "Yash J", source: "shiptoInline", edits: one("fee", "replace", ["f-delivery-fee"], (r) => demo(r).slice(1, 2)) },
     { at: at(15, 16, 25), by: "Priya Nair", source: "shiptoInline", edits: one("market", "set", ["k-baton-rouge"], (r) => demo(r).slice(0, 1)) },
     { at: at(14, 8, 30), by: "Marcus Hale", source: "shiptoInline", edits: one("rateType", "set", ["r-contract-rack"], (r) => demo(r).slice(1, 2)) },
-    { at: at(28, 12, 0), by: "Yash J", source: "setup", edits: () => [{ setting: "margin", operation: "create", entityIds: ["m-winter-fleet-margin"], rowIds: [] }] },
     // The second demo ShipTo (Lake Charles FM 1960 Hub): every entity, every action.
-    { at: at(33, 10, 5), by: "Cody McLelland", source: "shiptoInline", edits: one("margin", "replace", ["m-standard-rack-margin"], (r) => demo2(r).slice(0, 1)) },
+    { at: at(33, 10, 5), by: "Cody McLelland", source: "shiptoInline", edits: one("margin", "set", ["0.15"], (r) => demo2(r).slice(0, 1)) },
     { at: at(29, 15, 20), by: "Priya Nair", source: "shiptoInline", edits: one("fee", "add", ["f-small-drop-fee"], (r) => demo2(r).slice(1, 2)) },
     { at: at(24, 9, 0), by: "Valarie Rogers", source: "shiptoInline", edits: one("fee", "remove", ["f-small-drop-fee"], (r) => demo2(r).slice(1, 2)) },
     { at: at(21, 11, 40), by: "Marcus Hale", source: "shiptoInline", edits: one("tax", "add", ["t-lust-fee"], (r) => demo2(r).slice(0, 1)) },
@@ -853,7 +833,7 @@ function storyPlans(): Plan[] {
     { at: at(17, 10, 30), by: "Priya Nair", source: "shiptoInline", edits: one("rateType", "set", ["r-opis-rack-high"], (r) => demo2(r).slice(0, 1)) },
     { at: at(12, 9, 15), by: "Cody McLelland", source: "shiptoInline", edits: one("market", "set", ["k-lake-charles"], (r) => demo2(r).slice(2, 3)) },
     // OnSite's customer pricing: every entity and action, inherited by its ShipTos.
-    { at: at(31, 8, 50), by: "Valarie Rogers", source: "customer", edits: inherit("onsite", "margin", "replace", ["m-contractor-margin"]) },
+    { at: at(31, 8, 50), by: "Valarie Rogers", source: "customer", edits: inherit("onsite", "margin", "set", ["0.17"]) },
     { at: at(27, 13, 30), by: "Priya Nair", source: "customer", edits: inherit("onsite", "fee", "add", ["f-fuel-surcharge"]) },
     { at: at(23, 10, 10), by: "Marcus Hale", source: "customer", edits: inherit("onsite", "fee", "remove", ["f-fuel-surcharge"]) },
     { at: at(20, 9, 30), by: "Yash J", source: "customer", edits: inherit("onsite", "rateType", "set", ["r-opis-rack-avg"]) },
@@ -861,8 +841,7 @@ function storyPlans(): Plan[] {
     { at: at(9, 11, 45), by: "Valarie Rogers", source: "customer", edits: inherit("onsite", "adder", "add", ["a-river-access-adder"]) },
     { at: at(4, 16, 20), by: "Priya Nair", source: "customer", edits: inherit("onsite", "adder", "remove", ["a-river-access-adder"]) },
     { at: at(3, 9, 5), by: "Yash J", source: "customer", edits: inherit("onsite", "tax", "replace", ["t-federal-excise", "t-la-state-excise", "t-lust-fee"]) },
-    // Pricing Setup: Contractor Margin's value, which both demo ShipTos carry.
-    { at: at(6, 14, 15), by: "Valarie Rogers", source: "setup", edits: () => [{ setting: "margin", operation: "edit", entityIds: ["m-contractor-margin"], amount: 0.17, rowIds: [] }] },
+    { at: at(6, 14, 15), by: "Valarie Rogers", source: "customer", edits: inherit("onsite", "margin", "set", ["0.18"]) },
     // Pricing Setup: a fee's value edited, so every entity type has one.
     { at: at(25, 10, 0), by: "Marcus Hale", source: "setup", edits: () => [{ setting: "fee", operation: "edit", entityIds: ["f-weekend-delivery-fee"], amount: 0.045, rowIds: [] }] },
     // Customer pricing: every entity, set once for a customer and inherited.
@@ -871,16 +850,14 @@ function storyPlans(): Plan[] {
     { at: at(8, 11, 15), by: "Cody McLelland", source: "customer", edits: inherit("bayou", "market", "set", ["k-baton-rouge"]) },
     { at: at(6, 9, 50), by: "Marcus Hale", source: "customer", edits: inherit("mustang", "fee", "remove", ["f-delivery-fee"]) },
     // Customer pricing: set once for the customer, reaching every ShipTo of it.
-    { at: at(9, 10, 30), by: "Valarie Rogers", source: "customer", edits: inherit("redriver", "margin", "replace", ["m-contractor-margin"]) },
+    { at: at(9, 10, 30), by: "Valarie Rogers", source: "customer", edits: inherit("redriver", "margin", "set", ["0.18"]) },
     { at: at(5, 14, 5), by: "Priya Nair", source: "customer", edits: inherit("pelican", "fee", "add", ["f-delivery-fee"]) },
     { at: at(1, 9, 40), by: "Marcus Hale", source: "customer", edits: inherit("delta-ag", "rateType", "set", ["r-opis-rack-avg"]) },
     // Pricing Setup: a record's own fields (Yash, 2026-11-18) — renamed,
     // re-described, hubs moved, switched off — each reaching its ship-tos.
-    { at: at(2, 15, 30), by: "Marcus Hale", source: "setup", edits: () => [{ setting: "margin", operation: "edit", entityIds: ["m-contractor-margin"], rowIds: [], field: "name", from: "Contractor Rack Margin", to: "Contractor Margin" }] },
     { at: at(5, 10, 15), by: "Priya Nair", source: "setup", edits: () => [{ setting: "rateType", operation: "edit", entityIds: ["r-opis-rack-avg"], rowIds: [], field: "name", from: "OPIS Average", to: "OPIS Rack Avg" }] },
     { at: at(4, 13, 40), by: "Cody McLelland", source: "setup", edits: () => [{ setting: "market", operation: "edit", entityIds: ["k-lake-charles"], rowIds: [], field: "hubs", from: "Lake Charles hub", to: "Lake Charles hub, Sulphur hub" }] },
     { at: at(1, 16, 5), by: "Valarie Rogers", source: "setup", edits: () => [{ setting: "rateType", operation: "edit", entityIds: ["r-opis-rack-high"], rowIds: [], field: "active", from: "Active", to: "Inactive" }] },
-    { at: at(8, 9, 20), by: "Yash J", source: "setup", edits: () => [{ setting: "margin", operation: "edit", entityIds: ["m-winter-fleet-margin"], rowIds: [], field: "desc", from: "Seasonal fleet accounts", to: "Seasonal fleet accounts, Nov–Feb" }] },
     // Every tag has a sample (Yash, 2026-11-25): a record set up for the first
     // time (Configured), and an artifact switched back on (Activated).
     {
@@ -892,7 +869,7 @@ function storyPlans(): Plan[] {
         return [
           { setting: "rateType", operation: "set", entityIds: ["r-opis-rack-avg"], rowIds: ids, configure: true },
           { setting: "market", operation: "set", entityIds: ["k-houston"], rowIds: ids, configure: true },
-          { setting: "margin", operation: "add", entityIds: ["m-standard-rack-margin"], rowIds: ids, configure: true },
+          { setting: "margin", operation: "set", entityIds: ["0.15"], rowIds: ids, configure: true },
           { setting: "fee", operation: "add", entityIds: ["f-delivery-fee"], rowIds: ids, configure: true },
         ];
       },
@@ -903,7 +880,7 @@ function storyPlans(): Plan[] {
     // A change undone straight after.
     { at: at(3, 15, 10), by: "Valarie Rogers", source: "shiptoBulk", edits: one("market", "set", ["k-beaumont"], cust(["coastal", "gulf", "lonestar"])), undoAfter: 12 },
     // A schedule canceled before it ran.
-    { at: at(4, 11, 0), by: "Marcus Hale", source: "shiptoBulk", edits: one("margin", "replace", ["m-standard-rack-margin"], cust(["lonestar", "adamas", "permian", "mustang"])), status: "canceled", effectiveAt: at(2, 6, 0) },
+    { at: at(4, 11, 0), by: "Marcus Hale", source: "shiptoBulk", edits: one("margin", "set", ["0.15"], cust(["lonestar", "adamas", "permian", "mustang"])), status: "canceled", effectiveAt: at(2, 6, 0) },
     // Last night's scheduled run, partly failed: rate type and market together.
     {
       at: at(2, 16, 45),
@@ -932,7 +909,7 @@ function storyPlans(): Plan[] {
         { setting: "adder", operation: "add", entityIds: ["a-hurricane-season-surcharge"], rowIds: cust("coastal")(r) },
         { setting: "fee", operation: "add", entityIds: ["f-weekend-delivery-fee"], rowIds: cust("bayou")(r) },
         { setting: "tax", operation: "remove", entityIds: ["t-lust-fee"], rowIds: cust("onsite")(r) },
-        { setting: "margin", operation: "replace", entityIds: ["m-contractor-margin"], rowIds: cust("bayou", "gasoline")(r) },
+        { setting: "margin", operation: "set", entityIds: ["0.17"], rowIds: cust("bayou", "gasoline")(r) },
       ],
     },
     { at: at(0, 9, 52), by: "Marcus Hale", source: "import", edits: one("market", "set", ["k-austin"], cust(["lonestar", "adamas", "mustang"])) },
@@ -943,7 +920,7 @@ function storyPlans(): Plan[] {
       edits: (r) => [
         { setting: "tax", operation: "add", entityIds: ["t-lust-fee"], rowIds: cust(["natchez", "delta-ag"], "gasoline")(r) },
         { setting: "fee", operation: "remove", entityIds: ["f-delivery-fee"], rowIds: cust("onsite", "diesel")(r) },
-        { setting: "margin", operation: "replace", entityIds: ["m-fleet-contract-margin"], rowIds: cust("natchez")(r) },
+        { setting: "margin", operation: "set", entityIds: ["0.18"], rowIds: cust("natchez")(r) },
         { setting: "adder", operation: "add", entityIds: ["a-winter-blend-adder"], rowIds: cust("delta-ag")(r) },
       ],
     },
@@ -957,7 +934,7 @@ function storyPlans(): Plan[] {
         { setting: "fee", operation: "add", entityIds: ["f-weekend-delivery-fee"], rowIds: cust("gulf", "gasoline")(r) },
         { setting: "adder", operation: "add", entityIds: ["a-river-access-adder"], rowIds: cust("coastal")(r) },
         { setting: "tax", operation: "add", entityIds: ["t-lust-fee"], rowIds: cust("lonestar", "gasoline")(r) },
-        { setting: "margin", operation: "replace", entityIds: ["m-winter-fleet-margin"], rowIds: cust("mustang")(r) },
+        { setting: "margin", operation: "set", entityIds: ["0.21"], rowIds: cust("mustang")(r) },
       ],
       status: "scheduled",
       effectiveAt: at(-1, 6, 0),
@@ -974,7 +951,7 @@ export interface Seed {
 export function buildSeed(): Seed {
   // Unconfigured rows carry no pricing at all.
   let rows = seedRows().map((r) =>
-    r.configured ? r : { ...r, rateType: "", market: "", margins: [], fees: [], taxes: [], adders: [], discount: 0, applied: "shipto" as const },
+    r.configured ? r : { ...r, rateType: "", market: "", margin: "", fees: [], taxes: [], adders: [], discount: 0, applied: "shipto" as const },
   );
   const ents: EntityMap = new Map(ENTITIES.map((e) => [e.id, { ...e }]));
   /* EVERY CHANGE APPLIES ON THE SPOT AND SUCCEEDS (Yash, 2026-11-17) — no
@@ -1081,7 +1058,7 @@ export function undoProjection(rows: ConfigRow[], rec: ChangeRecord, ents: Entit
     const row = work.get(l.rowId);
     if (!row) continue;
     const s = l.setting;
-    const back: ConfigRow = IS_LIST[s] ? { ...row, [ROW_KEY[s as keyof typeof ROW_KEY]]: l.beforeIds } : { ...row, [s]: l.beforeIds[0] };
+    const back: ConfigRow = IS_LIST[s] ? { ...row, [ROW_KEY[s as keyof typeof ROW_KEY]]: l.beforeIds } : { ...row, [s]: l.beforeIds[0] ?? "" };
     const was = readSetting(row, s, ents);
     const now = readSetting(back, s, ents);
     if (was.text === now.text) continue;
@@ -1152,7 +1129,7 @@ export function revertRows(rows: ConfigRow[], rec: ChangeRecord, rowIds: string[
   for (const l of [...mine.lines].reverse()) {
     const row = work.get(l.rowId);
     if (!row) continue;
-    work.set(row.id, IS_LIST[l.setting] ? { ...row, [ROW_KEY[l.setting as keyof typeof ROW_KEY]]: l.beforeIds } : { ...row, [l.setting]: l.beforeIds[0] });
+    work.set(row.id, IS_LIST[l.setting] ? { ...row, [ROW_KEY[l.setting as keyof typeof ROW_KEY]]: l.beforeIds } : { ...row, [l.setting]: l.beforeIds[0] ?? "" });
   }
   return work;
 }
@@ -1210,14 +1187,16 @@ const partsText = (parts: SummaryPart[]) =>
   parts.map((p) => (typeof p === "string" ? p : p.names.length <= 2 ? p.names.join(", ") : `${p.names[0]} +${p.names.length - 1} more`)).join("");
 
 export function editParts(e: Edit, lines: ImpactLine[], ents: EntityMap): SummaryPart[] {
-  /* WHAT MOVED, BY NAME: a margin made from a typed value reads as a rate
-     ("$0.21/gal"). */
-  const name = (id: string) => {
-    const ent = ents.get(id);
-    return ent ? (ent.dynamic ? `${ent.name}/gal` : ent.name) : id;
-  };
+  /* WHAT MOVED, BY NAME; a margin is its value. */
+  const name = (id: string) => nameFor(e.setting, id, ents);
   const label = ({ margin: "margins", fee: "fees", tax: "taxes", rateType: "rate types", market: "markets", adder: "adders" } as const)[e.setting];
   const list = (ids: string[]): SummaryPart => ({ names: ids.map(name), label });
+  if (e.setting === "margin") {
+    const was = uniq(lines.filter((l) => l.setting === "margin").flatMap((l) => l.beforeIds));
+    const to = `${name(e.entityIds[0])}/gal`;
+    if (e.configure) return [to];
+    return was.length ? [list(was), ` → ${to}`] : [`${NOT_SET} → ${to}`];
+  }
   if (e.field === "name") return [`Name: ${e.from || NOT_SET} → ${e.to || NOT_SET}`];
   if (e.field === "active") return [list(e.entityIds)];
   if (e.field === "desc") return [list(e.entityIds), ": description updated"];

@@ -20,7 +20,7 @@ import { TableCellInput } from "@/components/form-layout/table-cells";
 import { SelectionTabsMultiSelect } from "./SelectionTabsMultiSelect";
 import { CELL, RecordSheet } from "../RecordSheet";
 import { RailRow } from "../SheetCards";
-import { DAY, ENTITIES, NOW, plural } from "./changeLog";
+import { DAY, ENTITIES, NOW, cleanMargin, plural } from "./changeLog";
 import { CountList } from "./CountList";
 import { rateSpan, useFreight } from "./freight";
 import { CUSTOMERS, PRODUCTS, customerOf, productOf, shiptoOf, shiptosOfCustomer, stateOf } from "./seed";
@@ -33,6 +33,7 @@ import {
   COMPARISONS,
   ARTIFACT_KINDS,
   ARTIFACT_KIND_LABEL,
+  contractMargin,
   customArtifact,
   DOC_KINDS,
   FULFILLMENT_LABEL,
@@ -332,8 +333,8 @@ export const FieldBox = ({ children, disabled }: { children: React.ReactNode; di
 );
 
 /**
- * PRICING ARTIFACTS, ONE FIELD EACH (Yash, 2026-12-22) — Margin, Fees, Tax,
- * Adders and Freight. Margin, Fees, Tax and Adders take several artifacts from
+ * PRICING ARTIFACTS, ONE FIELD EACH (Yash, 2026-12-22) — Fees, Tax,
+ * Adders and Freight. Fees, Tax and Adders take several artifacts from
  * Pricing setup, or one custom value; Freight takes one program or a custom
  * value. Custom value is pinned under the list; its $/gal is typed beside the
  * field. Values stand at the right edge; a freight's rate range under its name.
@@ -344,7 +345,7 @@ function useArtifactOptions(kind: ArtifactKind) {
     () =>
       kind === "freight"
         ? fr.freights.filter((f) => f.active).map((f) => ({ id: f.id, kind, name: f.name, value: null }))
-        : ENTITIES.filter((e) => e.setting === kind && !e.dynamic).map((e) => ({ id: e.id, kind, name: e.name, value: e.value ?? 0 })),
+        : ENTITIES.filter((e) => e.setting === kind).map((e) => ({ id: e.id, kind, name: e.name, value: e.value ?? 0 })),
     [kind, fr.freights]
   );
 }
@@ -407,12 +408,11 @@ function ArtifactField({ kind, value, onChange }: { kind: ArtifactKind; value: P
   );
 }
 
-/** The artifact fields — Margin moves into the product table when rates are per product. */
+/** The artifact fields — Margin is typed, with the price or in the product table. */
 function ArtifactFields({ t, patch }: { t: Terms; patch: (p: Partial<Terms>) => void }) {
-  const kinds = ARTIFACT_KINDS.filter((k) => !(t.split && k === "margin"));
   return (
     <div className="grid grid-cols-2 gap-x-6 gap-y-5">
-      {kinds.map((k) => (
+      {ARTIFACT_KINDS.map((k) => (
         <SheetField key={k} label={k === "freight" ? withInfo("Freight", INFO.freight) : ARTIFACT_KIND_LABEL[k]}>
           <ArtifactField kind={k} value={t.artifacts.filter((a) => a.kind === k)} onChange={(next) => patch({ artifacts: [...t.artifacts.filter((x) => x.kind !== k), ...next] })} />
         </SheetField>
@@ -421,42 +421,9 @@ function ArtifactFields({ t, patch }: { t: Terms; patch: (p: Partial<Terms>) => 
   );
 }
 
-/** A product's margins in the table, then their $/gal together (typed when custom). */
-function MarginCells({ value, onChange, name }: { value: PriceArtifact[]; onChange: (a: PriceArtifact[]) => void; name: string }) {
-  const [justPicked, setJustPicked] = React.useState(false);
-  const custom = value.find((a) => a.custom);
-  return (
-    <>
-      <td className="relative p-0">
-        <ArtifactPicker
-          kind="margin"
-          value={value}
-          about={`${name} margin`}
-          onChange={(next) => {
-            setJustPicked(!!next[0]?.custom && !custom);
-            onChange(next);
-          }}
-        />
-      </td>
-      <td className="relative p-0">
-        {custom ? (
-          <TableCellInput
-            key={`custom-${justPicked}`}
-            autoFocus={justPicked}
-            numeric
-            prefix="$"
-            value={custom.value ? String(custom.value) : ""}
-            placeholder="0.0000"
-            aria-label={`${name} custom margin`}
-            onChange={(v) => onChange([{ ...custom, value: Number(v.replace(/,/g, "")) || 0 }])}
-          />
-        ) : (
-          <span className="block px-3 text-right text-sm tabular-nums text-muted-foreground">{value.length ? money4(value.reduce((n, a) => n + (a.value ?? 0), 0)) : "—"}</span>
-        )}
-      </td>
-    </>
-  );
-}
+/** The typed margin among a contract's charges, $/gal; 0 keeps none. */
+const marginIn = (a: PriceArtifact[] | undefined) => (a ?? []).find((x) => x.kind === "margin")?.value ?? 0;
+const marginAs = (v: number): PriceArtifact[] => (v > 0 ? [contractMargin(v)] : []);
 
 /** A table header with its ⓘ. */
 const InfoTH = ({ label, text }: { label: string; text: string }) => (
@@ -487,7 +454,6 @@ function ProductRatesTable({ t, patch, productIds }: { t: Terms; patch: (p: Part
         {askPrice && <col style={{ width: CELL.number + 20 }} />}
         <col style={{ width: CELL.number + 10 }} />
         <col style={{ width: CELL.number + 40 }} />
-        <col style={{ width: CELL.name + 30 }} />
         <col style={{ width: CELL.number + 10 }} />
       </colgroup>
       <thead>
@@ -497,7 +463,6 @@ function ProductRatesTable({ t, patch, productIds }: { t: Terms; patch: (p: Part
           {askPrice && <th className={TH}>Contract price</th>}
           <th className={TH}>Gallons</th>
           <InfoTH label="Opening delivered" text={INFO.opening} />
-          <th className={TH}>Margin</th>
           <th className={TH}>Margin ($/gal)</th>
         </tr>
       </thead>
@@ -526,7 +491,9 @@ function ProductRatesTable({ t, patch, productIds }: { t: Terms; patch: (p: Part
               <td className="relative p-0">
                 <TableCellInput numeric value={r.opening ? String(r.opening) : ""} placeholder="0" aria-label={`${name} opening delivered`} onChange={(v) => set(id, { opening: num(v) })} />
               </td>
-              <MarginCells name={name} value={(r.artifacts ?? []).filter((a) => a.kind === "margin")} onChange={(artifacts) => set(id, { artifacts })} />
+              <td className="relative p-0">
+                <TableCellInput numeric prefix="$" value={marginIn(r.artifacts) ? String(marginIn(r.artifacts)) : ""} placeholder="0.0000" aria-label={`${name} margin`} onChange={(v) => set(id, { artifacts: marginAs(num(cleanMargin(v))) })} />
+              </td>
             </tr>
           );
         })}
@@ -535,7 +502,7 @@ function ProductRatesTable({ t, patch, productIds }: { t: Terms; patch: (p: Part
   );
 }
 /** The product table's columns, for the sheet's width. */
-const ratesCols = (t: Terms) => [CELL.name, ...(t.basis === "index" ? [CELL.number + 30] : []), ...(t.basis === "firm" || t.comparison !== "none" ? [CELL.number + 20] : []), CELL.number + 10, CELL.number + 40, CELL.name + 30, CELL.number + 10];
+const ratesCols = (t: Terms) => [CELL.name, ...(t.basis === "index" ? [CELL.number + 30] : []), ...(t.basis === "firm" || t.comparison !== "none" ? [CELL.number + 20] : []), CELL.number + 10, CELL.number + 40, CELL.number + 10];
 
 /**
  * THE PRICE, AS THE MOCK ORDERS IT (Yash, 2026-12-22): the basis and, when
@@ -604,6 +571,9 @@ function PriceFields({ t, patch, productIds }: { t: Terms; patch: (p: Partial<Te
           </SheetField>
           <SheetField label={withInfo("Opening delivered", INFO.opening)}>
             <NumField value={t.opening} unit="gal" label="Opening delivered" onChange={(opening) => patch({ opening })} />
+          </SheetField>
+          <SheetField label="Margin">
+            <NumField value={marginIn(t.artifacts)} unit="$/gal" label="Margin" onChange={(v) => patch({ artifacts: [...marginAs(Math.max(0, v)), ...t.artifacts.filter((a) => a.kind !== "margin")] })} />
           </SheetField>
         </div>
       )}
@@ -678,7 +648,6 @@ const termsMissing = (t: Terms, idPrefix: string) => {
     !t.split && t.opening > t.gallons && { key: "open", label: "Opening delivered within the gallons", target: at },
     t.split && t.productTerms.some((p) => (askPrice && !(p.price > 0)) || !(p.gallons > 0)) && { key: "rates", label: askPrice ? "Enter a price and gallons for each product" : "Enter gallons for each product", target: `${idPrefix}-rates` },
     t.split && t.productTerms.some((p) => (p.opening ?? 0) > p.gallons) && { key: "open", label: "Opening delivered within each product's gallons", target: `${idPrefix}-rates` },
-    t.split && t.productTerms.some((p) => customMissing(p.artifacts)) && { key: "cmargin", label: "Enter each custom margin", target: `${idPrefix}-rates` },
     customMissing(t.artifacts) && { key: "custom", label: "Enter the custom value", target: `${idPrefix}-artifacts` },
     t.overage === "set" && !(t.overagePrice > 0) && { key: "ovp", label: "Enter an overage price", target: `${idPrefix}-limits` },
     t.appliesTo === "shiptos" && !t.shiptoIds.length && { key: "sts", label: "Select ship-tos", target: `${idPrefix}-places` },

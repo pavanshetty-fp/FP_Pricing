@@ -65,6 +65,7 @@ import {
   STATUS_ORDER,
   STEP_LABEL,
   applyUpdate,
+  artifactsOf,
   assetOf,
   reachOf,
   assetsOfCustomer,
@@ -782,12 +783,12 @@ function ContractSheet({ id, tab, picked, onClose, onAct }: { id: string; tab?: 
   const entries: TimelineEntry[] = c.audit.map((a) => ({ at: new Date(a.at).toISOString(), by: a.by, changes: [a.change] }));
   const view = (t: string, p: string[] = []) => setApply({ tab: t, picked: p, n: Date.now() });
 
-  /* Shared artifacts, and each product's own margin when split. */
+  /* The margin is typed, not an artifact: its own line, by product when split. */
   const artVal = (a: { value: number | null }) => (a.value === null ? "By program" : `${money4(a.value)}/gal`);
   const artRows = [
-    ...(c.split ? c.productTerms.flatMap((p) => (p.artifacts ?? []).map((a) => ({ label: `${productOf(p.productId).name} · ${a.name}`, value: artVal(a) }))) : []),
-    ...c.artifacts.map((a) => ({ label: a.name, value: artVal(a) })),
+    ...c.artifacts.filter((a) => a.kind !== "margin").map((a) => ({ label: a.name, value: artVal(a) })),
   ];
+  const marginOn = (productId: string) => `${money4(artifactsOf(c, productId).find((a) => a.kind === "margin")?.value ?? 0)}/gal`;
   return (
     <RecordSheet
       size="full"
@@ -883,6 +884,7 @@ function ContractSheet({ id, tab, picked, onClose, onAct }: { id: string; tab?: 
                 </>
               )}
               {(c.basis === "firm" || c.comparison !== "none") && <RailRow label="Contract price" value={c.split ? "By product" : `${money4(c.price)}/gal`} />}
+              <RailRow label="Margin" value={c.split ? "By product" : marginOn(c.productIds[0])} breakdown={c.split ? c.productIds.map((id) => ({ label: productOf(id).name, value: marginOn(id) })) : undefined} />
               <RailRow
                 label="Pricing artifacts"
                 value={artRows.length ? plural(artRows.length, "artifact") : "None"}

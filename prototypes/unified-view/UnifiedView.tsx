@@ -52,7 +52,6 @@ import {
   Bell,
   Mail,
   PauseCircle,
-  Percent,
   Receipt,
   Activity,
   Route,
@@ -72,7 +71,7 @@ import { CustomerShiptoDashboard } from "./pricing/CustomerShiptoDashboard";
 import { OrderTraceScreen } from "./pricing/OrderTraceScreen";
 import { CustomerPricingScreen, ShiptoPricingScreen } from "./pricing/ConfigScreens";
 import { BulkRulesScreen, BulkTemplatesScreen } from "./pricing/BulkRulesScreen";
-import { MarginSetupScreen, MarketSetupScreen, RateTypeSetupScreen } from "./pricing/SetupScreens";
+import { MarketSetupScreen, RateTypeSetupScreen } from "./pricing/SetupScreens";
 import { ContractsScreen } from "./pricing/ContractScreens";
 import { BlockedOrdersScreen, ContractSettingsScreen, DeliveryBalancesScreen, SelectionRulesScreen } from "./pricing/ContractPages";
 import { NoticeHoldsScreen, NoticeRecipientsScreen, NoticeRulesScreen, NoticeTemplatesScreen, NoticesDashboardScreen, SentNoticesScreen } from "./pricing/NoticeScreens";
@@ -332,7 +331,6 @@ const SUB_NAV: Record<string, NavGroup[]> = {
         /* BULK RULES LIVE IN PRICING SETUP, FIRST (Yash, 2026-11-27) — was
            Pricing configuration; at the top of the list. */
         { key: "pricing-setup-bulk-rules", label: "Bulk rules", icon: <Workflow /> },
-        { key: "pricing-setup-margin", label: "Margin", icon: <Percent /> },
         { key: "pricing-setup-fee", label: "Fee", icon: <Receipt /> },
         {
           key: "pricing-setup-tax",
@@ -1068,8 +1066,6 @@ const [archiveVersion, setArchiveVersion] = React.useState<"v1" | "v2">("v1");
         return <RateTypeSetupScreen />;
       case "pricing-setup-market":
         return <MarketSetupScreen />;
-      case "pricing-setup-margin":
-        return <MarginSetupScreen />;
       case "pricing-setup-fee":
         return <FeeSetupScreen />;
       case "pricing-setup-tax":

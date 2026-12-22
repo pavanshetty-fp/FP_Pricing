@@ -1046,7 +1046,7 @@ function ComponentSection({ d, patch, taxes }: { d: Tax; patch: Patch; taxes: Ta
                   />
                 ) : c.component ? (
                   <span className="flex h-11 items-center px-3 text-sm text-muted-foreground">
-                    {c.component === "fees" ? "All applicable fees" : c.component === "margin" ? "All applicable margins" : "Not applicable"}
+                    {c.component === "fees" ? "All applicable fees" : "Not applicable"}
                   </span>
                 ) : (
                   /* ONE VALUE — waits for its component; Other taxes opens it. */

@@ -59,14 +59,14 @@ export const comparisonLabel = (k: Comparison, benchmark: string) =>
   k === "none" ? "No comparison" : `${k === "higher" ? "Higher" : "Lower"} of contract and ${benchmark || "index"}`;
 
 /**
- * PRICING ARTIFACTS (Yash, 2026-12-22) — margin, fees, tax, adders and
- * freight from Pricing setup, each its own field, each with a custom value
+ * PRICING ARTIFACTS (Yash, 2026-12-22) — fees, tax, adders and freight from
+ * Pricing setup (a margin is typed, and kept beside them), each its own field, each with a custom value
  * typed in its list; charged on top of the fuel price. Kept as picked: name
  * and $/gal as they stood. Split terms give each product its own margin; the
  * rest stay shared.
  */
 export type ArtifactKind = "margin" | "fee" | "tax" | "adder" | "freight";
-export const ARTIFACT_KINDS: ArtifactKind[] = ["margin", "fee", "tax", "adder", "freight"];
+export const ARTIFACT_KINDS: ArtifactKind[] = ["fee", "tax", "adder", "freight"];
 /** Pricing setup's own names for them. */
 export const ARTIFACT_KIND_LABEL: Record<ArtifactKind, string> = { margin: "Margin", fee: "Fees", tax: "Tax", adder: "Adders", freight: "Freight" };
 export interface PriceArtifact {
@@ -79,6 +79,8 @@ export interface PriceArtifact {
   custom?: boolean;
 }
 export const customArtifact = (kind: ArtifactKind, value: number): PriceArtifact => ({ id: `custom-${kind}`, kind, name: `Custom ${ARTIFACT_KIND_LABEL[kind].toLowerCase()}`, value, custom: true });
+/** A contract's margin: one typed $/gal value (Yash, 2026-12-22), never picked. */
+export const contractMargin = (value: number): PriceArtifact => ({ id: "margin", kind: "margin", name: "Margin", value });
 export const artifactsPerGal = (a: PriceArtifact[] | undefined) => (a ?? []).reduce((n, x) => n + (x.value ?? 0), 0);
 export const artifactText = (a: PriceArtifact) => (a.value === null ? `${a.name} · by program` : `${a.name} · ${money4(a.value)}`);
 
@@ -900,7 +902,7 @@ function seed() {
     contract(1005, { customerId: "mustang", productIds: ["ddt"], price: 2.835, gallons: 45000, start: "2027-01-01", end: "2027-06-30", made: "2026-12-08", kind: "renewal", followsId: "ct1004", appliesTo: "shiptos", shiptoIds: mustangSts }),
     contract(1006, {
       customerId: "houma", productIds: ["mgo"], price: 3.12, gallons: 80000, start: "2026-10-01", end: "2027-09-30", made: "2026-09-22", overage: "set", overagePrice: 3.29,
-      monthlyLimit: 12000, rollover: true, artifacts: [art("Fleet Contract Margin"), art("Delivery Fee"), art("LA State Excise")], payment: { type: "deferred", down: 0, installments: 1, firstDue: null },
+      monthlyLimit: 12000, rollover: true, artifacts: [contractMargin(0.18), art("Delivery Fee"), art("LA State Excise")], payment: { type: "deferred", down: 0, installments: 1, firstDue: null },
     }),
     contract(1007, { customerId: "magnolia", productIds: ["b20"], price: 3.04, gallons: 20000, start: "2026-08-15", end: "2027-02-28", made: "2026-08-10", overage: "set", overagePrice: 3.19 }),
     contract(1008, { customerId: "magnolia", productIds: ["b20"], price: 3.085, gallons: 20000, start: "2026-08-15", end: "2027-02-28", made: "2026-11-02", overage: "set", overagePrice: 3.19, kind: "volume", followsId: "ct1007" }),
@@ -914,14 +916,14 @@ function seed() {
       split: true, opening: 1500,
       artifacts: [art("Environmental Fee")],
       productTerms: [
-        { productId: "u87", price: 2.71, gallons: 20000, opening: 1500, artifacts: [art("Standard Rack Margin")] },
-        { productId: "m89", price: 2.86, gallons: 10000, artifacts: [art("Fleet Contract Margin")] },
+        { productId: "u87", price: 2.71, gallons: 20000, opening: 1500, artifacts: [contractMargin(0.15)] },
+        { productId: "m89", price: 2.86, gallons: 10000, artifacts: [contractMargin(0.18)] },
       ],
     }),
     contract(1012, { customerId: "san-jacinto", productIds: ["ulsd"], price: 2.86, gallons: 35000, start: "2027-02-01", end: "2027-07-31", made: "2026-12-15", documents: [] }),
     contract(1013, {
       customerId: "gulf-south", productIds: ["ulsd"], price: 2.79, gallons: 45000, start: "2026-11-01", end: "2027-04-30", made: "2026-10-20",
-      basis: "index", benchmark: "OPIS Low", adjustment: -0.05, comparison: "lower", artifacts: [customArtifact("margin", 0.03), art("Delivery Fee")],
+      basis: "index", benchmark: "OPIS Low", adjustment: -0.05, comparison: "lower", artifacts: [contractMargin(0.03), art("Delivery Fee")],
     }),
     contract(1014, { customerId: "hill-country", productIds: ["dct"], price: 2.83, gallons: 48000, start: "2026-10-01", end: "2027-03-31", made: "2026-09-25", monthlyLimit: 8000, market: "Houston" }),
   ];
@@ -934,19 +936,19 @@ function seed() {
   const adamasAssets = assets.filter((a) => a.customerId === "adamas").slice(0, 6);
   contracts.push(
     contract(1015, { customerId: "onsite", productIds: ["ulsd", "ddt"], price: 2.93, gallons: 30000, start: "2026-12-18", end: "2027-04-30", made: "2026-12-18", kind: "volume", followsId: "ct1002" }),
-    contract(1016, { customerId: "onsite", productIds: ["dcb"], price: 2.965, gallons: 36000, start: "2026-10-01", end: "2027-03-31", made: "2026-09-18", overage: "set", overagePrice: 3.08, artifacts: [art("Standard Rack Margin"), art("Delivery Fee")] }),
+    contract(1016, { customerId: "onsite", productIds: ["dcb"], price: 2.965, gallons: 36000, start: "2026-10-01", end: "2027-03-31", made: "2026-09-18", overage: "set", overagePrice: 3.08, artifacts: [contractMargin(0.15), art("Delivery Fee")] }),
     contract(1017, { customerId: "onsite", productIds: ["kero"], price: 3.24, gallons: 15000, start: "2026-11-01", end: "2027-03-31", made: "2026-10-22", appliesTo: "assets", assetIds: onsiteAssets.map((a) => a.id), monthlyLimit: 5000 }),
     contract(1018, { customerId: "onsite", productIds: ["def"], price: 2.38, gallons: 24000, start: "2026-09-15", end: "2027-09-14", made: "2026-09-08", appliesTo: "shiptos", shiptoIds: onsiteSts.slice(0, 3), basis: "index", benchmark: "OPIS Average", adjustment: -0.03 }),
     contract(1019, { customerId: "onsite", productIds: ["ulsd", "ddt"], price: 2.71, gallons: 40000, start: "2026-03-01", end: "2026-08-31", made: "2026-02-19" }),
     contract(1020, { customerId: "onsite", productIds: ["ulsd", "ddt"], price: 2.88, gallons: 65000, start: "2027-05-01", end: "2027-10-31", made: "2026-12-16", kind: "renewal", followsId: "ct1001", documents: [] }),
     contract(1021, { customerId: "adamas", productIds: ["u87"], price: 2.665, gallons: 50000, start: "2027-01-01", end: "2027-06-30", made: "2026-12-11", kind: "renewal", followsId: "ct1003", overage: "set", overagePrice: 2.79 }),
-    contract(1022, { customerId: "adamas", productIds: ["dct"], price: 2.82, gallons: 60000, start: "2026-09-01", end: "2027-02-28", made: "2026-08-21", basis: "index", benchmark: "OPIS Low", adjustment: -0.04, artifacts: [art("Oilfield Account Margin"), art("Fuel Surcharge")] }),
+    contract(1022, { customerId: "adamas", productIds: ["dct"], price: 2.82, gallons: 60000, start: "2026-09-01", end: "2027-02-28", made: "2026-08-21", basis: "index", benchmark: "OPIS Low", adjustment: -0.04, artifacts: [contractMargin(0.22), art("Fuel Surcharge")] }),
     contract(1023, { customerId: "adamas", productIds: ["dct"], price: 2.875, gallons: 25000, start: "2026-12-15", end: "2027-03-31", made: "2026-12-15", kind: "volume", followsId: "ct1022" }),
     contract(1024, {
       customerId: "adamas", productIds: ["m89", "p93"], price: 2.94, gallons: 28000, start: "2026-10-15", end: "2027-04-14", made: "2026-10-06", appliesTo: "shiptos", shiptoIds: adamasSts, split: true,
       productTerms: [
-        { productId: "m89", price: 2.84, gallons: 16000, artifacts: [art("Fleet Contract Margin")] },
-        { productId: "p93", price: 3.02, gallons: 12000, artifacts: [art("Oilfield Account Margin")] },
+        { productId: "m89", price: 2.84, gallons: 16000, artifacts: [contractMargin(0.18)] },
+        { productId: "p93", price: 3.02, gallons: 12000, artifacts: [contractMargin(0.22)] },
       ],
     }),
     contract(1025, { customerId: "adamas", productIds: ["ddt"], price: 2.77, gallons: 32000, start: "2026-08-01", end: "2027-01-31", made: "2026-07-24", appliesTo: "assets", assetIds: adamasAssets.map((a) => a.id) }),

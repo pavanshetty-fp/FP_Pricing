@@ -1,707 +1,498 @@
 # PRD: Contract Management (Phase 1)
 
-**Owner:** Pricing team · **Area:** Pricing · **Status:** Draft · **Feature flag:** `pricing-contracts` (depends on `pricing-module`)
+**Owner:** Yash · **Area:** Pricing · **Status:** Draft for review, 2026-12-22 · **Feature flag:** `pricing-contracts` (depends on `pricing-module`)
+**Mock:** https://fp-mockups.vercel.app/m/pricing-unified-view/v32 (Pricing › Contracts)
 
 ---
 
 ## 1. Problem
 
-FleetPanda operators today track fuel contracts outside the platform — in spreadsheets, CRM notes, or memory — which means dispatch staff cannot see remaining gallons when creating orders, pricing is applied from an exhausted contract without anyone noticing, and there is no audit trail of amendments. When a contract runs out mid-delivery, the order either gets blocked without explanation or is priced incorrectly. Operators have to call the customer or look up an email thread to find the terms.
+Customers agree to buy a set number of gallons at an agreed price between two dates, and today those contracts live in spreadsheets, notes or another system. Dispatchers can't see how many gallons are left, orders keep using a contract price after the gallons are gone, and nobody can prove which delivery used which contract.
 
-Raised by multiple prospects and customers: **Dennis K. Burke** (HubSpot, Nov 2026 — shared vs product-specific contract rates, FIFO allocation across sequential contracts, one contract for multiple locations), **Sapp Brothers** (Avoma, Mar 2026 — contract-to-cash flow for home heat annual contracts), **Mountain View** (Avoma/ClickUp — differential pricing across products on a single contract, remaining volume visible to dispatcher before order creation), **Delta Fuel Company** (Avoma, Mar 2026 — amendment audit trail, monthly/weekly/daily allocation thresholds). COS-Intel FAQ also confirms this is an active roadmap item (ClickUp `86ex4d5m1`, `z97h2mpm7r`, `z97h2mq3xv`).
+**Raised by**
 
----
+| Customer | What they need | Call |
+|---|---|---|
+| Mountain View | Fuel contracts with a price per product off one quoted price; propane at one set price | [Pricing Discovery, Dec 16, 2026](https://app.avoma.com/meetings/f1c6a324-4195-40f3-90f9-7d3c538e38a6) |
+| Dennis K. Burke | One rate or a rate per product; the first contract runs out, then the next takes over, splitting a delivery between them | [Check In, Nov 12, 2026](https://app.avoma.com/meetings/1940c686-9114-42f4-ab34-571ec9f3fea8) |
+| Horizon Resources | Monthly gallons over several months, tracked as they are delivered | [Pricing Weekly, Aug 19, 2026](https://app.avoma.com/meetings/91697205-3f83-4fc5-99aa-7214946575ae) |
+| Agriland FS | Contracted, delivered and remaining gallons with alerts; gallons go down as deliveries close; a renewal is a new contract | [Contract Pricing, Jul 22, 2026](https://app.avoma.com/meetings/5f438aae-4e5e-46cd-af7a-b64d239df694) · [Pricing Module, May 21, 2026](https://app.avoma.com/meetings/513b515d-13cf-413a-8636-31f33ab21f65) |
+| Coastal Energy | Preset gallons and price for a period, with a stop when they run out | [Intro, May 14, 2026](https://app.avoma.com/meetings/c6f3c811-06a8-4352-9bd3-79a453ced7e2) |
+| Sapp Bros | Home heat prepayments and annual contracts | [Follow Up, Mar 3, 2026](https://app.avoma.com/meetings/da5646b1-8bce-4e0a-bfe5-f57ce8c83934) |
+
+**Existing tickets:** ClickUp `z97h2mpm7r` (contracted volume tracking, split across two prices) and `z97h2mq8bu` (remaining volume on order creation, preset to mobile).
 
 ## 2. Goal
 
-Give the pricing team a single place to create, track and amend customer fuel contracts so that every new order is priced from the correct contract automatically, dispatchers can see remaining allocation before creating an order, and every change to a contract terms is fully auditable.
-
----
+Give the pricing team one place to create, track and change customer fuel contracts, so every covered order is priced from the right contract and every gallon and every change can be audited.
 
 ## 3. Scope
 
 **In scope (Phase 1)**
-- Create, view and manage fuel contracts (one or more products, one price for all products or split per product)
-- Contract lifecycle: Upcoming → Active → Exhausted / Expired / Terminated
-- Track delivered gallons and reserved (open-order) gallons against contract allocation
-- Overage rule: block new orders when allocation is exhausted, or allow with separate overage handling
-- Monthly gallon cap and rollover option
-- Contract update process (Propose → Internal review → Customer acknowledgement → Apply)
-- Renew contract (creates a new contract pre-populated from the current one)
-- Additional volume contract (creates a parallel new contract pre-populated from the current one)
-- Contract selection rules: IF/THEN rules specifying which contract to use on new orders
-- Alerts: allocation running low (configurable %), allocation exhausted, update pending
-- Delivery balances printout (per contract / location / product)
-- Payments & billing reference tracking (payment schedule, record reference payments)
-- Updates & version history tab
+- Create, renew, add volume to, change, terminate and delete contracts
+- Firm and index-linked prices, shared or per product
+- One contract used at a time, with a delivery split across two when one runs out
+- Overage, monthly limit, rollover and low-allocation alerts
+- An allocation ledger per contract, for audit and reconciliation against invoices
+- Blocked orders, Delivery balances, Selection rules and Settings pages
+- Contract price first in Pricing configuration and on orders
+- Payment schedule and reference payments (records only)
+- History and Activity feed logging
 
 **Out of scope (Phase 1)**
-- Automatic ERP/billing posting from contract payments
-- Wholesale tank / rack sales drawing against the same contract as delivered gallons (Dennis K. Burke Phase 2)
-- ~~FIFO allocation across sequential contracts~~ — moved into Phase 1 by Q2 (one contract at a time)
-- Mobile/PandaBox preset volume enforcement at the pump (ClickUp `z97h2mq3xv`, Phase 2)
-- ~~Splitting a single delivery at the contract boundary~~ — in Phase 1, needed by Q2 (ClickUp `z97h2mpm7r`)
-- DocuSign / contract document generation
-- Index-linked or cost-plus price basis calculation engine (fields exist; calculation is out of scope)
-
----
+- Supplier (buy-side) contracts and minimum take
+- Wholesale tank and rack sales drawing on a contract
+- Stopping the pump at the remaining gallons (PandaBox preset)
+- Collecting payments or posting them to the ERP
+- Creating or e-signing contract documents
+- One contract shared by several customer accounts
+- Bulk import of contracts, and syncing contracts from an ERP
 
 ## 4. Placement in the existing flow
 
-**Current Pricing Desk section order:**
-Pricing Setup · Today's Pricing · Price Notices
+**Current Pricing menu:** Dashboard · Order well · Pricing configuration · Pricing setup · Change log · Today's pricing · Hub-based pricing · Order pricing insights · Price notices
 
-**New order:**
-Pricing Setup · Today's Pricing · Price Notices · **Contract Management** · Order Pricing Insights · Change Log
+**New:** Dashboard · Order well · Pricing configuration · Pricing setup · **Contracts** · Change log · Today's pricing · Hub-based pricing · Order pricing insights · Price notices
 
-**Rationale:** Contracts sit after Price Notices (which covers broadcast pricing) because they are customer-specific agreed terms — a narrower scope. Order Pricing Insights and the Change Log sit after because they consume what contracts produce (order pricing outcomes and audit history).
+**Contracts submenu:** Contracts · Blocked orders · Delivery balances · Selection rules · Settings
 
-**Supporting placements:**
-- Customer record: "Contracts" card in the right rail showing count of active contracts (links to list filtered to that customer)
-- ShipTo record: same card, filtered to that ShipTo
-- Order creation: remaining allocation shown when a contract is matched; blocked order shows the reason and links to the contract
-- Order detail: "Applied contract" field on the pricing breakdown
+**Why here:** it groups with the pages where prices are set, before the ones that report on them. It follows Pricing setup because a contract uses what setup defines (fees, taxes, adders, freight). The submenu runs from daily work to one-time setup.
 
----
+**Supporting placements**
+
+| Where | What shows | In the mock |
+|---|---|---|
+| Pricing configuration, Applied pricing | **Contract** tag with the contract's code | Yes |
+| Ship-to pricing sheet | Contract price as the base; rate type and market locked; View contract | Yes |
+| Order, Billing details | **Contract** or **Configuration** under each product | Yes |
+| Order creation (order form) | Matching contract, available gallons, and overage or blocked result | No, needs design |
+| Customer and ship-to records | Contracts card with the count of active contracts | No, needs design |
+| Activity feed | Contract changes and their impact | No, uses the existing feed |
 
 ## 5. UX
 
-### 5.1 List page — Contract Management
+### 5.1 Contracts list
 
-**Page title:** Contract Management · **Subtitle:** Fuel contracts
+**Above the table**
+- Three figures, each filters the list: **Active contracts**, **Near exhaustion** (active and past its Alert at %, or exhausted), **Pending updates**.
+- An alert banner for exhausted contracts, blocked orders, low allocation and waiting updates, with Snooze and Dismiss.
 
-**Header bar (left to right):**
-- Delivery balances (link → `/pricing-contracts/balances`)
-- Contract priority (dropdown: Ending soonest / Oldest first / Smallest balance / Largest balance / Lowest price) — sets the global default sort; also the THEN-rank default in selection rules
-- Contract selection rules (button → panel/dialog)
-- Update process (button → panel/dialog)
-- New contract (primary CTA → dialog)
+**Views:** table (default) and board. Board lanes are the six statuses. Cards can't be dragged, because status is worked out, not set.
 
-**Alert banner (below header):** Shows the first open alert with severity chip (Needs action / Caution / Info), title (e.g. "FC-2026-1004 · Allocation exhausted"), subtitle, Review contract link, and "N more" button to expand. Snooze and Dismiss per alert.
-
-**Blocked orders link:** "View all N blocked orders" → `/orders?blocked=true`
-
-**Summary tiles (4):**
-| Tile | Value | Meaning |
-|---|---|---|
-| Active contracts | Count | Contracts with status Active |
-| Near exhaustion | Count | Active contracts where allocation used ≥ alert threshold |
-| Remaining gallons | Sum | Total available gallons across all Active contracts |
-| Pending updates | Count | Contracts with a proposed update not yet applied |
-
-**Table columns (10, all sortable, draggable, resizable):**
-| Column | Description |
+| Column | Shows |
 |---|---|
-| Contract | Contract ID (link to detail), e.g. FC-2026-1001 |
-| Customer | Customer name · scope (e.g. Customer · All locations, ShipTo · ST-7101, Asset · TK-2402) |
-| Fuel products | Product names (one or more) |
-| Contract price / gal | Agreed price |
-| Consumption | Delivered / Contracted gallons (e.g. 17,600 / 20,000 gal) |
-| Available gal | Remaining gallons after reservations |
-| Valid through | Contract end date |
-| Status | Active / Upcoming / Exhausted / Expired / Terminated |
-| Allocation alert | Running low / Allocation exhausted / Update pending / (blank) |
-| Blocked orders | Link "N example blocked" → orders filtered to this contract |
+| Contract | Code, with New, Renewal or Additional volume below |
+| Customer | Name, with what it applies to below |
+| Fuel products | The name if one; a count that opens the list if several |
+| Contract price ($/gal) | Price, or "By product" |
+| Consumption (gal) | Delivered of contracted, with % used |
+| Available (gal) | Contracted − delivered − reserved |
+| Valid through | End date |
+| Status | See 5.5 |
+| Allocation alert | One alert, the first that applies from the list below |
+| Blocked orders | Count that opens the contract's Orders tab, filtered to Blocked |
+| Overage, Applies to, Owner | Hidden by default |
 
-**Table toolbar:** Search · Column filters · Save view · Group by (Contract / Customer / Fuel products / Contract price / Consumption / Available gal / Valid through / Status / Allocation alert / Blocked orders) · Columns visibility · Export CSV
+**Alert order:** Allocation exhausted → N orders blocked → Update pending → Allocation running low → N gal overage.
+**Filters:** customer, fuel product, status, allocation alert, overage, kind, applies to. **Group by:** customer, status, fuel product, allocation alert, valid through.
+**Empty state:** the shared list's empty state with Create contract.
 
----
+### 5.2 Contract form
 
-### 5.2 Contract detail page
+Create, Renew and Additional volume share one form. A contract is saved only when the create button is pressed.
 
-**URL:** `/pricing-contracts/:contractId`
+| Group | Field | Rules |
+|---|---|---|
+| **Customer and products** | Customer* | Locked on Renew and Additional volume |
+| | Applies to | All ship-tos · Specific ship-tos · Specific assets |
+| | Ship-tos* / Assets* | Multi-select. A ship-to shows its address; an asset shows its ship-to, equipment and capacity |
+| | Products* | Multi-select |
+| | Market, County | Optional; default All |
+| | Commitment date, contact, Record customer commitment | Optional; a record of the customer's agreement |
+| **Price** | Price basis | Firm · locked for the term, or Index-linked |
+| | Benchmark* | Index-linked only: OPIS Low · Medium · Average · High · Branded |
+| | Price comparison | Index-linked only: No comparison · Higher of · Lower of contract and benchmark |
+| | Product-specific rates and allocations | Available with two or more products |
+| | Index adjustment | Index-linked only, $/gal; can be negative |
+| | Contract price* | Firm, or index-linked with a comparison |
+| | Contracted gallons* | More than 0 |
+| | Opening delivered | Gallons delivered before the contract came into FleetPanda; not more than contracted |
+| **Pricing artifacts** | Margin | Typed $/gal |
+| | Fees, Tax, Adders | Several from Pricing setup, or one custom $/gal value |
+| | Freight | One freight program, or a custom $/gal value |
+| **Dates and payment** | Valid from*, Valid through* | End can't be before start |
+| | Payment type | Prepaid · Deferred · Budget billing |
+| | Down-payment, Installments, First payment due* | Budget billing only |
+| **Gallon limits** | Monthly limit | 0 means no limit |
+| | Roll unused monthly gallons forward | Only with a monthly limit |
+| | Overage | Block the order · Allow at overage price |
+| | Overage price* | Only with Allow at overage price |
+| **Alerts and notes** | Alert at, Contract owner, Notes | Alert defaults to 80% used |
 
-**Header:** Contract ID · Breadcrumb "All contracts" · Alert banner (same as list)
+\* Required. Pressing the create button early lists what is missing and jumps to it.
 
-**Status chip + action bar:**
-| Status | Actions shown |
+**Contract priority** shows above Alerts and notes when the customer has other live contracts for any of the same products. It is a read-only ranked table showing where this contract will land.
+
+**What each way of creating fills in**
+
+| | Create | Renew | Additional volume |
+|---|---|---|---|
+| Customer | Empty | From the contract, locked | From the contract, locked |
+| Applies to and products | Empty | From the contract, editable | From the contract, locked |
+| Price and artifacts | Empty | From the contract | From the contract |
+| Gallons | Empty | Same as the contract | Empty |
+| Dates | Empty | Starts after the contract ends, same length | Ends with the contract |
+| Opening delivered | 0 | 0 | 0 |
+
+### 5.3 Price and allocation cases
+
+| Case | Fields shown | How gallons are tracked |
+|---|---|---|
+| 1 product, firm | Contract price, gallons, opening delivered | One total |
+| 1 product, index-linked, no comparison | Benchmark, index adjustment, gallons, opening delivered | One total |
+| 1 product, index-linked with a comparison | The above plus contract price | One total |
+| Several products, shared | Same as one product; one price for all | One total that any product draws on |
+| Several products, product-specific | A table: Product · Index adjustment (index) · Contract price (firm, or with a comparison) · Gallons · Opening delivered · Margin | Each product has its own total |
+
+**Table rules:** one row per picked product, no duplicates and no empty rows. Adding a product adds its row; removing it removes the row. Going down to one product turns the table off. Contracted gallons are the sum of the rows. Fees, tax, adders and freight stay shared.
+
+### 5.4 Applies-to cases
+
+| Applies to | Covers | When the customer changes later |
+|---|---|---|
+| All ship-tos | Every ship-to of the customer | New ship-tos are covered automatically |
+| All ship-tos + market or county | Only ship-tos in that market and county | New matching ship-tos are covered; one that moves out is not |
+| Specific ship-tos | The picked ones | New ship-tos are not added |
+| Specific ship-tos + market or county | Picked ones that are also in that place | Same |
+| Specific assets | Deliveries to the picked assets only | New assets are not added |
+
+If a ship-to, asset or product is deactivated, the contract keeps it for past deliveries and stops matching new orders for it.
+
+### 5.5 Status and actions
+
+| Status | When |
 |---|---|
-| Active | Propose update · Renew contract · Additional volume contract · Create order |
-| Upcoming | Propose update · Renew contract · Additional volume contract · Create order |
-| Exhausted | Renew contract · Additional volume contract · Review / Resolve alert |
-| Expired | Renew contract |
-| Terminated | (view only) |
+| Upcoming | Before Valid from |
+| Next in line | Started, but an earlier contract for the same customer, products and places still has gallons |
+| Active | Started, has available gallons, and is first in line |
+| Exhausted | Available gallons are 0 |
+| Expired | After Valid through |
+| Terminated | A termination has been applied |
 
-**Summary tiles (4):**
-- Contracted gallons (total + "N fuel products")
-- Delivered gallons ("Applied to contracted allocation")
-- Remaining gallons ("Before reservations")
-- Available gallons ("N gal reserved")
+Checked in this order: Terminated, Expired, Upcoming, Exhausted, Next in line, Active.
 
-**Right column — Contract details card:**
-| Field | Notes |
+| Action | Upcoming | Next in line | Active | Exhausted | Expired | Terminated |
+|---|---|---|---|---|---|---|
+| Propose update (incl. terminate) | Yes | Yes | Yes | No | No | No |
+| Renew contract | Yes | Yes | Yes | Yes | Yes | Yes |
+| Additional volume contract | **Footer** | **Footer** | **Footer** | **Footer** | No | No |
+| Create order | ⋯ | ⋯ | **Footer** | ⋯ | No | No |
+| Simulate order | Yes | Yes | Yes | Yes | No | No |
+| Record payment, Add document | Yes | Yes | Yes | Yes | Yes | Yes |
+| Delete | Only with no orders | No | No | No | No | No |
+
+An action that isn't available stays in the menu and says why when pressed. Delete offers Undo.
+
+**The principle:** once a contract has priced real orders it can't be rewritten or erased, only changed or stopped from a date onward.
+
+### 5.6 Contract record
+
+**Header:** code, customer, products, version, status, and the waiting update's step.
+**Figures:** Contracted · Delivered · Remaining (contracted − delivered) · Available (remaining − reserved).
+
+| Tab | What it holds |
 |---|---|
-| Customer | Link to customer record |
-| Fuel products | List of product names |
-| Applies to | Customer · all locations / ShipTo · {id} / Asset · {id} |
-| Valid from | Date |
-| Valid through | Date |
-| Market / county | All markets · All counties or specific |
-| Price determination | Agreed / Deferred |
-| Commitment | Date + contact name, or "Legacy commitment not recorded" |
-| Payment terms | Prepaid / Net N / Custom |
-| Owner | Pricing team or named user |
-| Version | Integer, increments on each applied update |
+| **Allocation** | Own driver, Common carrier, Opening delivered and Overage delivered; then the ledger (5.7). Simulate order beside the settings gear |
+| Orders | Every order with its allocation status: Delivered, Reserved or Blocked, and the blocked reason |
+| Products | Price, allocated, delivered, reserved and available per product |
+| Ship-tos, Assets | What the contract covers |
+| Updates | Every proposed change: reason, step, who did each step, prior price, prior end date, version |
+| Payments and billing | Agreement estimate, Recorded payments, Outstanding, Due now; then the schedule. Record payment beside the settings gear |
+| Invoices | Billed against contract, with a reconciliation result |
+| Documents | Signed contract, Amendment, Renewal, Other |
 
-**Right column — Location scope card:** ShipTo dropdown (All locations or specific ShipTo). Field is locked when the contract has linked orders, deliveries or a pending update ("Locked: contract has linked orders, deliveries or a pending update").
+**Cards:** Contract details · Pricing and allocation terms · In line (when there are others) · Notes (read-only until the pencil is pressed) · History.
 
-**Right column — Notes card:** Free-text note.
+### 5.7 Allocation ledger (audit and reconciliation)
 
-**Tabs (6):** Overview · Allocation · Orders (N blocked) · Updates · Payments & billing · Documents
+One row for every time a contract gives up gallons.
 
----
+**Columns:** Date · Order · Ship-to · Product · Fulfillment · Driver / carrier · BOL number · Entry · Gallons · Price ($/gal) · Amount · Balance (gal) · Split · Invoice · Reconciliation.
 
-### 5.3 Overview tab
-
-**Product rates & allocations section:**
-- If all products share the same rate and allocation: shows banner "Existing products share the agreed rate and allocation." + Split product terms button
-- If split: shows one card per product with its own price and allocated gallons
-
-**Pricing & allocation terms section:**
-| Field | Notes |
+| Entry | Meaning |
 |---|---|
-| Contract price / gal | Agreed rate |
-| Price basis | Fixed / Firm / Index-linked / Cost-plus |
-| Benchmark | For index-linked; "Not applicable" for fixed |
-| Freight / gal | Dollar amount or "Included in agreed rate" |
-| Tax | Dollar amount or "No separate tax charge" |
-| Monthly limit | Gallons or "No monthly limit" |
-| Rollover | Enabled / Disabled |
-| Overage | Blocked / Allowed at [overage price] |
-| Allocation used % | Progress bar + "Alert at N%" |
+| Delivered | Gallons delivered on this contract. Opening delivered shows as an "Opening balance" row |
+| Reserved | Gallons held for an open order |
+| Overage | Gallons delivered beyond the contract, at the overage price. Never counted as Delivered |
 
-**Associated customer & locations section:** Customer name, contact name, customer payment terms. ShipTo table (ShipTo ID · Location · Address · Contact · Status). Assets table (Asset ID · Equipment type · Location · Status).
+- **It must always balance:** Contracted = Delivered + Reserved + Available. Overage sits outside this.
+- **Split** names the contract the rest of a delivery went to or came from.
+- **Reconciliation:** Matched · Gallons differ · Amount differs · Not invoiced.
 
----
+### 5.8 Changing a contract
 
-### 5.4 Allocation tab
+1. **Propose update.** Pick Amendment or Terminate, an effective date from today, and a reason. Current terms stay in force.
+2. **Record review.** By the reviewer role.
+3. **Record acknowledgement.** The customer contact who agreed.
+4. **Apply update.** On or after the effective date. The version goes up by one.
 
-**Order allocation ledger section:**
-- Simulate order against allocation (What-if · not saved): Product picker, Gallons input, Fulfilment picker, Delivery date picker → shows Delivered / Reserved / Available before / This order / Overage warning
-- Own driver section: gallons delivered, gal pulled, gal reserved
-- Common Carrier section: same
-- Recorded deliveries table
+Settings can turn off the required reason, step 2 and step 3. A change to Settings affects new proposals only.
 
----
+**Validation**
+- Only one update can wait at a time. It can be withdrawn before it is applied.
+- An amendment must change at least one term.
+- Gallons can't go below what is already delivered.
+- What the contract applies to is locked once it has orders, deliveries or a waiting update.
 
-### 5.5 Updates tab
+### 5.9 Other pages
 
-**Updates & version history table:**
-| Column | Notes |
+**Blocked orders.** Order, customer, ship-to, product, quantity, delivery date, contract, reason and resolution. Two reasons: *Allocation exhausted* (resolve with Add volume or Renew) and *Monthly limit reached* (review the contract).
+
+**Delivery balances.** One row per contract, location and product, with remaining, reserved and available gallons and delivery readiness. Can be printed. Ended contracts are left out. A shared contract shows the same balance on each of its rows, marked "Shared contract allocation", so the column must not be totalled.
+
+**Selection rules.** Decide which contract an order uses when several fit.
+- **If:** customer, ship-to, product, market or county *is / is not*; gallons *at least / at most*. Match all or any.
+- **Then:** rank by Ending soonest, Oldest first, Smallest balance, Largest balance or Lowest price.
+- **Prefer some contracts first** (optional): an ordered table. Only contracts that fit the conditions can be added; changing the conditions removes those that no longer fit, with a message.
+- Rules run in priority order and the first match wins. The list shows how many open orders each rule matches.
+
+**Settings.** Contract priority (used when no rule matches; default Ending soonest) and the update process.
+
+**Simulate order.** Product, gallons, fulfillment and delivery date. Shows what would be left and any amount over. Saves nothing.
+
+### 5.10 How it appears downstream
+
+| Surface | Shows |
 |---|---|
-| Recorded at | Timestamp |
-| Event | "Sample contract created" / "Amendment reviewed · Pricing manager" / "Amendment applied · version N" |
-| Prior price / gal | Price before this event |
-| Prior valid through | End date before this event |
+| Order details | Contract tag, and a "Contract price · FC-YYYY-NNNN" line |
+| Split delivery | One line per contract, each with its own gallons and price |
+| Overage | Its own line: "Overage · FC-YYYY-NNNN" with gallons and overage price |
+| Blocked order | Reason and a link to the contract |
+| Delivery ticket, invoice | The same lines, following the customer's setting for showing prices |
+| ERP sync | Contract code, version, gallons and price per line |
 
----
+### 5.11 Design system rule
 
-### 5.6 Payments & billing tab
+The UI must follow the FP design system (FP-DS-2026) and reuse its layouts and components: shared list, record sheet, cards, dialogs, chips and form fields. **If something needed is missing, don't invent it. Stop, bring Yash options, and build only what is agreed.**
 
-**Summary tiles:** Agreement estimate · Recorded payments · Outstanding · Due now
-
-**Payment schedule table:** Due date · Type (Prepaid / Instalment) · Amount
-
-**Record reference payment form:** Payment date · Amount ($) · Reference → "Record reference payment"
-
-**Reference payments table:** Date · Reference · Amount
-
-Note: "Reference records · no payment collection or financial posting" — this tab is a tracking layer only, not an AR or payment processor.
-
----
-
-### 5.7 New Fuel Contract form (also used for Renew and Additional volume)
-
-Dialog title: "New Fuel Contract" (or "Propose Contract Update" for the update flow — see §5.9)
-
-**Header notice:** "Pick the customer and products, set the price and gallons, then save. Orders for this customer will use this contract automatically until its gallons run out."
-
-**Section 1 — Customer & products:**
-| Field | Type | Notes |
-|---|---|---|
-| Customer | Select | All customers in tenant |
-| Applies to | Select | Customer · all locations / Specific ShipTo / Specific asset |
-| Fuel product (primary) | Select | One product required |
-| Market | Text | Optional, defaults "All markets" |
-| County | Text | Optional, defaults "All counties" |
-| Commitment date | Date | Date customer committed |
-| Customer commitment contact | Text | Name |
-| Record customer commitment | Checkbox | Whether a reference confirmation was received |
-| Additional products | Multi-checkbox | Remaining products in tenant catalog |
-
-**Section 2 — Price & dates:**
-| Field | Type | Notes |
-|---|---|---|
-| Price determination | Select | Agreed / Deferred |
-| Price basis | Select | Fixed / Firm / Index-linked / Cost-plus |
-| Freight ($/gal) | Number | 0 = no freight charge |
-| Tax (%) | Number | 0 = no separate tax |
-| Product-specific rates & allocations | Checkbox | Splits price/gallons per product when checked |
-| Contract price ($/gal) | Number | Agreed per-gallon rate |
-| Contracted gallons | Number | Total allocation |
-| Price comparison | Select | Contract price only / Compare to market |
-| Start date | Date | |
-| End date | Date | |
-| Payment type | Select | Prepaid / Net 15 / Net 30 / Instalments |
-| Down-payment ($) | Number | 0 = no down-payment |
-| Instalments | Number | 1 = single payment |
-| First payment due | Date | |
-
-**Section 3 — Gallon limits:**
-| Field | Type | Notes |
-|---|---|---|
-| Monthly limit (gal; 0 = no limit) | Number | |
-| Roll unused monthly gallons forward | Checkbox | |
-| Overage rule | Select | Block over-allocation / Allow at [price] |
-
-**Section 4 — Alerts & notes (Optional):**
-| Field | Type | Notes |
-|---|---|---|
-| Alert when allocated gallons used (%) | Number | Default 80 |
-| Contract owner | Text | |
-| Notes | Textarea | |
-
-**Footer:** "[N product rates · N gal]" · Cancel · Save contract
-
----
-
-### 5.8 Product-specific rates & allocations case table
-
-When "Product-specific rates & allocations" is checked, the form shows separate rows for each product.
-
-| Case | Products | Form behaviour |
-|---|---|---|
-| 1 product, shared terms | 1 | Single price + single gallons allocation |
-| Multiple products, shared terms (default) | ≥2 | Single price + single gallons; "Split product terms" available |
-| Multiple products, split terms | ≥2 | Per-product rows, each with its own price and gallons |
-| Products added later after split | ≥2 | Each new product needs its own row; existing rows unchanged |
-
-**Row rules:** No duplicate products. At least one product required. If split terms: each product row must have a price and gallons > 0.
-
----
-
-### 5.9 Propose update form
-
-Dialog title: "Propose Contract Update"
-
-**Header notice:** "Current terms stay unchanged until the update is applied."
-
-**Fields beyond the standard new-contract form:**
-| Field | Type | Notes |
-|---|---|---|
-| Update type | Select | Amendment / Termination |
-| Effective date | Date | Date the update takes effect |
-| Reason | Textarea | Required if "Require an update reason" is on in Update process settings |
-
-All other sections are the same as the New contract form, pre-populated with current terms.
-
----
-
-### 5.10 Contract selection rules panel
-
-**Title:** Contract selection rules · **Subtitle:** New orders · first matching rule · browser-local
-
-**Rule list:** Shows each saved rule with its name, priority, conditions (IF) and outcome (THEN). No rules = "No selection rules · default contract priority applies."
-
-**New rule form:**
-| Field | Notes |
-|---|---|
-| Rule name | Free text |
-| Rule priority | Integer (1 = highest) |
-| IF | AND/OR + one or more conditions: dimension (Customer / ShipTo / Product / Market / County / Gallons) + operator (is / is not) + value |
-| THEN — Rank eligible linked contracts by | Ending soonest / Oldest first / Smallest balance / Largest balance / Lowest price |
-| THEN — Preferred contracts first | Pick specific contracts from the active contract list |
-
-Rules are stored browser-local in this prototype; in production they will be tenant-level.
-
----
-
-### 5.11 Update process panel
-
-**Title:** Contract update process · **Subtitle:** Changes apply to new update requests only.
-
-4-step configuration:
-
-| Step | Toggle | Extra field |
-|---|---|---|
-| 1. Propose update | Require an update reason (checkbox) | — |
-| 2. Internal review | Require internal review (checkbox) | Reviewer role (Pricing manager / Finance / Sales manager) |
-| 3. Customer acknowledgement | Require recorded customer acknowledgement (checkbox) | — |
-| 4. Apply on or after effective date | Always — no toggle | — |
-
-**Footer note:** "Application remains manual. Review and acknowledgement are reference records, not verified approvals."
-
----
-
-### 5.12 Contract selection — actions by status
-
-The principle: once a contract has been used to price a delivered order, its terms cannot be retroactively rewritten or deleted — only stopped going forward.
-
-| Status | Propose update | Renew | Add volume | Terminate | Delete |
-|---|---|---|---|---|---|
-| Upcoming | ✓ | ✓ | ✓ | ✓ | ✓ if no linked orders |
-| Active | ✓ | ✓ | ✓ | ✓ | ✗ |
-| Exhausted | ✗ (create renewal instead) | ✓ | ✓ | ✗ (already stopped) | ✗ |
-| Expired | ✗ | ✓ | ✗ | ✗ | ✗ |
-| Terminated | ✗ | ✓ | ✗ | ✗ | ✗ |
-
----
-
-### 5.13 Delivery balances page
-
-**URL:** `/pricing-contracts/balances`
-
-**Title:** Contract delivery balances · **Subtitle:** Browser-local balances · verify before dispatch
-
-**Actions:** Print balances · Back to contracts
-
-**Table columns (9):** Contract · Customer · Location · Product · Allocation basis (Pool / Per-product) · Remaining gal · Reserved gal · Available gal · Delivery readiness
-
-Group by: Contract / Customer / Location / Product / Allocation basis / Remaining gal / Reserved gal / Available gal / Delivery readiness
-
----
-
-### 5.14 Downstream display
-
-| Surface | What to show |
-|---|---|
-| Order creation | Matched contract ID, available gallons. If exhausted: blocked banner with reason and link to contract |
-| Order detail | "Applied contract: FC-YYYY-NNNN" in pricing breakdown |
-| Delivery ticket | Contract ID and contracted price per gallon |
-| Invoice | Contract ID and price basis. If overage occurred: overage gallons at the overage rate as a separate line |
-| Activity feed (Pricing module) | Every contract create, update, amendment apply, termination, and threshold alert with actor, timestamp, before/after |
-
----
-
-### 5.15 Design system rule
-
-The UI must follow FP-DS-2026 and reuse existing shared layouts and components: RecordSheet, SheetRail, tables, side sheets, dialogs, bulk action bar, stat tiles, chips, form fields. The alert banner follows the existing UV alert pattern.
-
-**Known missing pieces to raise with Pavan before building:**
-1. Multi-product row editor within a form (for split product terms): a table-in-form pattern — does the DS have a row-adder that works inside a dialog?
-2. Simulate/what-if panel within a tab: an inline calculator card — does the DS have a spec for this?
-3. Alert snooze/dismiss UI: pattern for per-alert actions on the banner.
-
-If any of these is missing from the design system, **stop and ask Yash for iterations** before building the UI for that component.
-
----
+**To raise or agree first**
+1. Two footer buttons on an active contract. UX-76 allows one. The PM wants both; Pavan to approve.
+2. Checkbox dropdowns for several values in one field. The design system uses chips. Proposal: `proposals/multi-select-tabs.md`.
+3. A count instead of cut-off names. Proposal: `proposals/counts-not-cut-off-lists.md`.
+4. The contract block on the order form, and the Contracts card on customer and ship-to records. Not designed yet.
 
 ## 6. Logic
 
-1. **Contract matching on order creation:** When a new order is created, the system evaluates contract selection rules in priority order (lowest number first). The first rule whose IF conditions all match is applied; its THEN clause determines which contract is used (ranked by the specified priority; preferred contracts always go first). If no rule matches, the global contract priority setting applies.
+**Matching**
+1. A contract matches an order line when the customer, product and place match (5.4) and the **delivery date** falls within its valid dates.
+2. Dates use the tenant's time zone. Valid from starts at 00:00 and Valid through runs to the end of that day.
+3. Matching is per delivery. On an order with several deliveries, each uses its own scheduled date, then its actual date once delivered.
+4. A matching contract always comes before Pricing configuration. If none matches, configuration prices the line.
 
-2. **Match conditions evaluated at order creation time:** Customer matches the order's customer. ShipTo matches the order's ship-to. Product matches the product on the order line. Market/County match the order ship-to's market and county. Gallons matches the order quantity.
+**Which contract**
 
-3. **Allocation deduction:** Each delivery that cites a contract deducts from that contract's delivered gallons. Remaining = Contracted − Delivered − Reserved (open orders).
+5. The first matching selection rule ranks the contracts; otherwise Contract priority does. Ties go to the contract created first.
+6. One contract is used at a time. When it runs out mid-delivery, the rest goes to the next contract that matches.
+7. Changing a rule, priority or preference re-ranks **open orders only**. Delivered gallons never move to another contract.
 
-4. **Reservation:** When an order is created against a contract, its gallons are reserved (held). The reservation is released if the order is cancelled; it converts to delivered when the order is delivered.
+**Price**
 
-5. **Overage rule — Blocked:** When an order would exceed the remaining + overage tolerance, the order is blocked. The dispatcher sees the reason and a link to the contract. No delivery is made until the contract is renewed or additional volume is added, or the order is manually unlinked from the contract.
+8. **Firm:** the contract price.
+9. **Index-linked:** the benchmark for the delivery day + the index adjustment. With a comparison, the higher or lower of that and the contract price.
+10. Pricing artifacts are added on top of the fuel price. Freight programs are priced on the order.
+11. An amendment prices deliveries from its effective date. Earlier deliveries keep the price they had.
 
-6. **Overage rule — Allowed:** Order proceeds; overage gallons are priced at the overage rate (or at the standard rate, if no overage rate is set). Overage is recorded as a separate line in billing.
+**Gallons**
 
-7. **Monthly limit:** If a monthly limit is set, orders in that calendar month that would exceed it are blocked. If rollover is enabled, unused monthly gallons carry forward to the next month (up to the contract total).
+12. An open order reserves its ordered gallons. Cancelling releases them; changing the order updates them.
+13. On delivery the reservation is replaced by the **actual delivered gallons**.
+14. Reserving must be safe when two dispatchers order at once: the same gallons can't be reserved twice.
+15. A monthly limit counts delivered and reserved gallons by calendar month of delivery. With rollover, unused gallons from earlier months of the contract carry forward.
+16. Low-allocation alert: (delivered + reserved) ÷ contracted reaches the Alert at %.
 
-8. **Alert threshold:** A contract enters "Allocation running low" state when (Delivered + Reserved) / Contracted ≥ alert threshold (%). Pricing team is notified via the alert banner.
+**Overage**
 
-9. **Contract status transitions:**
-   - A contract is **Upcoming** before its Start date.
-   - It becomes **Active** on or after Start date.
-   - It becomes **Exhausted** when Available gallons = 0 and Overage rule = Blocked.
-   - It becomes **Expired** when today > End date and it was not terminated.
-   - It becomes **Terminated** when a termination update is applied.
-   - It is **Next in line** while an earlier contract in its line still has gallons (Q2).
+17. Overage happens only when no other contract can take the gallons. The rule of the last contract used decides:
+    - **Block the order:** the whole line waits and reserves nothing.
+    - **Allow at overage price:** the extra gallons are priced at the overage price.
+18. A blocked line is checked again whenever volume is added, a contract is renewed or changed, gallons are released, or the order changes. It unblocks by itself when it fits.
+19. Gallons already in the tank can't be blocked. If a driver delivers more than the contract can take, the extra is recorded as Overage. See Q3 for its price.
 
-10. **Propose update:** A proposed update creates a pending record. The current contract terms remain active until the update is applied. The contract shows "Update pending" in the allocation alert column.
+**Ending and freezing**
 
-11. **Apply update:** Applying the update increments the contract Version field, records the prior terms in the Updates history, and activates the new terms from the effective date.
+20. When a contract ends or is terminated, open orders for later dates move to the next matching contract, or to configuration. Reserved gallons are released.
+21. Delivered and invoiced orders are never repriced. Corrections go through a new ledger entry, never an edit to an old one.
+22. If the customer is deactivated, no new orders match. The contract and its ledger stay readable.
 
-12. **Renew / Additional volume:** Both create a **new contract** pre-populated from the current one. The new contract starts as Upcoming. The original contract continues running independently.
+**Storage and sync**
 
-13. **Frozen orders:** Orders that are already delivered are never repriced when a contract is updated. Only open orders (created after the effective date) are affected.
-
-14. **Contract selection rules — browser-local in prototype:** In production these will be tenant-level, persisted in the database.
-
----
-
-15. **One contract at a time (Q2, decided 2026-12-21).** Contracts that cover the same customer, products and ship-tos form a line. Draw order: ship-to contracts before customer-wide ones, then the earliest start date, then the earliest created. Only the first contract with gallons left draws; the rest are **Next in line**. When a delivery needs more than the current contract has left, the rest goes to the next contract in line (two usage entries, each saying where the other part went).
-
-16. **Overage.** Overage is the part of a delivery beyond what the contract line can still give. It only happens when **nothing is next in line**. The last contract's overage rule decides:
-    - **Block the order** — the whole order waits (none of it is drawn); it shows as a blocked order on the contract and in the list banner until volume is added, the contract is renewed, or the order is changed.
-    - **Allow at contract price** — the extra gallons are delivered and billed at the contract's price.
-    - **Allow at standard price** — the extra gallons are delivered and billed at the customer's normal (non-contract) price.
-    Overage gallons are their own usage entry, never added to Delivered, so Delivered never exceeds Contracted.
-
-17. **Add volume** creates a new contract on the same line, with the same dates by default; it waits **Next in line** behind the contract it adds to and takes over when that one runs out. Adding volume to a contract with blocked orders releases them.
-
-## 6a. Usage ledger (the audit and reconciliation page)
-
-Every gallon a contract gives up is one usage entry. It is the page used to audit a contract and reconcile it against orders and invoices.
-
-- **Where:** a **Usage** tab on every contract, and a **Usage** page under Contracts listing every contract's entries (filtered to one contract from the contract's ⋯ → View usage).
-- **Columns:** Date · Order · Contract · Customer · Ship-to · Product · Entry (Delivered / Reserved / Overage) · Gallons · Price ($/gal) · Amount · Balance (gal) · Split.
-- **Balance** is the contract's gallons left after the entry, so the last Delivered entry's balance equals the contract's Remaining.
-- **Split** says where the rest of a delivery went ("Rest to CT-1008", "Rest as overage") or where it came from ("From CT-1007"); overage entries say the price used ("At contract price" / "At standard price").
-- **Reconciliation identity:** Contracted = Delivered + Reserved + Available; overage is outside it.
-- Filters: Customer · Ship-to · Product · Contract · Entry · Split. Group by Contract, Customer, Product, Entry, Month. Export.
-
-## 6b. As built (prototype, 2026-12-21)
-
-The prototype in `prototypes/unified-view/pricing/` (`contracts.ts`, `ContractForms.tsx`, `ContractScreens.tsx`, `ContractPages.tsx`) covers every page and act on the mock:
-
-| Mock | Built as |
-|---|---|
-| Contracts list, KPI tiles, alert banner, row ⋯ | Contracts page: figures Active contracts · Near exhaustion · Remaining gallons · Pending updates; banner with Snooze/Dismiss; columns incl. Allocation alert and Blocked orders (opens the contract's Orders tab); Group by; **Board view** by stage (table default) |
-| Contract detail page | Full-width record sheet: figures, 9 tabs, right-column cards, ⋯ menu, footer next act |
-| Propose update / Renew / Additional volume / Create order / What-if | Sheets: Propose update (incl. Terminate and Split product terms), the contract form (new · renewal · volume, prefilled), Create order and Simulate order (linked contracts, selection rule, allocation preview) |
-| Update process | Record review → Record acknowledgement → Apply update, gated by Settings → Update process |
-| Blocked orders | Blocked orders page: Readiness, Blocked reason (Allocation exhausted · Monthly limit reached · Pricing pending), Resolution (Propose rate · Add volume · Review contract) |
-| Delivery balances | Page per contract × location × product, Print balances |
-| Contract selection rules / Contract priority | Selection rules page with IF (AND/OR) → rank + preferred contracts; Settings → Contract priority |
-| Payments & billing, Documents | Payments and Invoices (reconciliation) tabs, Record payment, Add document |
-
-Not on the mock, so not built: contract changes in the Pricing Activity feed (History card only), Contracts cards on customer and ship-to records.
-
-### 6c. Second pass (2026-12-21, after review)
-
-| Area | Now |
-|---|---|
-| Products, ship-tos, assets | One multi-select dropdown each (checkbox list with All · Selected · Unselected and Apply), not a table, so a long pick doesn't grow the form (2026-12-22). Ship-tos or Assets sits beside Applies to. Every ship-to option shows its address under its name; every asset option its ship-to, then equipment and capacity. Search covers all lines. The order form's Ship-to and Asset lists show the same details |
-| Index-linked / cost-plus | Benchmark · Reference date · Recorded reference rate · Index adjustment (cost-plus: Margin); contract price = rate + adjustment; split by product, a benchmark rate per product |
-| Opening delivered | Per contract, or per product when split; shows as an "Opening balance" line in Usage |
-| Price comparison | Contract price only · Higher of / Lower of contract and OPIS Low + margin (with the margin) |
-| Payment | Prepaid · Deferred (paid as invoiced) · Budget billing (down-payment, installments, first payment due) |
-| Contract priority (setting in brackets), just above Notes | On create, when the customer has other contracts for the same products: the ranked line and where this one lands |
-| Pricing configuration | Contract tag, contract price as base, rate type and market locked, margin editable |
-| Order details | Contract / Configuration under each product; Contract price line with the code |
-| Board card | Type disc (N · R · V), alert badge, icon lines: customer, products, gallons available, validity; the rest on hover |
-
-### 6d. Third pass (2026-12-22, after review)
-
-| Area | Now |
-|---|---|
-| Contracts list figures | Active contracts · Near exhaustion · Pending updates (Remaining gallons dropped) |
-| Contract figures | Contracted · Delivered · Remaining · Available |
-| Contract acts | Footer (Yash, 2026-12-22, confirmed with the PM): active contract → Create order · **Additional volume contract**; upcoming, next in line or exhausted → Additional volume contract only; expired or terminated → no footer (renew from ···). Everything else in ···, led by a waiting update's next step. Two footer acts bend FPDS UX-76 ("one only"): to raise with Pavan |
-| Simulate order | Its own what-if sheet: Product · Gallons · Fulfillment · Delivery date (no time, no ship-to), then Delivered · Reserved · Available before · This order · Available after · Over allocation for that product. Over the allocation: "Exceeds available allocation by N gal."; over the monthly limit: "Exceeds the monthly limit." Nothing is saved; an ended contract can't be simulated |
-| Allocation tab | The mock's Allocation: Own driver · Common carrier · Opening delivered · Overage delivered, then the allocation ledger (the old Usage tab); Simulate order beside the settings gear. No Usage page of its own |
-| Orders tab | Allocation status next to the order. Reserved = an open order holding gallons not yet delivered |
-| Payments and billing tab | Agreement estimate · Recorded payments · Outstanding · Due now above the schedule and payments; Record payment beside the settings gear |
-| Notes | Read-only; the pencil edits them, saved on leaving the box and logged in History |
-| Contract form groups (2026-12-22, as the mock) | **Customer and products** (customer, applies to with its ship-tos or assets, products, market, county, commitment date, contact and checkbox) · **Price** (with the product rates table under its checkbox) · **Pricing artifacts** (margin and the rest) · **Dates and payment** · **Gallon limits** (monthly limit and rollover beside overage) · Contract priority, when it applies · **Alerts and notes** (alert at, contract owner, notes). Create, Renew and Additional volume share it. No separate Fuel products, Product rates, Customer commitment, Payment or Notes sections |
-| Fuel products in the form | One Products field (checkbox list, as many names as fit then +N). Category dropped |
-| Price section (2026-12-22, fifth pass) | Price determination removed (Agreed is the only way). Price basis: Firm · locked for the term, or Index-linked (Fixed and Cost-plus dropped). Order as the mock: basis → (index) benchmark and price comparison → Product-specific rates and allocations → contract price, contracted gallons and opening delivered (or, when ticked, a product rates table in the same section: Product · Index adjustment (index) · Contract price (firm or with a comparison) · Gallons · Opening delivered · Margin ($/gal)) → **Pricing artifacts**. ⓘ on Price basis, Benchmark, Price comparison, Index adjustment, Opening delivered, Freight and the product-specific checkbox (UX-96) |
-| Firm | Contract price, contracted gallons, opening delivered (gal), pricing artifacts |
-| Index-linked | Benchmark: the day's OPIS Low · Medium · Average · High · Branded; each delivery uses the rate posted for its day — no recorded reference rate, reference date or contract price. Index adjustment adds or subtracts $/gal (usually a deduction, e.g. −0.05). Price comparison: No comparison · Higher of contract and the benchmark · Lower of contract and the benchmark; with a comparison the contract price is asked for and the charged fuel price is the higher / lower of it and benchmark + adjustment |
-| Pricing artifacts (2026-12-22, seventh pass) | Their own section with one field per type: Margin, Fees, Tax, Adders, Freight. Margin is a typed $/gal value (2026-12-22). Fees, Tax and Adders each take **several** artifacts from Pricing setup (added together), or **one** custom value, never both. Freight takes one program or a custom value. **Custom value is pinned at the bottom of the list**, always in sight while the options scroll; picking it replaces the rest, closes the list and puts the cursor in a $/gal box beside the field. In the list the name reads from the left and the value sits at the right edge; a freight program shows its rate range under its name. The list is as tall as its options, up to a limit, then scrolls. The closed field shows the total or freight range at its right edge. With product-specific rates, Margin is typed per product in the product rates table; the artifacts stay shared. Charged on top of the fuel price; freight is priced by its program on the order |
-| Selection rule: preferred contracts | Conditions first, then Then: Rank eligible contracts by, and **Prefer some contracts first**, off until ticked. Ticked, it opens a table: + adds a row, the Contract cell picks (several at once add a row each), and Products, Applies to and Available (gal) fill in (Customer too, only when the rule isn't for one customer). Several products, ship-tos or assets show as a count that opens the list. The picker's second line is status, end date (start date if upcoming) and price, with available gallons at the right. Rows drag into the order they draw in; a row's delete asks ✕ / ✓ in place. **Only contracts that fit the rule's conditions are offered**; changing the conditions removes the ones that no longer fit, with a message. A preference acts on open orders only: delivered gallons never move. No exclusion list (not in the mock). History names what changed, one line per thing; Added, Updated or Removed contract preference, with no codes or counts |
-| Blocked orders | Two causes: Allocation exhausted · Monthly limit reached. Pricing pending and Propose rate went with Price determination (only a deferred price caused them) |
-| Overage | Two rules, as the mock, side by side: Block the order · Allow at overage price |
-
-**Still different from the mock (by decision or open):** Applies to takes several ship-tos or assets (mock: one); Market and County are picks (mock: free text).
+23. Each ledger entry stores the contract, version, price used, and for index-linked prices the benchmark value and its date.
+24. The driver app gets the contract price with the order. A delivery made offline is matched again when it syncs, using its actual delivery time.
+25. The ERP receives contract code, version, gallons and price for each split and overage line.
 
 ## 7. Logging and audit
 
-### Contract History panel (right rail of contract detail sheet)
-Every change to the contract — creation, field edit, update proposed, update applied, alert acknowledged — is logged here. Each entry:
-- Actor (user name)
-- Timestamp
-- Event type
-- Field-level before → after (e.g. "Contract price: $2.75 → $2.85", "Valid through: 2027-03-31 → 2027-09-30")
+Every entry has who, when, and before → after for each field. Every entry names the contract by its code (known bug: ClickUp `z97h2mpg01`). Unchanged values are never logged as removed and added again (ClickUp `86exut2am`).
 
-### Pricing Activity feed
-The module-wide `pricing_activity_logs` table. Every contract event appears here in two parts:
+**Contract History card:** created, renewed or volume added (with the linked contract), update proposed, reviewed, acknowledged, applied or withdrawn, order reserved or blocked, payment recorded, document added or removed, notes changed. A selection rule has its own History.
 
-**Changes entries:**
-- "FC-2026-1001 created · QuikTrip · Red Fuel, Blended-Diesel, Blend-Test-X · $2.85/gal · 20,000 gal · by [Actor] at [Timestamp]"
-- "FC-2026-1001 updated to v2 · Contract price: $2.75 → $2.85/gal · by [Actor] at [Timestamp]"
-- "FC-2026-1001 terminated · by [Actor] at [Timestamp]"
+**Activity feed**
 
-**Impact entries:**
-- "FC-2026-1001 update applied · affects 2 ship-tos · 3 open orders repriced · [link to orders]"
-- "FC-2026-1004 exhausted · 8 orders now blocked · [link to blocked orders]"
-
-**System entries (automatic status transitions):**
-- "FC-2026-1007 activated · start date reached"
-- "FC-2026-1008 expired · end date passed"
-- "FC-2026-1001 allocation alert triggered · 88% used"
-
-**Known bugs to avoid replicating:**
-- Each entry must name the specific contract it acted on (ClickUp `z97h2mpg01` — indistinguishable entries in the activity log)
-- Do not log redundant remove/add pairs (ClickUp `86exut2am`)
-
----
+| Type | Example |
+|---|---|
+| Change | "FC-2026-1001 updated to version 2 · Contract price $2.7950 → $2.8450" |
+| Change | "Selection rule 'Large MGO orders' · Added contract preference" |
+| Impact | "FC-2026-1001 · 2 ship-tos · 3 open orders repriced", with a link to them |
+| Impact | "FC-2026-1004 · 8 orders blocked", with a link to them |
+| System | "FC-2026-1007 is now active" · "FC-2026-1008 expired" · "FC-2026-1001 reached 80% used" |
 
 ## 8. Data model (suggested)
 
 ```sql
--- Main contract table
-CREATE TABLE fuel_contracts (
-  id              TEXT PRIMARY KEY,          -- FC-YYYY-NNNN
-  tenant_id       UUID NOT NULL,
-  customer_id     UUID NOT NULL,
-  applies_to_type TEXT NOT NULL,             -- 'Customer' | 'ShipTo' | 'Asset'
-  applies_to_id   UUID,                      -- NULL when applies_to_type = 'Customer' all locations
-  market          TEXT,
-  county          TEXT,
-  price_determination TEXT NOT NULL,         -- 'Agreed' | 'Deferred'
-  price_basis     TEXT NOT NULL,             -- 'Fixed' | 'Firm' | 'Index-linked' | 'Cost-plus'
-  contract_price  NUMERIC(10,4),
-  freight_per_gal NUMERIC(10,4) DEFAULT 0,
-  tax_pct         NUMERIC(6,4) DEFAULT 0,
-  contracted_gal  INTEGER NOT NULL,
-  monthly_limit   INTEGER DEFAULT 0,         -- 0 = no limit
-  rollover        BOOLEAN DEFAULT FALSE,
-  overage_rule    TEXT NOT NULL DEFAULT 'blocked', -- 'blocked' | 'allowed'
-  overage_price   NUMERIC(10,4),
-  alert_threshold INTEGER DEFAULT 80,        -- percent
-  payment_type    TEXT,
-  payment_terms   TEXT,
-  start_date      DATE NOT NULL,
-  end_date        DATE NOT NULL,
-  status          TEXT NOT NULL DEFAULT 'upcoming', -- 'upcoming'|'active'|'exhausted'|'expired'|'terminated'
-  version         INTEGER NOT NULL DEFAULT 1,
-  owner           TEXT,
-  notes           TEXT,
-  commitment_date DATE,
-  commitment_contact TEXT,
-  created_by      UUID NOT NULL,
-  updated_by      UUID,
-  deleted_at      TIMESTAMPTZ
-);
+fuel_contracts
+  id, tenant_id, code                -- FC-YYYY-NNNN, unique per tenant
+  customer_id, kind                  -- new | renewal | volume
+  follows_id                         -- the contract it renews or adds to
+  applies_to                         -- customer | shiptos | assets
+  market, county                     -- null = all
+  price_basis                        -- firm | index
+  benchmark, index_adjustment, comparison   -- none | higher | lower
+  contract_price, contracted_gal, opening_gal, margin_per_gal
+  split_by_product                   -- boolean
+  valid_from, valid_through          -- dates, tenant time zone
+  monthly_limit_gal, rollover
+  overage_rule, overage_price        -- block | set
+  alert_at_pct
+  payment_type, down_payment, installments, first_due
+  commitment_date, commitment_contact, commitment_recorded
+  owner, notes, version, terminated_at
+  created_by, created_at, updated_by, updated_at, deleted_at
+  -- status is derived, not stored
 
--- Per-product rows (when split product terms is on)
-CREATE TABLE fuel_contract_products (
-  id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-  contract_id     TEXT REFERENCES fuel_contracts(id),
-  product_id      UUID NOT NULL,
-  contract_price  NUMERIC(10,4),             -- NULL = inherits contract-level price
-  contracted_gal  INTEGER,                   -- NULL = inherits contract-level allocation
-  created_by      UUID NOT NULL,
-  updated_by      UUID
-);
+fuel_contract_products    (contract_id, product_id, price, index_adjustment,
+                           gallons, opening_gal, margin_per_gal)
+fuel_contract_places      (contract_id, shipto_id | asset_id)
+fuel_contract_artifacts   (contract_id, kind, artifact_id | custom_value)
+                           -- fee | tax | adder | freight
 
--- Allocation ledger
-CREATE TABLE fuel_contract_deliveries (
-  id            UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-  contract_id   TEXT REFERENCES fuel_contracts(id),
-  order_id      UUID,
-  product_id    UUID,
-  delivered_gal NUMERIC(10,2) NOT NULL,
-  reserved_gal  NUMERIC(10,2) DEFAULT 0,
-  delivery_date DATE,
-  created_at    TIMESTAMPTZ DEFAULT now()
-);
+fuel_contract_updates     (id, contract_id, type, effective_date, reason,
+                           terms_before, terms_after, status, version,
+                           needs_review, reviewer_role, needs_ack,
+                           proposed_by/at, reviewed_by/at,
+                           acknowledged_contact/at, applied_by/at)
 
--- Contract selection rules
-CREATE TABLE contract_selection_rules (
-  id          UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-  tenant_id   UUID NOT NULL,
-  name        TEXT NOT NULL,
-  priority    INTEGER NOT NULL,
-  logic       TEXT NOT NULL DEFAULT 'AND', -- 'AND' | 'OR'
-  rank_by     TEXT NOT NULL,              -- matches contract priority options
-  preferred_contracts TEXT[],             -- ordered list of contract IDs
-  created_by  UUID,
-  updated_by  UUID
-);
+fuel_contract_ledger      -- add-only
+  id, contract_id, contract_version, order_id, delivery_id, product_id
+  entry                              -- opening | reserved | released | delivered | overage | correction
+  gallons, price, benchmark_value, benchmark_date, balance_after
+  split_from_id, split_to_id, invoice_id, created_at
 
-CREATE TABLE contract_selection_rule_conditions (
-  id        UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-  rule_id   UUID REFERENCES contract_selection_rules(id),
-  dimension TEXT NOT NULL,   -- 'Customer'|'ShipTo'|'Product'|'Market'|'County'|'Gallons'
-  operator  TEXT NOT NULL,   -- 'is'|'is not'
-  value     TEXT NOT NULL
-);
+fuel_contract_payments    (contract_id, paid_on, amount, reference, created_by)
+fuel_contract_documents   (contract_id, name, type, file_id, created_by)
 
--- References pricing_activity_logs for all contract change events
--- (shared with the rest of pricing module)
+contract_selection_rules            (id, tenant_id, name, priority, match, rank_by)
+contract_selection_rule_conditions  (rule_id, field, operator, value)
+contract_selection_rule_preferred   (rule_id, contract_id, position)
+
+contract_settings         (tenant_id, contract_priority, require_reason,
+                           require_review, reviewer_role, require_ack)
 ```
 
----
+All changes also write to `pricing_activity_logs`.
 
 ## 9. Acceptance criteria
 
-- [ ] Contract Management appears in Pricing Desk after Price Notices and before Order Pricing Insights
-- [ ] New contract form creates a contract with status Upcoming when start date > today
-- [ ] New contract form creates a contract with status Active when start date ≤ today
-- [ ] A contract with start date in the future becomes Active automatically on its start date
-- [ ] A contract with end date in the past becomes Expired automatically
-- [ ] "Applies to" can be set to Customer (all locations), Specific ShipTo, or Specific Asset
-- [ ] Multiple fuel products can be added to one contract
-- [ ] "Split product terms" splits the allocation and price per product; each product row requires a price and gallons > 0
-- [ ] Contracted gallons, delivered gallons, remaining gallons, and available gallons are shown correctly on the detail header
-- [ ] Available gallons = Contracted − Delivered − Reserved
-- [ ] An order against a contract reserves gallons; cancellation releases the reservation
-- [ ] When available gallons = 0 and overage rule = Blocked: new orders are blocked with reason "Allocation exhausted · FC-XXXX"
-- [ ] Blocked orders appear in "View all N blocked orders" link on the list page
-- [ ] When allocation used % ≥ alert threshold: "Allocation running low" alert appears on the list page and the detail page
-- [ ] When allocation is exhausted: "Allocation exhausted" alert appears and the contract status becomes Exhausted
-- [ ] "Update pending" appears in the alert column for contracts with a proposed but not-yet-applied update
-- [ ] "Propose update" is available for Active and Upcoming contracts
-- [ ] Proposing an update does not change current contract terms (terms stay until applied)
-- [ ] The Update process settings panel saves the 4-step configuration
-- [ ] "Require an update reason" enforces a non-empty Reason field on the propose form
-- [ ] "Require internal review" adds a step in the Updates tab showing the reviewer role
-- [ ] Applying an update increments Version and records the prior terms in Updates & version history
-- [ ] "Renew contract" opens the New Fuel Contract form pre-populated with the current contract's customer and products
-- [ ] "Additional volume contract" opens the New Fuel Contract form pre-populated with the current contract's customer and products
-- [ ] A contract that has linked delivered orders cannot be deleted (delete is blocked; Terminate via Propose update instead)
-- [ ] Contract selection rule: IF conditions evaluate against the order's Customer, ShipTo, Product, Market, County, and Gallons
-- [ ] First matching rule (by priority) is applied; no match uses global contract priority
-- [ ] Rule conditions support AND and OR logic
-- [ ] Preferred contracts in a rule are ranked first before the rank-by sort
-- [ ] Delivery balances page shows one row per contract × location × product with Remaining, Reserved, and Available columns
-- [ ] Delivery balances page can be printed
-- [ ] Payments & billing tab shows Agreement estimate, Outstanding, and Due now tiles
-- [ ] Reference payment can be recorded with date, amount, and reference
-- [ ] Updates tab shows a row for every version event with Recorded at, Event, Prior price, Prior valid through
-- [ ] Every contract creation and amendment is logged in the Pricing Activity feed with actor, timestamp, before/after field values
-- [ ] Every contract event log entry names the specific contract (no generic/indistinguishable entries)
-- [ ] Active contracts with a monthly limit block orders that would exceed the monthly cap
-- [ ] Rollover carries unused monthly gallons to the next month when enabled
-- [ ] The What-if simulator on the Allocation tab shows Exceeds available allocation when the simulated order would go over
-- [ ] FP-DS-2026 components are used throughout; any missing layout or component is raised with Yash for iteration before the UI is built
+**Placement and list**
+- [ ] Contracts sits directly below Pricing setup with its five pages
+- [ ] The three figures filter the list; each alert appears in the order given in 5.1
+- [ ] Table is the default; the board groups by status and cards can't be dragged
+- [ ] Several products show a count that opens the full list
 
----
+**Create, renew, add volume**
+- [ ] Every required field in 5.2 blocks creation and is named when missing
+- [ ] Each case in 5.3 shows the right fields and tracks gallons as described
+- [ ] Each case in 5.4 covers the right ship-tos or assets, including ones added later
+- [ ] Fees, tax and adders take several artifacts or one custom value, never both; freight takes one
+- [ ] Renew and Additional volume fill in and lock the fields listed in 5.2
+- [ ] Contract priority shows where the new contract lands
+
+**Status and actions**
+- [ ] Each status in 5.5 is reached by its rule, without anyone setting it
+- [ ] Each action is available only in the statuses shown, and says why when it isn't
+- [ ] A contract with orders can't be deleted
+
+**Pricing and allocation**
+- [ ] A covered order uses the contract price even when Pricing configuration has one
+- [ ] Rate type and market are locked on the pricing sheet of a covered product
+- [ ] Firm, index-linked, higher-of and lower-of prices match rules 8 and 9
+- [ ] Only one contract is used at a time; a delivery that crosses two is split, with a price for each
+- [ ] Reserving, cancelling, editing and delivering an order update the gallons correctly
+- [ ] Two orders placed at once can't reserve the same gallons
+- [ ] Contracted = Delivered + Reserved + Available on every contract, at all times
+- [ ] Block holds the whole line; Allow at overage price adds a separate overage entry
+- [ ] Overage never happens while another matching contract has gallons
+- [ ] A blocked line unblocks by itself once it fits
+- [ ] The monthly limit and rollover work across a month end
+
+**Changes**
+- [ ] Current terms stay in force until an update is applied, and it can't be applied before its effective date
+- [ ] Turning a step off in Settings affects new proposals only
+- [ ] Gallons can't go below delivered; only one update can wait at a time
+- [ ] Applying raises the version and keeps the prior terms
+- [ ] Delivered and invoiced orders are unchanged after any update, rule or priority change
+- [ ] Terminating releases reserved gallons and moves later orders
+
+**Other pages**
+- [ ] Selection rules: conditions, match all or any, ranking and preferred contracts decide the contract used
+- [ ] Delivery balances prints, and marks shared allocations
+- [ ] Simulate order saves nothing
+- [ ] Payments, outstanding and due now add up for all three payment types
+- [ ] Reconciliation flags gallon differences, amount differences and missing invoices
+
+**Downstream, audit and design**
+- [ ] Order, ticket, invoice and ERP show split and overage lines with the contract's code
+- [ ] An offline delivery is matched by its actual time when it syncs
+- [ ] Every event in section 7 is in History and the Activity feed, naming the contract
+- [ ] FP-DS-2026 components are used throughout; anything missing was agreed with Yash before it was built
 
 ## 10. Open questions
 
-**Q1.** When "Applies to = Customer · all locations" and a ShipTo is later added to the customer, does it automatically fall under the contract?
-_Assumption: Yes, all locations at the time of order creation are covered._
-_Decide: Yash + Pavan._
+**Q1. Can products have different prices but share one total of gallons?**
+The form ties the two together: product-specific rates also give each product its own gallons. Two customers described different prices drawing on one shared total, and one was told on a call that it works that way.
+*Assumption: as in the mock, product-specific rates mean product-specific gallons.* **Decide: PM, before building.**
 
-**Q2.** Can two contracts for the same customer + same product be Active at the same time (overlapping dates)?
-*Decided (Yash, 2026-12-21):* No. Contracts for the same customer and product are used one at a time: the earliest is drawn until its gallons run out, then the next in line takes over. A waiting contract shows **Next in line**. A delivery that crosses the line is split across the two contracts. See §6.15.
+**Q2. Which margin applies on an order when both the contract and Pricing configuration have one?**
+*Assumption: the contract's margin replaces configuration's, so a customer is never charged two.* The mock still uses configuration's. **Decide: PM.**
 
-**Q3.** When a contract is updated (amended) and the new price takes effect mid-month, what happens to open orders created before the effective date?
-_Assumption: Pre-effective-date open orders keep the old price (frozen). Only orders created on or after the effective date use the new price._
-_Decide: Yash._
+**Q3. What price applies when a driver delivers past a contract set to Block?**
+*Assumption: Pricing configuration's price, flagged for review.* **Decide: PM and Finance.**
 
-**Q4.** The Delivery balances page says "Browser-local balances · verify before dispatch." In production, should this be a live server-side view, or is local state acceptable?
-_Assumption: Production should be server-side._
-_Decide: Engineering team._
+**Q4. What happens when the day's OPIS rate isn't posted, such as weekends and holidays?**
+*Assumption: use the last posted rate and keep its date on the ledger.* **Decide: PM.**
 
-**Q5.** For multi-product contracts with shared allocation (not split), when an order for one product is placed, does it deduct from the shared pool? And is the alert threshold based on the shared total, or per-product usage?
-_Assumption: Shared pool, alert is on the total._
-_Decide: Yash._
+**Q5. Are contract gallons net or gross?**
+*Assumption: the same gallons the customer is billed on.* **Decide: Finance.**
 
-**Q6.** What is the behaviour when a contract's "Overage rule = Allowed" and there is no overage price set? Is the overage priced at the standard contract rate or at spot?
-_Assumption: At the contract rate (simplest and least surprising)._
-_Decide: Yash._
+**Q6. Are OPIS Medium and OPIS Average the same benchmark?**
+*Assumption: both are kept until confirmed.* **Decide: PM.**
 
-**Q7.** Index-linked and cost-plus price basis options exist in the form but the calculation engine is out of scope for Phase 1. Should these options be hidden, greyed out, or shown as "coming soon"?
-_Assumption: Greyed out with a "Phase 2" tooltip._
-_Decide: Yash._
+**Q7. Does Additional volume keep the original's products and places locked?**
+*Assumption: yes, so it takes over when the original runs out.* **Decide: PM.**
 
-**Q8.** The contract detail header shows "N blocked orders" linking to `/orders?blocked=true` without filtering to this contract. Should blocked orders be filterable by contract?
-_Assumption: Yes, the link should filter to the specific contract._
-_Decide: Yash — this may require the blocked orders page to accept a contract_id filter._
+**Q8. Should cash-on-delivery customers always be blocked at the remaining gallons, even if the contract allows overage?** (ClickUp `z97h2mq8bu`)
+*Assumption: no, the contract's overage rule decides for everyone.* **Decide: PM.**
 
-**Q9.** For the Contract selection rules, is "browser-local" acceptable for the new UI prototype, or should these be persisted in the database from day one?
-_Assumption: Prototype can be browser-local; production build must persist server-side._
-_Decide: Engineering team._
+**Q9. If one product on an order is blocked, does the whole order wait?**
+*Assumption: only that line waits.* **Decide: Dispatch.**
 
----
+**Q10. Do contracts need the ERP's own contract number?**
+*Assumption: not in Phase 1.* One customer asked to keep the same number in both systems. **Decide: PM.**
 
-*Most important open question to settle before building: **Q2 (overlapping contracts for the same customer + product)** — it determines whether we need a validation on create/update and how the selection rule engine should behave when two contracts both match.*
+**Q11. Should an exhausted contract allow a gallons increase?**
+*Assumption: no, add a volume contract or renew.* **Decide: PM.**
+
+**Q12.** *Decided (Yash, 2026-12-21):* contracts are used one at a time, first one first, and a delivery splits when it crosses two.
+
+**Q13.** *Decided (Yash, 2026-12-22):* overage is Block or Allow at overage price only. Falling back to the standard price was removed. **Worth confirming with the PM:** on three calls, a standard or spot price was discussed as what applies once a contract runs out, and one customer confirmed that is how they work today. Without it, the pricing team has to type an overage price on each contract, and it won't follow the market.
+
+**Q14.** *Decided (Yash, 2026-12-22):* price basis is Firm or Index-linked. Fixed, Cost-plus and Price determination were removed.

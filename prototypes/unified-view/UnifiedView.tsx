@@ -259,14 +259,14 @@ const PRICING_NAV: NavItem[] = [
   { key: "pricing-order-well", label: "Order well", icon: <ClipboardList /> },
   { key: "pricing-configuration", label: "Pricing configuration", icon: <SlidersHorizontal /> },
   { key: "pricing-setup", label: "Pricing setup", icon: <Settings /> },
+  /* CONTRACTS BELOW PRICING SETUP (Yash, 2026-12-22). */
+  { key: "pricing-contracts", label: "Contracts", icon: <FileSignature /> },
   /* CHANGE LOG ABOVE TODAY'S PRICING (Yash, 2026-11-17). */
   { key: "pricing-change-log", label: "Change log", icon: <History /> },
   { key: "pricing-today", label: "Today's pricing", icon: <CalendarClock /> },
   { key: "pricing-hub", label: "Hub-based pricing", icon: <Warehouse /> },
   { key: "pricing-insights", label: "Order pricing insights", icon: <ChartColumn /> },
   { key: "pricing-notices", label: "Price notices", icon: <Bell /> },
-  /* CONTRACTS AFTER PRICE NOTICES (Yash, 2026-12-21). */
-  { key: "pricing-contracts", label: "Contracts", icon: <FileSignature /> },
 ];
 
 /**

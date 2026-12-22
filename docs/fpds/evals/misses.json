@@ -1044,6 +1044,19 @@
         "id": "first-three-fill-the-truck",
         "status": "built"
       }
+    },
+    {
+      "id": "M-080",
+      "date": "2026-12-22",
+      "title": "Let one test answer two questions: a full truck was reported as incompatible",
+      "where": "Load planning · fuel — V3 orders column and the drop",
+      "foundBy": "pavan",
+      "pattern": "one-test-two-questions",
+      "why": "sp2OrderFits was built on a helper that asked \"is there a bay on this rig that could take this product right now\" — free, or already holding the same grade. That answers two different questions at once: what the truck is placarded for, which never changes, and whether there is room on the load being built, which changes with every drop. So three orders onto BT-34 and the column filed all seventy-seven remaining orders under Incompatible products. None of them were. Pavan: \"Why is it complicating things when it should be simple? ... If I need to add more orders, it's obvious that it cannot be incompatible products.\" I had hit the same conflation an hour earlier at the drop, fixed it there, and did not look for the other callers. The helper is gone; the two questions are kept apart and never asked as one.",
+      "check": {
+        "id": "full-is-not-incompatible",
+        "status": "built"
+      }
     }
   ]
 }

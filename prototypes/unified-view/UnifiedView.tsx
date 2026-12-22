@@ -86,6 +86,7 @@ import { MasterCustomersScreen } from "./masterdata/CustomersScreen";
 import { MasterShipTosScreen } from "./masterdata/ShipTosScreen";
 import { MasterSuppliersScreen, MasterTerminalsScreen } from "./masterdata/FuelSourceScreens";
 import { AppShell } from "@/components/app-shell";
+import { PageHostContext, leavePages, usePageStack, type Crumb } from "./pageStack";
 import type { NavGroup, NavItem } from "@/components/navigation-drawer";
 import { TopBar } from "@/components/top-bar";
 import { AccessibilityPanel } from "@/components/theme";
@@ -762,6 +763,24 @@ const [archiveVersion, setArchiveVersion] = React.useState<"v1" | "v2">("v1");
   React.useEffect(() => {
     if (screenKey !== "pricing-log-activity") clearTrail();
   }, [screenKey]);
+  /* THE CONTENT AREA HOSTS FULL PAGES (Yash, 2026-12-22) — see pageStack. */
+  const [pageHost, setPageHost] = React.useState<HTMLElement | null>(null);
+  const findHost = React.useCallback((el: HTMLDivElement | null) => setPageHost(el?.closest("section") ?? null), []);
+  const pagesOpen = usePageStack().length > 0;
+  /* The path to the list: its menu page and that page's parent, by the menu's
+     own names; a page named like its parent (Contracts) is said once. */
+  const pageTrail = React.useMemo<Crumb[]>(() => {
+    if (accountTitle || !active) return [];
+    const parent = subGroups?.flatMap((g) => g.items).find((i) => i.children?.some((c) => c.key === subKey));
+    const open = (key: string) => () => setSubKey(key);
+    const path: Crumb[] = [
+      { label: active.label, onSelect: () => setSubKey(firstSubKey(active.key)) },
+      ...(parent ? [{ label: parent.label, onSelect: open(parent.children![0].key) }] : []),
+      ...(activeSub ? [{ label: activeSub.label, onSelect: open(activeSub.key) }] : []),
+    ].slice(-2);
+    return path.filter((c, i) => path[i + 1]?.label !== c.label);
+  }, [accountTitle, active, activeSub, subGroups, subKey]);
+  const pageHostValue = React.useMemo(() => ({ host: pageHost, trail: pageTrail }), [pageHost, pageTrail]);
   const feedTrail = screenKey === "pricing-log-activity" ? pricingNav.trail : null;
   /* Leaving Recurring closes its archive, so coming back opens the live screen. */
   React.useEffect(() => {
@@ -1255,10 +1274,13 @@ const [archiveVersion, setArchiveVersion] = React.useState<"v1" | "v2">("v1");
               activeSub={subKey}
               onModuleChange={switchModule}
               onLoadingChange={setLoadingModule}
-              onNavigate={(area, sub) => {
-                setNavKey(area);
-                setSubKey(sub ?? firstSubKey(area));
-              }}
+              /* The menu works while a page is open: it closes first. */
+              onNavigate={(area, sub) =>
+                leavePages(() => {
+                  setNavKey(area);
+                  setSubKey(sub ?? firstSubKey(area));
+                })
+              }
             />
           ) : (
           <NavRail
@@ -1299,7 +1321,11 @@ const [archiveVersion, setArchiveVersion] = React.useState<"v1" | "v2">("v1");
       >
         {/* WHILE A MODULE LOADS, its page is shimmering placeholders
             (Pavan, 2026-10-10). */}
-        {loadingModule ? <ModuleSkeleton /> : screen}
+        <PageHostContext.Provider value={pageHostValue}>
+          <div ref={findHost} className="contents" inert={pagesOpen}>
+            {loadingModule ? <ModuleSkeleton /> : screen}
+          </div>
+        </PageHostContext.Provider>
         <GlobalSearch
           open={searchOpen}
           onOpenChange={setSearchOpen}

@@ -114,11 +114,12 @@ export function SelectionTabsMultiSelect({
           </span>
           {about[o].end && <span className="shrink-0 tabular-nums text-muted-foreground">{about[o].end}</span>}
         </span>
-        {about[o].lines?.map((l) => (
-          <span key={l} className="truncate text-xs text-muted-foreground">
-            {l}
+        {/* ONE LINE, PARTED BY DOTS (Yash, 2026-12-22 — an asset's stacked lines). */}
+        {!!about[o].lines?.length && (
+          <span className="truncate text-xs text-muted-foreground" title={about[o].lines.join(" · ")}>
+            {about[o].lines.join(" · ")}
           </span>
-        ))}
+        )}
       </span>
     ) : (
       <span className="flex-1 truncate">{o}</span>

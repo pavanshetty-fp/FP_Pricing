@@ -1,5 +1,5 @@
 import * as React from "react";
-import { PanelLeftClose, PanelLeftOpen } from "lucide-react";
+import { ChevronRight, PanelLeftClose, PanelLeftOpen } from "lucide-react";
 import { cn } from "@/lib/utils";
 import {
   Tooltip,
@@ -7,6 +7,7 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip";
 import type { NavGroup, NavItem } from "@/components/navigation-drawer";
+import { leavePages } from "./pageStack";
 
 /*
   THE ONE-PANEL NAVIGATION (Pavan, 2026-10-06, after the Lovable "unified UI"
@@ -132,6 +133,9 @@ const FOLD_MS = 200;
 const MOVE_MS = 260;
 const UNFOLD_MS = 240;
 const EASE = "cubic-bezier(0.2, 0, 0, 1)";
+/* A SUBMENU FOLDS QUICKLY (Yash, 2026-12-22) — a small, frequent act, so
+   shorter than the module's fold, on the same curve. */
+const MENU_MS = 150;
 
 export function ModuleSidebar({
   modules,
@@ -290,6 +294,24 @@ export function ModuleSidebar({
   const isActive = (p: Page) =>
     p.area === activeArea &&
     (p.sub === null ? activeSub === null : p.sub === activeSub);
+  /* A MENU WITH A SUBMENU FOLDS, AT EVERY LEVEL (Yash, 2026-12-22, approved
+     by Pavan) — closed until you are in it. Its arrow only opens and closes;
+     its name opens it and goes to its first page (IX-91). */
+  const [openMenus, setOpenMenus] = React.useState<ReadonlySet<string>>(new Set());
+  const setMenu = (key: string, on: boolean) =>
+    setOpenMenus((o) => {
+      const next = new Set(o);
+      if (on) next.add(key);
+      else next.delete(key);
+      return next;
+    });
+  const holdsActive = (p: Page): boolean => (p.children ? p.children.some(holdsActive) : isActive(p));
+  const menusTo = (pages: Page[], at = ""): string[] =>
+    pages.filter((p) => p.children && holdsActive(p)).flatMap((p) => [`${at}/${p.label}`, ...menusTo(p.children!, `${at}/${p.label}`)]);
+  const activeMenus = menusTo(sections.flatMap((x) => x.pages)).join("|");
+  React.useEffect(() => {
+    if (activeMenus) setOpenMenus((o) => new Set([...o, ...activeMenus.split("|")]));
+  }, [activeModule, activeArea, activeSub, activeMenus]);
 
   /* ── COLLAPSED — an icon rail ── */
   if (collapsed) {
@@ -367,7 +389,7 @@ export function ModuleSidebar({
                   type="button"
                   aria-label={m.name}
                   disabled={busy}
-                  onClick={() => onModuleChange(m.key)}
+                  onClick={() => leavePages(() => onModuleChange(m.key))}
                   className={cn(iconBtn(false), busy && "pointer-events-none opacity-40")}
                 >
                   {m.icon}
@@ -418,7 +440,8 @@ export function ModuleSidebar({
                     type="button"
                     aria-expanded={open}
                     disabled={busy && progress !== m.key}
-                    onClick={() => !open && pick(m.key)}
+                    /* An open page closes first (its own discard question included). */
+                    onClick={() => !open && leavePages(() => pick(m.key))}
                     className={cn(
                       "relative flex h-10 w-full items-center gap-2.5 overflow-hidden rounded-lg px-2.5 text-sm outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring/50 [&_svg]:size-[18px]",
                       busy && progress !== m.key && !(progress === null && open)
@@ -485,14 +508,18 @@ export function ModuleSidebar({
                             </span>
                           )}
                           {sec.pages.map((p) => {
-                            const row = (p: Page, child = false) => {
-                            const on = isActive(p) && !p.children;
+                            const row = (p: Page, child = false, menu?: string) => {
+                            /* Closed, a menu carries the mark of the page inside it. */
+                            const on = p.children ? !openMenus.has(menu!) && holdsActive(p) : isActive(p);
                             return (
                               <button
                                 key={`${p.area}:${p.sub ?? ""}`}
                                 type="button"
                                 aria-current={on ? "page" : undefined}
-                                onClick={() => onNavigate(p.area, p.sub)}
+                                onClick={() => {
+                                  if (menu) setMenu(menu, true);
+                                  onNavigate(p.area, p.sub);
+                                }}
                                 className={cn(
                                   "relative flex h-9 w-full items-center gap-2.5 rounded-lg text-[13px] outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring/50 [&_svg]:size-4",
                                   on
@@ -503,6 +530,7 @@ export function ModuleSidebar({
                                   child && "before:hidden",
                                   /* A PAGE WITHOUT AN ICON IS A THIRD-LEVEL PAGE — tighter, so its name fits. */
                                   p.icon ? "px-2.5" : "px-1.5",
+                                  menu && "pr-5",
                                 )}
                               >
                                 {p.icon && <span className="flex shrink-0">{p.icon}</span>}
@@ -514,12 +542,36 @@ export function ModuleSidebar({
                             /* THE TREE — a vertical bar down from the page, a
                                short horizontal one into each of its pages; a
                                page with pages carries its own tree (Freight). */
-                            const tree = (p: Page, child: boolean): React.ReactNode => (
-                              <React.Fragment key={`${p.area}:${p.sub ?? ""}:tree`}>
-                                {row(p, child)}
-                                <div className={cn("flex flex-col gap-0.5", child ? "pl-1" : "pl-6")}>
+                            const tree = (p: Page, child: boolean, at = ""): React.ReactNode => {
+                              const key = `${at}/${p.label}`;
+                              const shown = openMenus.has(key);
+                              return (
+                              <div key={key}>
+                                <div className="relative">
+                                  {row(p, child, key)}
+                                  <button
+                                    type="button"
+                                    aria-label={`${shown ? "Collapse" : "Expand"} ${p.label}`}
+                                    aria-expanded={shown}
+                                    onClick={() => setMenu(key, !shown)}
+                                    className="absolute top-1.5 right-0 flex size-6 items-center justify-center rounded-md text-muted-foreground outline-none transition-colors hover:text-sidebar-foreground focus-visible:ring-2 focus-visible:ring-ring/50 [&_svg]:size-3.5"
+                                  >
+                                    <ChevronRight className={cn("transition-transform duration-150 motion-reduce:transition-none", shown && "rotate-90")} />
+                                  </button>
+                                </div>
+                                <div
+                                  aria-hidden={!shown}
+                                  inert={!shown}
+                                  className="grid motion-reduce:transition-none"
+                                  style={{
+                                    gridTemplateRows: shown ? "1fr" : "0fr",
+                                    opacity: shown ? 1 : 0,
+                                    transition: `grid-template-rows ${MENU_MS}ms ${EASE}, opacity ${MENU_MS}ms ${EASE}`,
+                                  }}
+                                >
+                                <div className={cn("flex min-h-0 flex-col gap-0.5 overflow-hidden", child ? "-ml-1 pl-2" : "pl-6")}>
                                   {p.children!.map((c, k) => (
-                                    <div key={c.sub} className={cn("relative", child ? "pl-2" : "pl-3")}>
+                                    <div key={c.label} className={cn("relative first:mt-0.5", child ? "pl-2" : "pl-3")}>
                                       <span
                                         aria-hidden
                                         className={cn(
@@ -528,12 +580,14 @@ export function ModuleSidebar({
                                         )}
                                       />
                                       <span aria-hidden className={cn("absolute top-[18px] -left-1.5 h-px bg-fp-shell-guide", child ? "w-3.5" : "w-[18px]")} />
-                                      {c.children ? tree(c, true) : row(c, true)}
+                                      {c.children ? tree(c, true, key) : row(c, true)}
                                     </div>
                                   ))}
                                 </div>
-                              </React.Fragment>
-                            );
+                                </div>
+                              </div>
+                              );
+                            };
                             return tree(p, false);
                           })}
                         </div>

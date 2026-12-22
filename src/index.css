@@ -2013,6 +2013,20 @@ th:is([aria-sort="ascending"], [aria-sort="descending"]) button {
   padding-inline: var(--fp-page-pad, 1rem);
 }
 
+/* FULL PAGE: THE CARDS ON THE LEFT, THE FORM ON THE RIGHT (Yash, 2026-12-22,
+   agreed with Pavan). Every record's form-and-cards grid names --fp-rail-w and
+   ends with its cards; a full page only swaps the two. Side sheet and modal
+   keep the cards on the right (IX-100). */
+@media (width >= 64rem) {
+  [data-fp-page] [class*="minmax(0,1fr)_var(--fp-rail-w"]:has(> :nth-child(2)) {
+    grid-template-columns: var(--fp-rail-w, 340px) minmax(0, 1fr);
+  }
+  [data-fp-page] [class*="minmax(0,1fr)_var(--fp-rail-w"] > :nth-child(n + 2):last-child,
+  [data-fp-page] [data-sheet-rail] {
+    order: -1;
+  }
+}
+
 /* INFORMATION PAGE VIEW — THE WIREFRAME PREVIEW (Pavan, 2026-11-13). In the
    Settings sheet, a lo-fi page that opens a record the chosen way, on a loop:
    the side sheet slides in from the right, the modal grows in the middle, the

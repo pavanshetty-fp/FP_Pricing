@@ -255,33 +255,40 @@ export function pickRows(rows: string[], i: number, next: string[]) {
   return out.length ? out : [""];
 }
 
-/** Applies to, then its ship-tos or assets, market and county. */
+/** Applies to, then its ship-tos or assets, market and county. The contract
+ *  form puts its Customer first and its Products after (`lead`, `products`). */
 function ScopeFields({
   customerId,
   t,
   patch,
   locked,
   placesId,
+  lead,
+  products,
 }: {
   customerId: string;
   t: Pick<Terms, "appliesTo" | "shiptoIds" | "assetIds" | "market" | "county">;
   patch: (p: Partial<Terms>) => void;
   locked?: boolean;
   placesId: string;
+  lead?: React.ReactNode;
+  products?: React.ReactNode;
 }) {
   const counties = customerId ? countiesFor(customerId) : [];
   const say = () => locked && toast.message("Locked: contract has linked orders, deliveries or a pending update");
   return (
     <div className="grid grid-cols-2 gap-x-6 gap-y-5" onPointerDownCapture={say}>
+      {lead}
       <SheetField label="Applies to">
         {/* ALL THREE, ALWAYS (Lovable mock) — every customer can pick assets. */}
         <Choice<AppliesTo> value={t.appliesTo} labels={APPLIES_LABEL} onChange={(appliesTo) => patch({ appliesTo, shiptoIds: [], assetIds: [] })} label="Applies to" disabled={locked || !customerId} />
       </SheetField>
       {t.appliesTo !== "customer" && (
-        <div id={placesId}>
+        <div id={placesId} className={cn(lead && "col-span-2")}>
           <PlacesField key={`${customerId}-${t.appliesTo}`} customerId={customerId} t={t} patch={patch} locked={locked} />
         </div>
       )}
+      {products}
       <SheetField label="Market">
         <Combobox className="w-full" value={t.market || ALL_MARKETS} options={[ALL_MARKETS, ...MARKETS]} disabled={locked} onValueChange={(v) => patch({ market: v === ALL_MARKETS ? "" : v })} aria-label="Market" />
       </SheetField>
@@ -512,10 +519,10 @@ const ratesCols = (t: Terms) => [CELL.name, ...(t.basis === "index" ? [CELL.numb
 /**
  * THE PRICE, AS THE MOCK ORDERS IT (Yash, 2026-12-22): the basis and, when
  * index-linked, its benchmark and comparison; the product-specific checkbox;
- * then the shared price and gallons — or, ticked, the product table in its own
- * section after this one. Pricing artifacts follow in theirs.
+ * then the shared price and gallons — or, ticked, the product table in their
+ * place, under the checkbox that opens it. Pricing artifacts follow in theirs.
  */
-function PriceFields({ t, patch, productIds }: { t: Terms; patch: (p: Partial<Terms>) => void; productIds: string[] }) {
+function PriceFields({ t, patch, productIds, ratesId }: { t: Terms; patch: (p: Partial<Terms>) => void; productIds: string[]; ratesId: string }) {
   const index = t.basis === "index";
   const askPrice = !index || t.comparison !== "none";
   const bench = t.benchmark || BENCHMARKS[0];
@@ -559,6 +566,11 @@ function PriceFields({ t, patch, productIds }: { t: Terms; patch: (p: Partial<Te
         />
         <Info about="Product-specific rates and allocations">{INFO.split}</Info>
       </div>
+      {t.split && (
+        <div id={ratesId} className="overflow-hidden rounded-lg border border-border">
+          <ProductRatesTable t={t} patch={patch} productIds={productIds} />
+        </div>
+      )}
       {!t.split && (
         <div className="grid grid-cols-2 gap-x-6 gap-y-5">
           {index && (
@@ -583,18 +595,13 @@ function PriceFields({ t, patch, productIds }: { t: Terms; patch: (p: Partial<Te
   );
 }
 
-/** Price, then the product table when split, then the pricing artifacts. */
+/** Price (with the product table when split), then the pricing artifacts. */
 function PriceSections({ t, patch, productIds, idPrefix }: { t: Terms; patch: (p: Partial<Terms>) => void; productIds: string[]; idPrefix: string }) {
   return (
     <>
       <SheetSection title="Price" id={`${idPrefix}-price`}>
-        <PriceFields t={t} patch={patch} productIds={productIds} />
+        <PriceFields t={t} patch={patch} productIds={productIds} ratesId={`${idPrefix}-rates`} />
       </SheetSection>
-      {t.split && (
-        <SheetSection title="Product rates" id={`${idPrefix}-rates`} flush>
-          <ProductRatesTable t={t} patch={patch} productIds={productIds} />
-        </SheetSection>
-      )}
       <SheetSection title="Pricing artifacts" id={`${idPrefix}-artifacts`}>
         <ArtifactFields t={t} patch={patch} />
       </SheetSection>
@@ -602,40 +609,42 @@ function PriceSections({ t, patch, productIds, idPrefix }: { t: Terms; patch: (p
   );
 }
 
-/** Monthly limit, rollover, overage and the alert. */
+/** Share of the gallons used that raises the alert. */
+const AlertField = ({ t, patch }: { t: Terms; patch: (p: Partial<Terms>) => void }) => (
+  <SheetField label="Alert at">
+    <NumField value={t.alertAt} unit="% used" label="Alert at" onChange={(alertAt) => patch({ alertAt })} />
+  </SheetField>
+);
+
+/** The monthly limit with the rollover it carries; overage beside it, with its price. */
 function LimitFields({ t, patch }: { t: Terms; patch: (p: Partial<Terms>) => void }) {
   return (
-    <div className="flex flex-col gap-5">
-      <div className="grid grid-cols-2 gap-x-6 gap-y-5">
+    <div className="grid grid-cols-2 items-start gap-x-6 gap-y-5">
+      <div className="flex flex-col gap-5">
         <SheetField label="Monthly limit">
           <NumField value={t.monthlyLimit} unit="gal" label="Monthly limit" onChange={(monthlyLimit) => patch({ monthlyLimit, rollover: monthlyLimit ? t.rollover : false })} />
         </SheetField>
-        <SheetField label="Alert at">
-          <NumField value={t.alertAt} unit="% used" label="Alert at" onChange={(alertAt) => patch({ alertAt })} />
-        </SheetField>
+        <CheckRow label="Roll unused monthly gallons forward" checked={t.rollover} onChange={(rollover) => patch({ rollover })} disabled={!t.monthlyLimit} />
       </div>
-      {/* ITS OWN ROW, UNDER THE LIMIT IT ROLLS (Yash, 2026-12-21 — it sat
-          off the field's line beside it). */}
-      <CheckRow label="Roll unused monthly gallons forward" checked={t.rollover} onChange={(rollover) => patch({ rollover })} disabled={!t.monthlyLimit} />
-      <SheetField label="Overage">
-        <RadioGroup value={t.overage} onValueChange={(v) => patch({ overage: v as Terms["overage"] })} className="flex gap-6">
-          {(Object.keys(OVERAGE_LABEL) as Terms["overage"][]).map((k) => (
-            <div key={k} className="flex items-center gap-2">
-              <RadioGroupItem value={k} id={`ov-${k}`} />
-              <Label htmlFor={`ov-${k}`} className="font-normal">
-                {OVERAGE_LABEL[k]}
-              </Label>
-            </div>
-          ))}
-        </RadioGroup>
-      </SheetField>
-      {t.overage === "set" && (
-        <div className="grid grid-cols-2 gap-x-6 gap-y-5">
+      <div className="flex flex-col gap-5">
+        <SheetField label="Overage">
+          <RadioGroup value={t.overage} onValueChange={(v) => patch({ overage: v as Terms["overage"] })} className="flex min-h-9 flex-wrap items-center gap-x-6 gap-y-2">
+            {(Object.keys(OVERAGE_LABEL) as Terms["overage"][]).map((k) => (
+              <div key={k} className="flex items-center gap-2">
+                <RadioGroupItem value={k} id={`ov-${k}`} />
+                <Label htmlFor={`ov-${k}`} className="font-normal">
+                  {OVERAGE_LABEL[k]}
+                </Label>
+              </div>
+            ))}
+          </RadioGroup>
+        </SheetField>
+        {t.overage === "set" && (
           <SheetField label="Overage price" required>
             <NumField value={t.overagePrice} unit="$/gal" label="Overage price" onChange={(overagePrice) => patch({ overagePrice })} />
           </SheetField>
-        </div>
-      )}
+        )}
+      </div>
     </div>
   );
 }
@@ -766,7 +775,7 @@ export function ContractFormSheet({ kind, fromId, level, onClose, onCreated }: {
     !d.start && { key: "start", label: "Pick a start date", target: "cf-dates" },
     !d.end && { key: "end", label: "Pick an end date", target: "cf-dates" },
     d.start && d.end && d.end < d.start && { key: "dates", label: "End after the start", target: "cf-dates" },
-    d.payment.type === "budget" && !d.payment.firstDue && { key: "due", label: "Pick the first payment date", target: "cf-pay" },
+    d.payment.type === "budget" && !d.payment.firstDue && { key: "due", label: "Pick the first payment date", target: "cf-dates" },
   ]);
   const est = d.gallons > 0 ? estimateOf({ ...t, updates: [] } as unknown as Contract) : 0;
   return (
@@ -791,58 +800,51 @@ export function ContractFormSheet({ kind, fromId, level, onClose, onCreated }: {
         onCreated(c.id);
       }}
     >
-      <SheetSection title="Customer" id="cf-who">
+      {/* FIVE GROUPS, AS THE MOCK (Yash, 2026-12-22): who and what · price ·
+          dates and payment · gallon limits · alerts and notes. Pricing
+          artifacts keep their own; the priority table shows when it applies. */}
+      <SheetSection title="Customer and products" id="cf-who">
         <div className="flex flex-col gap-5">
-          <div className="grid grid-cols-2 gap-x-6 gap-y-5">
-            <SheetField label="Customer" required>
-              <Combobox
-                className="w-full"
-                value={d.customerId ? customerOf(d.customerId).name : ""}
-                options={CUSTOMERS.map((c) => c.name)}
-                placeholder="Select customer"
-                disabled={!!from}
-                onValueChange={(name) => patch({ customerId: CUSTOMERS.find((c) => c.name === name)?.id ?? "", appliesTo: "customer", shiptoIds: [], assetIds: [], county: "" })}
-                aria-label="Customer"
-              />
-            </SheetField>
-            <SheetField label="Contract owner">
-              <Input value={d.owner} onChange={(e) => patch({ owner: e.target.value })} aria-label="Contract owner" />
-            </SheetField>
-          </div>
-          <ScopeFields customerId={d.customerId} t={d} patch={patch} locked={sameLine} placesId="cf-places" />
-        </div>
-      </SheetSection>
-      <SheetSection title="Fuel products" id="cf-products">
-        <SheetField label="Products" required>
-          {/* THE CHECKBOX LIST, AS THE TABLE CELL (Yash, 2026-12-21/22 — no
-              chips); boxed as a field. Rule raised with Pavan. */}
-          <FieldBox disabled={sameLine}>
-            <SelectionTabsMultiSelect
-              values={d.productIds.map((x) => productOf(x).name)}
-              options={PRODUCTS.map((p) => p.name)}
-              placeholder="Select products"
-              unitLabel="product"
-              fill
-              disabled={sameLine}
-              aria-label="Products"
-              onChange={(names) => onProducts(names.map((n) => PRODUCTS.find((p) => p.name === n)?.id).filter((x): x is string => !!x))}
-            />
-          </FieldBox>
-        </SheetField>
-      </SheetSection>
-      <PriceSections t={t} patch={patch} productIds={d.productIds} idPrefix="cf" />
-      <SheetSection title="Dates" id="cf-dates">
-        <div className="grid grid-cols-2 gap-x-6 gap-y-5">
-          <SheetField label="Valid from" required>
-            <DayField value={d.start} label="Valid from" onChange={(v) => patch({ start: fromDate(v) })} />
-          </SheetField>
-          <SheetField label="Valid through" required>
-            <DayField value={d.end} label="Valid through" min={d.start} onChange={(v) => patch({ end: fromDate(v, true) })} />
-          </SheetField>
-        </div>
-      </SheetSection>
-      <SheetSection title="Customer commitment" id="cf-commit">
-        <div className="flex flex-col gap-5">
+          <ScopeFields
+            customerId={d.customerId}
+            t={d}
+            patch={patch}
+            locked={sameLine}
+            placesId="cf-places"
+            lead={
+              <SheetField label="Customer" required>
+                <Combobox
+                  className="w-full"
+                  value={d.customerId ? customerOf(d.customerId).name : ""}
+                  options={CUSTOMERS.map((c) => c.name)}
+                  placeholder="Select customer"
+                  disabled={!!from}
+                  onValueChange={(name) => patch({ customerId: CUSTOMERS.find((c) => c.name === name)?.id ?? "", appliesTo: "customer", shiptoIds: [], assetIds: [], county: "" })}
+                  aria-label="Customer"
+                />
+              </SheetField>
+            }
+            products={
+              <div id="cf-products" className="col-span-2">
+                <SheetField label="Products" required>
+                  {/* THE CHECKBOX LIST, AS THE TABLE CELL (Yash, 2026-12-21/22 — no
+                      chips); boxed as a field. Rule raised with Pavan. */}
+                  <FieldBox disabled={sameLine}>
+                    <SelectionTabsMultiSelect
+                      values={d.productIds.map((x) => productOf(x).name)}
+                      options={PRODUCTS.map((p) => p.name)}
+                      placeholder="Select products"
+                      unitLabel="product"
+                      fill
+                      disabled={sameLine}
+                      aria-label="Products"
+                      onChange={(names) => onProducts(names.map((n) => PRODUCTS.find((p) => p.name === n)?.id).filter((x): x is string => !!x))}
+                    />
+                  </FieldBox>
+                </SheetField>
+              </div>
+            }
+          />
           <div className="grid grid-cols-2 gap-x-6 gap-y-5">
             <SheetField label="Commitment date">
               <DayField value={d.commitment.at} label="Commitment date" onChange={(v) => patch({ commitment: { ...d.commitment, at: fromDate(v) } })} />
@@ -854,8 +856,15 @@ export function ContractFormSheet({ kind, fromId, level, onClose, onCreated }: {
           <CheckRow label="Record customer commitment" checked={d.commitment.recorded} onChange={(recorded) => patch({ commitment: { ...d.commitment, recorded } })} />
         </div>
       </SheetSection>
-      <SheetSection title="Payment" id="cf-pay">
+      <PriceSections t={t} patch={patch} productIds={d.productIds} idPrefix="cf" />
+      <SheetSection title="Dates and payment" id="cf-dates">
         <div className="grid grid-cols-2 gap-x-6 gap-y-5">
+          <SheetField label="Valid from" required>
+            <DayField value={d.start} label="Valid from" onChange={(v) => patch({ start: fromDate(v) })} />
+          </SheetField>
+          <SheetField label="Valid through" required>
+            <DayField value={d.end} label="Valid through" min={d.start} onChange={(v) => patch({ end: fromDate(v, true) })} />
+          </SheetField>
           <SheetField label="Payment type">
             <Choice value={d.payment.type} labels={PAYMENT_LABEL} onChange={(type) => patch({ payment: { ...d.payment, type } })} label="Payment type" />
           </SheetField>
@@ -878,8 +887,18 @@ export function ContractFormSheet({ kind, fromId, level, onClose, onCreated }: {
         <LimitFields t={t} patch={patch} />
       </SheetSection>
       <ContractPriority d={d} />
-      <SheetSection title="Notes" id="cf-notes">
-        <Textarea rows={3} value={d.notes} onChange={(e) => patch({ notes: e.target.value })} placeholder="Enter notes" aria-label="Notes" />
+      <SheetSection title="Alerts and notes" id="cf-notes">
+        <div className="flex flex-col gap-5">
+          <div className="grid grid-cols-2 gap-x-6 gap-y-5">
+            <AlertField t={t} patch={patch} />
+            <SheetField label="Contract owner">
+              <Input value={d.owner} onChange={(e) => patch({ owner: e.target.value })} aria-label="Contract owner" />
+            </SheetField>
+          </div>
+          <SheetField label="Notes">
+            <Textarea rows={3} value={d.notes} onChange={(e) => patch({ notes: e.target.value })} placeholder="Enter notes" aria-label="Notes" />
+          </SheetField>
+        </div>
       </SheetSection>
     </RecordSheet>
   );
@@ -975,6 +994,7 @@ export function UpdateSheet({ id, split, level, onClose }: { id: string; split?:
                 <SheetField label="Valid through">
                   <DayField value={t.end} label="Valid through" min={c.start} onChange={(v) => patch({ end: fromDate(v, true)! })} />
                 </SheetField>
+                <AlertField t={t} patch={patch} />
               </div>
               <LimitFields t={t} patch={patch} />
             </div>

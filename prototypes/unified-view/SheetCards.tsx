@@ -371,6 +371,7 @@ export function SheetRail({
   return (
     <aside
       ref={ref}
+      data-sheet-rail=""
       data-fill={fill ? "" : undefined}
       className={cn(
         "flex min-w-0 flex-col gap-6 lg:sticky lg:top-0 lg:max-h-(--rail-max) lg:overflow-y-auto lg:overscroll-contain",

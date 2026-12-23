@@ -1,7 +1,8 @@
 import type { ConfigRow, EntityMap } from "./changeLog";
 import { placeOfConfig } from "./bulkRules";
-import { amountOn, feesOnRow, ruleHolds, type Fee, type OrderFacts } from "./fees";
+import { amountOn, feesOnRow, isCharged, perGallon, ruleHolds, type Fee, type OrderFacts } from "./fees";
 import { matchesFor, originByName, rateFor, shortfallFor, type Match } from "./freight";
+import { settleFees, type FeeCut, type MultiFee } from "./multiFee";
 import { cityOfMarket, roadMiles, townPoint, type Point } from "./nearestMarket";
 import { productOf, shiptoOf } from "./seed";
 
@@ -84,6 +85,52 @@ function loadDecides(f: Fee, miles: number | null): boolean {
   return a.kind === "flat" ? a.per !== "gallon" || f.when === "rule" : a.rangeBy === "quantity" || (a.rangeBy === "distance" && miles !== null);
 }
 
+/** A plain delivery of `gallons` — what a fee reads when no order exists yet. */
+const factsOfLoad = (gallons: number, miles: number | null, t: number): OrderFacts => ({
+  orderType: "Delivery",
+  createdAt: t,
+  plannedAt: t,
+  deliveredAt: t,
+  orderedGallons: gallons,
+  deliveredGallons: gallons,
+  assetTypes: [],
+  assets: 0,
+  miles: miles ?? 0,
+  minutesOnSite: null,
+  productTotal: 0,
+  vendor: null,
+});
+const onLoad = (f: Fee, miles: number | null, facts: OrderFacts) => loadDecides(f, miles) && (f.when !== "rule" || ruleHolds(f.rule, facts) === "yes");
+
+/** The freight that prices this ship-to × product, and its miles from the
+ *  basis's terminal, or the freight's own start; null when neither is known. */
+function freightOf(r: ConfigRow, ents: EntityMap, b: Basis) {
+  const place = placeOfConfig(r, ents);
+  const m = matchesFor(place, null)[0] as Match | undefined;
+  const from = pointOf(b.terminal || ownStart(m, place.hub));
+  const to = townPoint(shiptoOf(r.shiptoId).address);
+  return { hub: place.hub, m, miles: from && to ? roadMiles(from, to) : null };
+}
+export const loadMiles = (r: ConfigRow, ents: EntityMap, b: Basis) => freightOf(r, ents, b).miles;
+
+export interface LoadFee {
+  fee: Fee;
+  /** $/gal on the load, after Multiple fees on one order. */
+  value: number;
+  cut?: FeeCut;
+}
+/** THE FEES ON A LOAD, FOR THE PRICE SUMMARY (Yash, 2026-12-24) — the
+ *  per-gallon ones and the ones the load decides, settled as on an order. A
+ *  fee known only on the order (a day, hours on site, a review) is not in it. */
+export function loadFees(fees: Fee[], gallons: number, miles: number | null, t: number, multi: MultiFee | undefined): LoadFee[] {
+  const facts = factsOfLoad(gallons, miles, t);
+  const lines = fees
+    .map((f) => ({ fee: f, id: f.id, amount: isCharged(f) && perGallon(f) ? perGallon(f) * gallons : onLoad(f, miles, facts) ? (amountOn(f, facts) ?? 0) : 0 }))
+    .filter((x) => x.amount > 0);
+  const settled = settleFees(lines, multi);
+  return lines.map((x, i) => ({ fee: x.fee, value: round4(settled[i].amount / gallons), cut: settled[i].cut }));
+}
+
 export interface LoadCosts {
   /** $/gal, the shortfall on a minimum load spread over the gallons in it. */
   freight: number;
@@ -95,11 +142,7 @@ export interface LoadCosts {
 
 /** What a load of `b` costs this price in freight and fees, per gallon. */
 export function loadCosts(r: ConfigRow, ents: EntityMap, b: Basis, t: number): LoadCosts {
-  const place = placeOfConfig(r, ents);
-  const m = matchesFor(place, null)[0] as Match | undefined;
-  const from = pointOf(b.terminal || ownStart(m, place.hub));
-  const to = townPoint(shiptoOf(r.shiptoId).address);
-  const miles = from && to ? roadMiles(from, to) : null;
+  const { hub, m, miles } = freightOf(r, ents, b);
 
   let freight = 0;
   let quoted = false;
@@ -110,22 +153,9 @@ export function loadCosts(r: ConfigRow, ents: EntityMap, b: Basis, t: number): L
     else freight = round4(rate.rate + (shortfallFor(m.freight, b.gallons, r.productId)?.amount ?? 0) / b.gallons);
   }
 
-  const facts: OrderFacts = {
-    orderType: "Delivery",
-    createdAt: t,
-    plannedAt: t,
-    deliveredAt: t,
-    orderedGallons: b.gallons,
-    deliveredGallons: b.gallons,
-    assetTypes: [],
-    assets: 0,
-    miles: miles ?? 0,
-    minutesOnSite: null,
-    productTotal: 0,
-    vendor: null,
-  };
-  const fees = feesOnRow(r, place.hub)
-    .filter((x) => x.state === "applied" && loadDecides(x.fee, miles) && (x.fee.when !== "rule" || ruleHolds(x.fee.rule, facts) === "yes"))
+  const facts = factsOfLoad(b.gallons, miles, t);
+  const fees = feesOnRow(r, hub)
+    .filter((x) => x.state === "applied" && onLoad(x.fee, miles, facts))
     .map((x) => ({ name: x.fee.name, value: round4((amountOn(x.fee, facts) ?? 0) / b.gallons) }))
     .filter((x) => x.value !== 0);
   return { freight, quoted, fees };

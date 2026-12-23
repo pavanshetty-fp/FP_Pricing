@@ -1,3 +1,4 @@
+import type { MultiFee } from "./multiFee";
 import * as React from "react";
 import { toast } from "sonner";
 import {
@@ -289,14 +290,15 @@ export function savePricing(opts: {
   const vmIds = new Set(opts.baseline.map((r) => r.id));
   /* Vendor-specific rows ride on the records, outside the projected settings. */
   const rows0 = allOf(s).map((r) => {
-    const b = base.get(r.id) ?? r;
+    /* Multiple fees on one order saves on its own — what it is now stays. */
+    const b = { ...(base.get(r.id) ?? r), multiFee: r.multiFee };
     return vm && vmIds.has(r.id) ? { ...b, vendorMargins: vm.rows, passThrough: vm.passThrough } : b;
   });
   const proj = project(rows0, opts.edits, ents);
   const own = { ...s.customerOwn };
   const ownKey = opts.customer ? ownKeyOf(opts.customer.id, tpl ? "3pl" : "first") : "";
   if (opts.customer) {
-    if (opts.customer.before) own[ownKey] = opts.customer.after;
+    if (opts.customer.before) own[ownKey] = { ...opts.customer.after, multiFee: own[ownKey]?.multiFee };
     else if (opts.configure) own[ownKey] = opts.customer.after;
   }
   const ownMoved = !!opts.customer && JSON.stringify(opts.customer.before) !== JSON.stringify(opts.customer.after);
@@ -324,6 +326,8 @@ export function savePricing(opts: {
     return {
       ...n,
       ...(opts.configure ? { configured: true } : {}),
+      /* Set up on its own, it starts from its customer's multiple-fees setting. */
+      ...(opts.configure && opts.source === "shiptoInline" && !tpl ? { multiFee: r.multiFee ?? customerRecordFor(s.rows, s.customerOwn, r)?.multiFee } : {}),
       /* A ship-to edited on its own stops inheriting its customer's pricing. */
       ...(opts.source === "shiptoInline" && r.applied === "customer" ? { applied: "shipto" as const } : {}),
     };
@@ -429,7 +433,7 @@ export function resetToCustomer(rowId: string): string | null {
   const row = allOf(s).find((r) => r.id === rowId);
   const rec = row && customerRecordFor(allOf(s), s.customerOwn, row);
   if (!row || !rec) return null;
-  const target: ConfigRow = { ...row, rateType: rec.rateType, market: rec.market, margin: rec.margin, fees: rec.fees, taxes: rec.taxes, adders: rec.adders, vendorMargins: rec.vendorMargins, passThrough: rec.passThrough, applied: "customer", configured: true };
+  const target: ConfigRow = { ...row, rateType: rec.rateType, market: rec.market, margin: rec.margin, fees: rec.fees, taxes: rec.taxes, adders: rec.adders, multiFee: rec.multiFee, vendorMargins: rec.vendorMargins, passThrough: rec.passThrough, applied: "customer", configured: true };
   const marketVia = { ...s.marketVia };
   delete marketVia[row.id];
   return writeStates(new Map([[row.id, target]]), { source: "shiptoInline", resets: true, marketVia });
@@ -445,7 +449,7 @@ export function configureTplShiptos(customerId: string): string | null {
   const targets = new Map(
     s.tplRows
       .filter((r) => r.customerId === customerId && !r.configured)
-      .map((r): [string, ConfigRow] => [r.id, { ...r, rateType: rec.rateType, market: rec.market, margin: rec.margin, fees: rec.fees, taxes: rec.taxes, adders: rec.adders, vendorMargins: rec.vendorMargins, passThrough: rec.passThrough, applied: "customer", configured: true }])
+      .map((r): [string, ConfigRow] => [r.id, { ...r, rateType: rec.rateType, market: rec.market, margin: rec.margin, fees: rec.fees, taxes: rec.taxes, adders: rec.adders, multiFee: rec.multiFee, vendorMargins: rec.vendorMargins, passThrough: rec.passThrough, applied: "customer", configured: true }])
   );
   if (!targets.size) return null;
   return writeStates(targets, { source: "customer", configures: true, customerId, note: "3PL customer pricing reached its ship-tos" });
@@ -745,6 +749,67 @@ export function saveMarginSource(customerId: string, channel: Channel, before: M
   return id;
 }
 
+/** What a multiple-fees change is made on. */
+export type MultiFeeTarget = { kind: "customer"; customerId: string } | { kind: "shipto"; customerId: string; shiptoId: string };
+/** The records a multiple-fees change writes: the prices that inherit the
+ *  customer, or every price set up at the ship-to. First party only. */
+export const multiFeeRows = (t: MultiFeeTarget): ConfigRow[] =>
+  state.rows.filter((r) => r.configured && (t.kind === "customer" ? r.customerId === t.customerId && r.applied === "customer" : r.shiptoId === t.shiptoId));
+
+/**
+ * MULTIPLE FEES ON ONE ORDER (Yash, 2026-12-24) — saved as it is edited; one
+ * open sheet is one change, dropped when it ends where it started. On a
+ * ship-to it covers all its products, and they move to Ship-to pricing as any
+ * other ship-to change moves one. `baseline` is the records as the sheet
+ * found them; `moved` are the ones the sheet has moved for another reason.
+ */
+export function saveMultiFee(opts: { target: MultiFeeTarget; baseline: ConfigRow[]; after: MultiFee; note: string | null; changeId: string | null; moved?: string[] }): string | null {
+  const s = state;
+  const { target, after, note } = opts;
+  const base = new Map(opts.baseline.map((r) => [r.id, r]));
+  const shipto = target.kind === "shipto";
+  const rows = s.rows.map((r) => {
+    const b = base.get(r.id);
+    if (!b) return r;
+    if (!note) return { ...r, multiFee: b.multiFee, applied: opts.moved?.includes(r.id) ? r.applied : b.applied };
+    return { ...r, multiFee: after, applied: shipto ? ("shipto" as const) : r.applied };
+  });
+  const customerOwn = { ...s.customerOwn };
+  const own = customerOwn[target.customerId];
+  if (!shipto && own) customerOwn[target.customerId] = { ...own, multiFee: after };
+  /* THE CUSTOMER KEEPS ITS PRICING when its last inheriting ship-to leaves. */
+  if (shipto && !own && !rows.some((r) => r.customerId === target.customerId && r.applied === "customer" && r.configured)) {
+    const was = opts.baseline.find((r) => r.applied === "customer");
+    if (was) customerOwn[target.customerId] = was;
+  }
+  const without = s.changes.filter((c) => c.id !== opts.changeId);
+  if (!note) {
+    set({ rows, customerOwn, changes: without });
+    return null;
+  }
+  const prev = s.changes.find((c) => c.id === opts.changeId);
+  const id = prev?.id ?? nextId(s);
+  const t = prev?.madeAt ?? nowOf(s) + 60_000;
+  const rec: ChangeRecord = {
+    id,
+    title: note,
+    /* No price moves; the edit names the ship-to's prices so their history lists it. */
+    edits: shipto ? [{ setting: "fee", operation: "set", entityIds: [], rowIds: opts.baseline.map((r) => r.id) }] : [],
+    source: shipto ? "shiptoInline" : "customer",
+    by: CURRENT_USER,
+    madeAt: t,
+    effectiveAt: t,
+    status: "applied",
+    noChange: 0,
+    lines: [],
+    orders: [],
+    customerId: target.customerId,
+    note,
+  };
+  set({ rows, customerOwn, changes: [rec, ...without], tick: prev ? s.tick : s.tick + 1 });
+  return id;
+}
+
 /** THE TENANT SETTING (Yash, 2026-12-03) — logged like every other change. */
 export function setNearestOn(on: boolean): void {
   const s = state;
@@ -899,7 +964,7 @@ export function resetToDefault(rowId: string): string | null {
   if (!row || !rec) return null;
   return assignNearest([rowId], {
     force: true,
-    base: (r) => ({ ...r, rateType: rec.rateType, market: rec.market, margin: rec.margin, fees: rec.fees, taxes: rec.taxes, adders: rec.adders, configured: true }),
+    base: (r) => ({ ...r, rateType: rec.rateType, market: rec.market, margin: rec.margin, fees: rec.fees, taxes: rec.taxes, adders: rec.adders, multiFee: rec.multiFee, configured: true }),
     note: (_n, first) => `Reset to default · Market: ${first || marketName(s, rec.market)}`,
   });
 }
@@ -949,7 +1014,7 @@ export function setShiptoMode(customerId: string, mode: ShiptoMode, market?: str
     return assignNearest(
       empty.map((r) => r.id),
       {
-        base: d ? (r) => (r.configured ? r : { ...r, rateType: d.rateType, margin: d.margin, fees: d.fees, taxes: d.taxes, adders: d.adders, configured: true }) : undefined,
+        base: d ? (r) => (r.configured ? r : { ...r, rateType: d.rateType, margin: d.margin, fees: d.fees, taxes: d.taxes, adders: d.adders, multiFee: d.multiFee, configured: true }) : undefined,
         note: (k, first) => (k === 1 ? `Market assigned: ${first}` : `Nearest market assigned · ${plural(n, "ship-to")}`),
       }
     );
@@ -1000,7 +1065,7 @@ export function configureShiptos(customerId: string, nearest: boolean): void {
     return assignNearest(
       now.map((r) => r.id),
       {
-        base: (r) => ({ ...r, rateType: d.rateType, margin: d.margin, fees: d.fees, taxes: d.taxes, adders: d.adders, configured: true }),
+        base: (r) => ({ ...r, rateType: d.rateType, margin: d.margin, fees: d.fees, taxes: d.taxes, adders: d.adders, multiFee: d.multiFee, configured: true }),
         note: () => `Customer pricing inherited · nearest market · ${plural(n, "ship-to")}`,
       }
     );
@@ -1103,7 +1168,7 @@ export function moveExisting(customerId: string): string | null {
   const d = customerDefault(state, customerId);
   if (!d) return null;
   const targets = new Map(
-    mine.map((r) => [r.id, { ...r, rateType: d.rateType, market: d.market, margin: d.margin, fees: d.fees, taxes: d.taxes, adders: d.adders, applied: "customer" as const }])
+    mine.map((r) => [r.id, { ...r, rateType: d.rateType, market: d.market, margin: d.margin, fees: d.fees, taxes: d.taxes, adders: d.adders, multiFee: d.multiFee, applied: "customer" as const }])
   );
   const marketVia = { ...state.marketVia };
   mine.forEach((r) => delete marketVia[r.id]);
@@ -1132,7 +1197,7 @@ export function inheritUnpriced(customerId: string): string | null {
   const targets = new Map(
     mine.map((r) => {
       const keep = !!s.marketVia[r.id] && !!r.market;
-      return [r.id, { ...r, rateType: d.rateType, market: keep ? r.market : d.market, margin: d.margin, fees: d.fees, taxes: d.taxes, adders: d.adders, applied: keep ? ("shipto" as const) : ("customer" as const), configured: true }];
+      return [r.id, { ...r, rateType: d.rateType, market: keep ? r.market : d.market, margin: d.margin, fees: d.fees, taxes: d.taxes, adders: d.adders, multiFee: d.multiFee, applied: keep ? ("shipto" as const) : ("customer" as const), configured: true }];
     })
   );
   const n = new Set(mine.map((r) => r.shiptoId)).size;
@@ -1211,7 +1276,7 @@ export function addShipto(n: NewShipto): { shiptoId: string; changeIds: string[]
       const market = hand ?? (mode === "customer" ? d.market : "");
       /* A market picked by hand on a customer-priced ship-to gives it its own pricing. */
       const applied = hand && mode !== "nearest" ? ("shipto" as const) : r.applied;
-      return [r.id, { ...r, rateType: d.rateType, market, margin: d.margin, fees: d.fees, taxes: d.taxes, adders: d.adders, applied, configured: true }];
+      return [r.id, { ...r, rateType: d.rateType, market, margin: d.margin, fees: d.fees, taxes: d.taxes, adders: d.adders, multiFee: d.multiFee, applied, configured: true }];
     })
   );
   const own = writeStates(targets, { source: "shiptoInline", configures: true, customerId: n.customerId, note: `Ship-to added: ${n.name} · ${MODE_LABEL[mode].toLowerCase()}`, marketVia });

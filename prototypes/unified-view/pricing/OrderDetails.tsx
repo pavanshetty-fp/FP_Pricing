@@ -79,7 +79,7 @@ export function useFeeOrders(): PricedOrder[] {
       );
       /* The total carries the per-delivery taxes too. */
       return [
-        ...billed.map((x) => line(`fee-${x.fee.id}`, x.fee.name, x.why, x.amount ?? 0)),
+        ...billed.map((x) => line(`fee-${x.fee.id}`, x.fee.name, x.cut ? `${x.why} · ${x.cut.text}` : x.why, x.amount ?? 0)),
         ...perDeliveryTaxes(taxes, row).map((t) => line(`tax-delivery-${t.id}`, `Tax · ${t.name}`, "Per delivery", t.rate)),
         ...freightLines(id, row, facts.deliveredGallons, facts.miles, facts.vendor ?? null, placeOfRow(places, row, log.entityMap)).map((x) => line(x.key, x.name, x.how, x.amount)),
       ];
@@ -318,10 +318,132 @@ function ResetRate({ name, onReset }: { name: string; onReset: () => void }) {
   );
 }
 
+/** WHAT AN ORDER COMES TO — its products, freight, fees and taxes, with
+ *  exemptions and tax holidays (Yash, 2026-12-24). The order's details and the
+ *  Order well total both read this, so they cannot disagree. */
+export function useOrderBill() {
+  const log = useChangeLog();
+  const store = useFees();
+  const hub = useHubMap(log.rows, log.entityMap);
+  const { taxes: allTaxes } = useTaxes();
+  const fstate = useFreight();
+  const places = usePlaces();
+  const ex = useExemptions();
+  const hol = useHolidays();
+  return React.useCallback((o: PricedOrder) => {
+    const row = log.rows.find((r) => r.id === o.rowId);
+    const n = orderLabel(o);
+    const scheduled = o.status === "Scheduled";
+    const fees = row ? feesOnOrder(o.id, row, hub(row.shiptoId), orderFactsOf(o), store) : [];
+    const billed = fees.filter((x) => x.state === "charged" || x.state === "applied" || x.state === "pending");
+    const toReview = fees.filter((x) => x.state === "offered");
+    const sum = (keep: (g: string) => boolean) => o.components.filter((c) => keep(c.group)).reduce((t, c) => t + c.amount, 0);
+    const productTotal = sum((g) => g !== "Fee" && g !== "Tax");
+    /* SALES TAX SITS WITH THE EXCISE LINES — same pill, same remove and re-apply. */
+    const sales = row ? salesTaxesOn(allTaxes, row, log.locationTaxOn) : [];
+    const taxes: { key: string; name: string; perGal: number; amount: number; pct?: number }[] = [
+      ...o.components.filter((c) => c.group === "Tax"),
+      ...sales.map((t) => ({ key: `tax-${t.id}`, name: t.name, pct: t.rate, perGal: (productTotal * t.rate) / 100 / o.gallons, amount: (productTotal * t.rate) / 100 })),
+    ];
+    /* EXEMPT ON THE ORDER (ClickUp 86ey1de6y) — an exempt tax stays on its line
+       at $0. Removed on this order (a reason asked), it is charged at its rate;
+       re-applied, it is $0 again. Both until the order is invoiced. */
+    const taxIdOf = (c: { key: string }) => c.key.replace(/^tax-/, "");
+    const exemptOf = (c: { key: string }) => (row ? exemptionFor(ex, row.customerId, taxIdOf(c)) : undefined);
+    const chargedOf = (c: { key: string }) => orderCharged(ex, o.id, taxIdOf(c));
+    /* TAX HOLIDAY (PRD: Tax Holidays §5.4, §6) — the ship-to inside the
+       holiday's jurisdiction and the delivery (planned until delivered) inside
+       its period: the line stays, at $0. It wins over an exemption. A frozen
+       (invoiced) order keeps what it was billed: only a holiday made before
+       its delivery is on it. */
+    const shipto = row ? shiptoOf(row.shiptoId) : null;
+    const holidayOf = (taxId: string): TaxHoliday | undefined => {
+      if (!shipto) return undefined;
+      const h = holidayOn(hol, taxId, shipto, o.deliveredAt);
+      return h && (o.status !== "Invoiced" || h.createdAt <= o.deliveredAt) ? h : undefined;
+    };
+    /* RELIEF ON THE LINE (Yash, 2026-12-21) — not charged wins over an
+       exemption (both $0, the holiday is jurisdiction-wide); a reduced
+       holiday gives way to it, so an exempt customer still pays nothing. */
+    const taxRec = (id: string) => allTaxes.find((t) => t.id === id);
+    const exemptRaw = (c: { key: string }) => !!exemptOf(c) && !chargedOf(c);
+    const lineHoliday = (c: { key: string }) => {
+      const h = holidayOf(taxIdOf(c));
+      return h && !(h.relief.mode !== "suspend" && exemptRaw(c)) ? h : undefined;
+    };
+    const factorOf = (h: TaxHoliday | undefined) => (h ? reliefFactor(h.relief, taxRec(h.taxId)) : 1);
+    const holidayPill = (h: TaxHoliday) => (h.relief.mode === "suspend" ? "Not applicable – Tax holiday" : `Tax holiday · ${reliefText(h.relief, taxRec(h.taxId))}`);
+    const isExempt = (c: { key: string }) => !lineHoliday(c) && exemptRaw(c);
+    const taxAmount = (c: { key: string; amount: number }) => (isExempt(c) ? 0 : c.amount * factorOf(lineHoliday(c)));
+
+    /* PER DELIVERY — once on the ticket; in the estimate before delivery too. */
+    const perDelivery = row ? perDeliveryTaxes(allTaxes, row) : [];
+    /* FREIGHT — the precedence's pick, or the one picked on the order. */
+    const place = row ? placeOfRow(places, row, log.entityMap) : undefined;
+    const fr = place ? orderFreight(o.id, place, o.vendor) : null;
+    const fm = fr?.match ?? null;
+    /* THE ORIGIN — the freight's own, or one picked on the order. */
+    const fo = fm && place ? orderOrigin(o.id, fm, place, o.miles) : null;
+    const fMiles = fo?.miles ?? o.miles;
+    /* THE ORDER'S PRODUCTS — its own (priced in components) and the rest. */
+    const prods = [
+      {
+        key: o.rowId,
+        productId: o.productId,
+        name: n.product,
+        gallons: o.gallons,
+        perGal: productTotal / o.gallons,
+        amount: productTotal,
+        lines: o.components
+          .filter((c) => c.group !== "Fee" && c.group !== "Tax")
+          .map((c) => (c.key === "base" && o.source.kind === "contract" ? { key: c.key, group: "Contract price", name: o.source.code, perGal: c.perGal, amount: c.amount } : { key: c.key, group: c.group as string, name: c.name, perGal: c.perGal, amount: c.amount })),
+        source: o.source,
+      },
+      ...o.extras.map((x) => ({ key: x.rowId, productId: x.productId, name: productOf(x.productId).name, gallons: x.gallons, perGal: x.perGal, amount: x.amount, lines: x.parts, source: x.source })),
+    ];
+    const totalGal = prods.reduce((t, x) => t + x.gallons, 0);
+    const productsAmount = prods.reduce((t, x) => t + x.amount, 0);
+    /* FREIGHT IS ONE ORDER RATE — the distance gives the rate per gallon, and
+       each product carries that rate × its own gallons. Before delivery it is
+       an estimate. */
+    /* EACH PRODUCT AT ITS CATEGORY'S TABLE (Yash, 2026-12-10) — same miles; a
+       category the freight has no table for gets $0 and says why. */
+    /* BY GALLONS (Yash, 2026-12-17) — the order's gallons pick the range. A
+       QUOTE, or a rate adjusted by hand, is put in per product. */
+    const shares = prods.map((x) => {
+      const rate = fm ? rateFor(fm, fMiles, x.productId, totalGal) : null;
+      const entry = entryOf(o.id, x.productId, fstate);
+      const put = entry ? entryAmounts(entry, x.gallons) : null;
+      return { ...x, rate, entry, put, parts: fm && !entry ? rateParts(fm, fMiles, x.productId, totalGal) : [], freight: put ? put.amount : rate ? rate.rate * x.gallons : 0 };
+    });
+    /* QUOTED AND NOT YET PUT IN — the sheet says so on top; never blocks. */
+    const toQuote = fm ? shares.filter((x) => x.rate?.quoted && !x.entry) : [];
+    /* A RATE PUT IN HOLDS THE ORIGIN (Yash, 2026-12-17 — to confirm). */
+    const fAmount = fm ? shares.reduce((t, x) => t + x.freight, 0) : null;
+    /* MANUALLY ADJUSTED — another freight or origin; the original value stays in view. */
+    const fAdjusted = !!(fr?.picked || fo?.changed);
+    const fFirst = fr?.all[0];
+    const fOriginal = fAdjusted && fFirst ? prods.reduce((t, x) => t + rateFor(fFirst, o.miles, x.productId, totalGal).rate * x.gallons, 0) : null;
+    /* THE TERMINAL CHANGES ONLY ON A STANDARD FREIGHT (Yash, 2026-12-10). */
+    const canMove = fm?.freight.kind === "standard";
+    /* HOW IT CAME — a freight picked on the order that does not reach the ship-to says so. */
+    const fLevel = fm ? (fr?.all.find((x) => x.freight.id === fm.freight.id)?.level ?? fm.level) : null;
+    const fSource = fm && fLevel ? (fLevel === "override" ? "Applied on order" : sourceText(fLevel, place, fm.freight)) : "";
+    const fShort = fm && row && !scheduled ? shortfallFor(fm.freight, totalGal, row.productId) : null;
+    const freightTotal = (fAmount ?? 0) + (fShort?.amount ?? 0);
+    const orderLevel =
+      billed.reduce((t, x) => t + (x.amount ?? 0), 0) +
+      taxes.reduce((t, c) => t + taxAmount(c), 0) +
+      perDelivery.reduce((t, x) => t + x.rate * factorOf(holidayOf(x.id)), 0) +
+      (fShort?.amount ?? 0);
+    const productWithFreight = productsAmount + (fAmount ?? 0);
+    return { billed, toReview, taxes, taxIdOf, exemptOf, chargedOf, holidayOf, lineHoliday, factorOf, holidayPill, isExempt, taxAmount, perDelivery, fr, fm, fo, fMiles, prods, totalGal, productsAmount, shares, toQuote, fAdjusted, fFirst, fOriginal, canMove, fSource, fShort, freightTotal, orderLevel, productWithFreight, total: productWithFreight + orderLevel };
+  }, [log, store, hub, allTaxes, fstate, places, ex, hol]);
+}
+
 export function OrderDetailsSheet({ order: o, onClose, level }: { order: PricedOrder | null; onClose: () => void; level?: 1 | 2 }) {
   const log = useChangeLog();
   const store = useFees();
-  const { taxes: allTaxes } = useTaxes();
   const hub = useHubMap(log.rows, log.entityMap);
   const [reviewing, setReviewing] = React.useState(false);
   const [pickingFreight, setPickingFreight] = React.useState(false);
@@ -352,118 +474,15 @@ export function OrderDetailsSheet({ order: o, onClose, level }: { order: PricedO
   };
   const fstate = useFreight();
   const freightAudit = fstate.audit;
-  const places = usePlaces();
   const ex = useExemptions();
-  const hol = useHolidays();
   const [unexempt, setUnexempt] = React.useState<{ taxId: string; name: string } | null>(null);
   const [why, setWhy] = React.useState("");
+  const billFor = useOrderBill();
   if (!o) return null;
   const row = log.rows.find((r) => r.id === o.rowId);
   const n = orderLabel(o);
   const scheduled = o.status === "Scheduled";
-  const fees = row ? feesOnOrder(o.id, row, hub(row.shiptoId), orderFactsOf(o), store) : [];
-  const billed = fees.filter((x) => x.state === "charged" || x.state === "applied" || x.state === "pending");
-  const toReview = fees.filter((x) => x.state === "offered");
-  const sum = (keep: (g: string) => boolean) => o.components.filter((c) => keep(c.group)).reduce((t, c) => t + c.amount, 0);
-  const productTotal = sum((g) => g !== "Fee" && g !== "Tax");
-  /* SALES TAX SITS WITH THE EXCISE LINES — same pill, same remove and re-apply. */
-  const sales = row ? salesTaxesOn(allTaxes, row, log.locationTaxOn) : [];
-  const taxes: { key: string; name: string; perGal: number; amount: number; pct?: number }[] = [
-    ...o.components.filter((c) => c.group === "Tax"),
-    ...sales.map((t) => ({ key: `tax-${t.id}`, name: t.name, pct: t.rate, perGal: (productTotal * t.rate) / 100 / o.gallons, amount: (productTotal * t.rate) / 100 })),
-  ];
-  /* EXEMPT ON THE ORDER (ClickUp 86ey1de6y) — an exempt tax stays on its line
-     at $0. Removed on this order (a reason asked), it is charged at its rate;
-     re-applied, it is $0 again. Both until the order is invoiced. */
-  const taxIdOf = (c: { key: string }) => c.key.replace(/^tax-/, "");
-  const exemptOf = (c: { key: string }) => (row ? exemptionFor(ex, row.customerId, taxIdOf(c)) : undefined);
-  const chargedOf = (c: { key: string }) => orderCharged(ex, o.id, taxIdOf(c));
-  /* TAX HOLIDAY (PRD: Tax Holidays §5.4, §6) — the ship-to inside the
-     holiday's jurisdiction and the delivery (planned until delivered) inside
-     its period: the line stays, at $0. It wins over an exemption. A frozen
-     (invoiced) order keeps what it was billed: only a holiday made before
-     its delivery is on it. */
-  const shipto = row ? shiptoOf(row.shiptoId) : null;
-  const holidayOf = (taxId: string): TaxHoliday | undefined => {
-    if (!shipto) return undefined;
-    const h = holidayOn(hol, taxId, shipto, o.deliveredAt);
-    return h && (o.status !== "Invoiced" || h.createdAt <= o.deliveredAt) ? h : undefined;
-  };
-  /* RELIEF ON THE LINE (Yash, 2026-12-21) — not charged wins over an
-     exemption (both $0, the holiday is jurisdiction-wide); a reduced
-     holiday gives way to it, so an exempt customer still pays nothing. */
-  const taxRec = (id: string) => allTaxes.find((t) => t.id === id);
-  const exemptRaw = (c: { key: string }) => !!exemptOf(c) && !chargedOf(c);
-  const lineHoliday = (c: { key: string }) => {
-    const h = holidayOf(taxIdOf(c));
-    return h && !(h.relief.mode !== "suspend" && exemptRaw(c)) ? h : undefined;
-  };
-  const factorOf = (h: TaxHoliday | undefined) => (h ? reliefFactor(h.relief, taxRec(h.taxId)) : 1);
-  const holidayPill = (h: TaxHoliday) => (h.relief.mode === "suspend" ? "Not applicable – Tax holiday" : `Tax holiday · ${reliefText(h.relief, taxRec(h.taxId))}`);
-  const isExempt = (c: { key: string }) => !lineHoliday(c) && exemptRaw(c);
-  const taxAmount = (c: { key: string; amount: number }) => (isExempt(c) ? 0 : c.amount * factorOf(lineHoliday(c)));
-
-  /* PER DELIVERY — once on the ticket; in the estimate before delivery too. */
-  const perDelivery = row ? perDeliveryTaxes(allTaxes, row) : [];
-  /* FREIGHT — the precedence's pick, or the one picked on the order. */
-  const place = row ? placeOfRow(places, row, log.entityMap) : undefined;
-  const fr = place ? orderFreight(o.id, place, o.vendor) : null;
-  const fm = fr?.match ?? null;
-  /* THE ORIGIN — the freight's own, or one picked on the order. */
-  const fo = fm && place ? orderOrigin(o.id, fm, place, o.miles) : null;
-  const fMiles = fo?.miles ?? o.miles;
-  /* THE ORDER'S PRODUCTS — its own (priced in components) and the rest. */
-  const prods = [
-    {
-      key: o.rowId,
-      productId: o.productId,
-      name: n.product,
-      gallons: o.gallons,
-      perGal: productTotal / o.gallons,
-      amount: productTotal,
-      lines: o.components
-        .filter((c) => c.group !== "Fee" && c.group !== "Tax")
-        .map((c) => (c.key === "base" && o.source.kind === "contract" ? { key: c.key, group: "Contract price", name: o.source.code, perGal: c.perGal, amount: c.amount } : { key: c.key, group: c.group as string, name: c.name, perGal: c.perGal, amount: c.amount })),
-      source: o.source,
-    },
-    ...o.extras.map((x) => ({ key: x.rowId, productId: x.productId, name: productOf(x.productId).name, gallons: x.gallons, perGal: x.perGal, amount: x.amount, lines: x.parts, source: x.source })),
-  ];
-  const totalGal = prods.reduce((t, x) => t + x.gallons, 0);
-  const productsAmount = prods.reduce((t, x) => t + x.amount, 0);
-  /* FREIGHT IS ONE ORDER RATE — the distance gives the rate per gallon, and
-     each product carries that rate × its own gallons. Before delivery it is
-     an estimate. */
-  /* EACH PRODUCT AT ITS CATEGORY'S TABLE (Yash, 2026-12-10) — same miles; a
-     category the freight has no table for gets $0 and says why. */
-  /* BY GALLONS (Yash, 2026-12-17) — the order's gallons pick the range. A
-     QUOTE, or a rate adjusted by hand, is put in per product. */
-  const shares = prods.map((x) => {
-    const rate = fm ? rateFor(fm, fMiles, x.productId, totalGal) : null;
-    const entry = entryOf(o.id, x.productId, fstate);
-    const put = entry ? entryAmounts(entry, x.gallons) : null;
-    return { ...x, rate, entry, put, parts: fm && !entry ? rateParts(fm, fMiles, x.productId, totalGal) : [], freight: put ? put.amount : rate ? rate.rate * x.gallons : 0 };
-  });
-  /* QUOTED AND NOT YET PUT IN — the sheet says so on top; never blocks. */
-  const toQuote = fm ? shares.filter((x) => x.rate?.quoted && !x.entry) : [];
-  /* A RATE PUT IN HOLDS THE ORIGIN (Yash, 2026-12-17 — to confirm). */
-  const fAmount = fm ? shares.reduce((t, x) => t + x.freight, 0) : null;
-  /* MANUALLY ADJUSTED — another freight or origin; the original value stays in view. */
-  const fAdjusted = !!(fr?.picked || fo?.changed);
-  const fFirst = fr?.all[0];
-  const fOriginal = fAdjusted && fFirst ? prods.reduce((t, x) => t + rateFor(fFirst, o.miles, x.productId, totalGal).rate * x.gallons, 0) : null;
-  /* THE TERMINAL CHANGES ONLY ON A STANDARD FREIGHT (Yash, 2026-12-10). */
-  const canMove = fm?.freight.kind === "standard";
-  /* HOW IT CAME — a freight picked on the order that does not reach the ship-to says so. */
-  const fLevel = fm ? (fr?.all.find((x) => x.freight.id === fm.freight.id)?.level ?? fm.level) : null;
-  const fSource = fm && fLevel ? (fLevel === "override" ? "Applied on order" : sourceText(fLevel, place, fm.freight)) : "";
-  const fShort = fm && row && !scheduled ? shortfallFor(fm.freight, totalGal, row.productId) : null;
-  const freightTotal = (fAmount ?? 0) + (fShort?.amount ?? 0);
-  const orderLevel =
-    billed.reduce((t, x) => t + (x.amount ?? 0), 0) +
-    taxes.reduce((t, c) => t + taxAmount(c), 0) +
-    perDelivery.reduce((t, x) => t + x.rate * factorOf(holidayOf(x.id)), 0) +
-    (fShort?.amount ?? 0);
-  const productWithFreight = productsAmount + (fAmount ?? 0);
+  const { billed, toReview, taxes, taxIdOf, exemptOf, chargedOf, holidayOf, lineHoliday, factorOf, holidayPill, isExempt, taxAmount, perDelivery, fr, fm, fo, fMiles, prods, totalGal, productsAmount, shares, toQuote, fAdjusted, fFirst, fOriginal, canMove, fSource, fShort, freightTotal, orderLevel, productWithFreight, total } = billFor(o);
   const setRate = (x: OrderFee, rate: number | null) => setOrderFeeRate(o.id, x.fee.id, rate, x.fee.amount.unit);
   const apply = (xs: OrderFee[], rates: Record<string, number>) => {
     xs.forEach((x) => {
@@ -830,9 +849,15 @@ export function OrderDetailsSheet({ order: o, onClose, level }: { order: PricedO
                           <span className="flex min-w-0 flex-col">
                             <span className="flex min-w-0 items-center gap-2">
                               <span className="truncate">Fee · {x.fee.name}</span>
-                              {x.manual && <Pill className="-my-1 shrink-0">Manual</Pill>}
+                              {x.manual && <Pill className="shrink-0">Manual</Pill>}
+                              {/* REDUCED OR DROPPED (Yash, 2026-12-24) — by multiple fees on
+                                  one order; the line stays, with what is charged. */}
+                              {x.cut && <Pill kind={x.cut.kind === "dropped" ? "caution" : "info"} className="shrink-0">{x.cut.kind === "dropped" ? "Dropped" : "Reduced"}</Pill>}
                             </span>
-                            <span className="truncate text-xs text-muted-foreground">{x.state === "applied" ? "Applied on review" : x.why}</span>
+                            <span className="truncate text-xs text-muted-foreground">
+                              {x.state === "applied" ? "Applied on review" : x.why}
+                              {x.cut && ` · ${x.cut.text}`}
+                            </span>
                           </span>
                         </span>
                       </td>
@@ -876,7 +901,7 @@ export function OrderDetailsSheet({ order: o, onClose, level }: { order: PricedO
                       <span className="flex min-w-0 flex-col gap-1">
                         <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
                           <span>Tax · {c.name}</span>
-                          {hd && <Pill kind="caution" className="-my-1 shrink-0">{holidayPill(hd)}</Pill>}
+                          {hd && <Pill kind="caution" className="shrink-0">{holidayPill(hd)}</Pill>}
                           {zero && e && (
                             /* THE EXEMPTION ON THE LINE (Yash's mock) — the pill carries
                                the certificate; its ✕ removes it on this order. */
@@ -943,7 +968,7 @@ export function OrderDetailsSheet({ order: o, onClose, level }: { order: PricedO
                       <span className="flex min-w-0 flex-col gap-1">
                         <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
                           <span>Tax · {t.name}</span>
-                          {hd && <Pill kind="caution" className="-my-1 shrink-0">{holidayPill(hd)}</Pill>}
+                          {hd && <Pill kind="caution" className="shrink-0">{holidayPill(hd)}</Pill>}
                         </span>
                         {hd && <span className="text-xs text-pretty text-muted-foreground">{`${hd.name} · ${periodText(hd)}`}</span>}
                       </span>
@@ -1009,7 +1034,7 @@ export function OrderDetailsSheet({ order: o, onClose, level }: { order: PricedO
                   <td colSpan={3} className="px-3 text-base font-semibold">
                     {scheduled ? "Estimated total" : "Grand total"}
                   </td>
-                  <td className="px-3 text-right text-base font-semibold tabular-nums">{money2(productWithFreight + orderLevel)}</td>
+                  <td className="px-3 text-right text-base font-semibold tabular-nums">{money2(total)}</td>
                   <td />
                 </tr>
               </tbody>

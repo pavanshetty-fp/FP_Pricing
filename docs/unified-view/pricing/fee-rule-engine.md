@@ -42,7 +42,7 @@ Rule UI: the bulk-rule condition table look (match all / any, add / remove rows)
 | Order details — order type, asset type, number of assets | Per-asset fueling, Pump-out |
 
 Timezone: ship-to (default) or tenant.
-Out for v1: state in scope, site type (yard / job site), stacked-fee courtesy, vendor pass-through, dry-run signal, observed holidays.
+Out for v1: state in scope, site type (yard / job site), vendor pass-through, dry-run signal, observed holidays.
 
 ### 1.4 Removals (application layer)
 - Remove lasts until Put back. To stop a fee everywhere, change its scope.
@@ -56,7 +56,7 @@ Out for v1: state in scope, site type (yard / job site), stacked-fee courtesy, v
 - Applied and Review-and-apply fees always show.
 - **Before delivery:** rule fees that match on planned facts (planned date / time) show; amounts fill once delivered values are entered. Rule + review fees that match sit in Review and apply and can be applied any time.
 - **At delivery:** rules re-run on actuals (delivered quantity, actual time). A fee that no longer matches drops; one that now matches is added. Quantity rules decide only on delivered quantity.
-- Conflicts: the bigger fee wins. Changes reach new and undelivered orders.
+- Several fees on one order: the customer's "Multiple fees on one order" setting (PRD §6, 2026-12-24). Changes reach new and undelivered orders.
 
 ## 2. Screens
 

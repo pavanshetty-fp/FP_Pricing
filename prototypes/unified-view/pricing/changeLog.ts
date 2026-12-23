@@ -15,6 +15,7 @@
 //
 // Customers, ShipTos and products are the Price Notices seed (12 customers,
 // ~260 ShipTos, 24 products), so the log runs at the scale a tenant has.
+import type { MultiFee } from "./multiFee";
 import { CUSTOMERS, PRODUCTS, SHIPTOS, customerOf, productOf, shiptoOf, stateOf } from "./seed";
 
 export { customerOf, productOf, shiptoOf };
@@ -173,6 +174,8 @@ export interface ConfigRow {
   /** PASS-THROUGH (3PL, any rate type) — the vendor's fees or taxes billed on
    *  with a % markup, in place of the ones that apply here. */
   passThrough?: PassThrough;
+  /** MULTIPLE FEES ON ONE ORDER (first party) — absent is off. */
+  multiFee?: MultiFee;
 }
 
 /** One vendor-specific margin row on a Vendor pricing record. */

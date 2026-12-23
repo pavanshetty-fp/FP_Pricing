@@ -80,7 +80,6 @@ export function emailOf(q: MockQuote) {
     (sep("salesTax") ? 0 : p.salesTaxTotal);
   const perGalSpread = p.gallons > 0 ? spread / p.gallons : 0;
   const kinds: { part: Part; items: (c: Column) => Item[] }[] = [
-    { part: "margin", items: (c) => c.margins },
     { part: "freight", items: (c) => c.freight },
     { part: "adders", items: (c) => c.adders },
     { part: "taxes", items: (c) => c.taxes },
@@ -93,6 +92,14 @@ export function emailOf(q: MockQuote) {
       const cp = p.cols[i];
       let price = cp.base + perGalSpread;
       const lines: Line[] = [];
+      if (cp.margin && sep("margin"))
+        lines.push({
+          key: "margin",
+          label: "Margin",
+          rate: `${RATE(cp.margin)} / gal`,
+          amount: cp.margin * cp.gal,
+        });
+      else price += cp.margin;
       for (const k of kinds) {
         for (const it of k.items(c)) {
           const v = cp.each.get(it.id) ?? 0;

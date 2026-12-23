@@ -164,7 +164,7 @@ function DecimalInput({
 >) {
   const [text, setText] = React.useState(value === null ? "" : String(value));
   React.useEffect(() => {
-    if (value !== null && Number(text) !== value) setText(String(value));
+    if (Number(text) !== (value ?? 0)) setText(value === null ? "" : String(value));
   }, [value]); // eslint-disable-line react-hooks/exhaustive-deps
   return (
     <Input
@@ -183,7 +183,7 @@ function DecimalInput({
 
 // ------------------------------------------------------- item cells --
 
-/** A margin, tax, fee… as a card: name, what it is, and its remove. A custom one is typed. */
+/** A tax, fee… as a card: name, what it is, and its remove. A custom one is typed. */
 function ItemCard({
   item,
   kind,
@@ -289,7 +289,7 @@ function ItemCard({
   );
 }
 
-/** "+ Add margin" — Pricing's own to pick from, or a custom one for this quote. */
+/** "+ Add tax" — Pricing's own to pick from, or a custom one for this quote. */
 function AddItem({
   kind,
   library,
@@ -544,7 +544,6 @@ export function QuoteMockSheet({
     </Label>
   );
   const KEY_PART: Record<string, Part> = {
-    margins: "margin",
     taxes: "taxes",
     fees: "fees",
     adders: "adders",
@@ -782,7 +781,6 @@ export function QuoteMockSheet({
     },
     [
       ...q.columns.flatMap((c) => [
-        ...c.margins,
         ...c.taxes,
         ...c.fees,
         ...c.adders,
@@ -1033,13 +1031,21 @@ export function QuoteMockSheet({
             </Cell>
           ))}
 
-          <Band>Margins & taxes</Band>
-          {(
-            [
-              ["Margins", "margin", "margins"],
-              ["Taxes", "tax", "taxes"],
-            ] as const
-          ).map(([label, kind, key]) => (
+          <Band>Margin & taxes</Band>
+          {partLabel("Margin ($/gal)", "margin")}
+          {q.columns.map((c) => (
+            <Cell key={c.key}>
+              <DecimalInput
+                value={c.margin}
+                placeholder="0.00"
+                aria-label="Margin ($/gal)"
+                disabled={locked || !c.productId}
+                className="text-right tabular-nums"
+                onValue={(margin) => setCol(c.key, { margin })}
+              />
+            </Cell>
+          ))}
+          {([["Taxes", "tax", "taxes"]] as const).map(([label, kind, key]) => (
             <React.Fragment key={key}>
               {partLabel(label, KEY_PART[key])}
               {q.columns.map((c) => (

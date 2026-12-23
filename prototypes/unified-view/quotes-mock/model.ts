@@ -13,7 +13,7 @@ import {
 /*
   THE QUOTES MOCK (Yash, 2026-12-17) — the live Sales app's quote, priced
   from Pricing. A product added to a quote takes what Pricing has for that
-  ship-to and product: rate type, market, base price, margins, taxes, fees,
+  ship-to and product: rate type, market, base price, margin, taxes, fees,
   adders and freight. Anything Pricing does not have can be added — one of
   Pricing's own, or a custom one for this quote. Quote-wide fees and sales
   tax come from Fee setup and Tax setup.
@@ -28,7 +28,7 @@ import {
 export type Unit = "perGal" | "flat" | "percent";
 export type Source = "pricing" | "custom";
 
-/** A margin, tax, fee, adder, freight charge or sales tax on a quote. */
+/** A tax, fee, adder, freight charge or sales tax on a quote. */
 export interface Item {
   id: string;
   name: string;
@@ -40,9 +40,8 @@ export interface Item {
 }
 
 export type Kind =
-  "margin" | "tax" | "fee" | "adder" | "freight" | "quoteFee" | "salesTax";
+  "tax" | "fee" | "adder" | "freight" | "quoteFee" | "salesTax";
 export const KIND_LABEL: Record<Kind, string> = {
-  margin: "Margin",
   tax: "Tax",
   fee: "Fee",
   adder: "Adder",
@@ -62,7 +61,8 @@ export interface Column {
   rateType: string;
   market: string;
   base: number | null;
-  margins: Item[];
+  /** One typed $/gal, never a named artifact (Yash, 2026-12-22). */
+  margin: number | null;
   taxes: Item[];
   fees: Item[];
   adders: Item[];
@@ -246,11 +246,7 @@ export function columnFor(
     rateType: row?.rateType ?? "",
     market: row?.market ?? "",
     base: row ? row.base : null,
-    /* One typed $/gal in Pricing, not a named artifact (Yash, 2026-12-22). */
-    margins:
-      row && marginValue(row.margin)
-        ? [{ id: `mg-${row.id}`, name: "Margin", value: marginValue(row.margin), unit: "perGal", source: "pricing" }]
-        : [],
+    margin: row ? marginValue(row.margin) || null : null,
     taxes: row ? list(row.taxes) : [],
     fees: row ? list(row.fees) : [],
     adders: row ? list(row.adders) : [],
@@ -261,7 +257,7 @@ export function columnFor(
 /** Pricing's own, to add from — per gallon. */
 export function libraryOf(
   ctx: PricingCtx,
-  kind: "margin" | "tax" | "fee" | "adder",
+  kind: "tax" | "fee" | "adder",
 ): Item[] {
   return [...ctx.ents.values()]
     .filter((e) => e.setting === kind)
@@ -367,7 +363,7 @@ export function priceColumn(c: Column): ColPrice {
       each.set(it.id, v);
       return n + v;
     }, 0);
-  const margin = sum(c.margins, base);
+  const margin = c.margin ?? 0;
   const freight = sum(c.freight, base);
   const adders = sum(c.adders, base);
   const before = base + margin + freight + adders;

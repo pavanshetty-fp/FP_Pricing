@@ -1057,6 +1057,16 @@
         "id": "full-is-not-incompatible",
         "status": "built"
       }
+    },
+    {
+      "id": "M-081",
+      "date": "2026-12-23",
+      "module": "Load planning · fuel",
+      "said": "I still don't see enough orders. I just see two orders when I select BT-4 ... Why am I repeating the same thing three times?",
+      "miss": "Asked three times for more unassigned orders in Scheduled. The orders were always there and the grouping was right; two separate gates kept them off the screen. I fixed one gate at a time, and each fix looked like it had done nothing because the other still held — so the screen never changed and he had to ask again.",
+      "why": "I measured the DOM instead of clicking through the screen the way he does. The DOM said 117 orders were present, so I concluded the data was fine and treated it as a scroll-depth problem. Clicking through showed the pool was off by default AND that a picked run stays shut, which builds no body at all.",
+      "rule": "When the user says they cannot see something, reproduce it by clicking through the real flow from a cold load before measuring anything. A DOM probe that sets state directly skips the gates the user is actually hitting.",
+      "repeat": 3
     }
   ]
 }

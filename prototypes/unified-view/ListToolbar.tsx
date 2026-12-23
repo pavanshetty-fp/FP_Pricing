@@ -37,7 +37,7 @@ import {
   type GroupByDimension,
 } from "@/components/tables-layout/GroupByMenu";
 import { DateFilter } from "./DateFilter";
-import { DetailViewChoice, RecordSheet } from "./RecordSheet";
+import { RecordSheet } from "./RecordSheet";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 
 /**
@@ -1085,13 +1085,14 @@ export function ListToolbar<K extends string>({
               children of the sheet body, so its 40px section gap fell
               between them, and the line tabs had no rule under them. */}
           <div className="flex flex-col">
+            {/* One view, no tabs — a lone tab switches nothing. */}
+            {cardFields && (
             <Tabs value={settingsTab} onValueChange={(v) => setSettingsTab(v as SettingsTab)} className="gap-0">
               <div className="overflow-x-auto border-b border-border">
                 <TabsList variant="line" className="h-9 w-max justify-start">
                   {([
                     ["table", "Table"],
                     ...(cardFields ? [["board", "Board"]] : []),
-                    ["detail", "Information page view"],
                   ] as [SettingsTab, string][]).map(([k, label]) => (
                     <TabsTrigger
                       key={k}
@@ -1104,10 +1105,10 @@ export function ListToolbar<K extends string>({
                 </TabsList>
               </div>
             </Tabs>
-            <div className="mt-4 -mx-1">
+            )}
+            <div className={cn("-mx-1", cardFields && "mt-4")}>
               {settingsTab === "table" && columnsPicker(true)}
               {settingsTab === "board" && cardPicker(true)}
-              {settingsTab === "detail" && <div className="px-1"><DetailViewChoice /></div>}
             </div>
           </div>
         </RecordSheet>
@@ -1116,7 +1117,7 @@ export function ListToolbar<K extends string>({
   );
 }
 
-type SettingsTab = "table" | "board" | "detail";
+type SettingsTab = "table" | "board";
 
 /**
  * THE LINE FROM THE VIEW TO ITS TOOLS (Pavan, 2026-11-02): one stem rises

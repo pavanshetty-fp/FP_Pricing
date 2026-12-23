@@ -817,8 +817,8 @@ function DockedTitle({ className, children }: { className?: string; children: Re
   return <h2 className={cn("font-semibold text-foreground", className)}>{children}</h2>;
 }
 
-/** The Detail page view choice — lives only in a list's Settings sheet (the
- *  gear). The ··· entry on every sheet was removed, Pavan 2026-11-12. */
+/** The Information page view choice — one for the whole app, on Settings in
+ *  the account menu (Yash, 2026-12-24); no longer in each list's gear. */
 export function DetailViewChoice() {
   const value = useSheetPresentation();
   return (

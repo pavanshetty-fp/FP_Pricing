@@ -15,6 +15,7 @@ import {
   type ImpactLine,
   type SetupField,
 } from "./changeLog";
+import { cutText, settleFees, type FeeCut } from "./multiFee";
 import { logSnapshot, setFeeLog } from "./changeLogStore";
 import { currentTenant, customerTenant, type TenantId } from "./tenant";
 import {
@@ -1389,8 +1390,10 @@ export function feesOnCustomer(
     (r) => r.configured && r.applied !== "shipto",
   );
   const off = s.customerOff[customerId] ?? [];
+  /* A tenant's own fee reaches its customers only — as on a price (2026-12-24). */
+  const tenant = customerTenant(customerId);
   return s.fees
-    .filter((f) => f.active)
+    .filter((f) => f.active && (!f.tenant || f.tenant === tenant))
     .map((f) => {
       const hit = mine.filter((r) => inScope(f, r, hubOfRow(r)).ok);
       return {
@@ -1510,8 +1513,12 @@ export type OrderFeeState = "charged" | "pending" | "offered" | "applied";
 export interface OrderFee {
   fee: Fee;
   state: OrderFeeState;
-  /** $ — null until the delivery is in. */
+  /** $ charged — null until the delivery is in. */
   amount: number | null;
+  /** $ before multiple fees on one order reduced or dropped it. */
+  full: number | null;
+  /** Reduced or dropped by multiple fees on one order, and why. */
+  cut?: FeeCut & { text: string };
   /** The rate it charges at — the setup's, or one put in by hand. */
   rate: number;
   /** The setup's rate, for Reset. */
@@ -1553,7 +1560,7 @@ export function feesOnOrder(
     /* A review fee set up at $0 still comes up — its rate is put in on the order. */
     if (amount === 0 && !f.review && !own) continue;
     const why = f.when === "rule" ? ruleText(f.rule) : MODE_LABEL[modeOf(f)];
-    const priced = { amount, rate, setupRate: base, manual: own, why };
+    const priced = { amount, full: amount, rate, setupRate: base, manual: own, why };
     if (f.review)
       out.push({
         fee: f,
@@ -1567,7 +1574,17 @@ export function feesOnOrder(
         ...priced,
       });
   }
-  return out;
+  /* MULTIPLE FEES ON ONE ORDER (Yash, 2026-12-24) — on the final amounts, so
+     once delivered. A fee still to review is not on the order yet. */
+  const m = row.multiFee;
+  if (!m?.on) return out;
+  const on = out.filter((x) => x.state !== "offered" && x.amount !== null);
+  const settled = new Map(settleFees(on.map((x) => ({ id: x.fee.id, amount: x.amount! })), m).map((x) => [x.id, x]));
+  const nameOf = (id: string) => out.find((x) => x.fee.id === id)?.fee.name ?? id;
+  return out.map((x) => {
+    const r = x.state === "offered" ? undefined : settled.get(x.fee.id);
+    return r?.cut ? { ...x, amount: r.amount, cut: { ...r.cut, text: cutText(r.cut, m, nameOf) } } : x;
+  });
 }
 
 // ------------------------------------------------------------- reading --

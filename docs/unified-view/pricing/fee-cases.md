@@ -107,7 +107,7 @@ Changes reach new and undelivered orders. Delivered orders keep what they had.
 | # | Case | Expect |
 |---|---|---|
 | P1 | Fee cell | Charged $/gal total; second line gives group counts ("6 applied · 3 to review · 6 by rule · 1 removed", empty groups left out; demo). Review and By rule fees are not in the total |
-| P2 | Effective price | Includes the charged fees' $/gal |
+| P2 | Effective price | In the price summary, includes the fees on a 1,000 gal load; in the lists, the per-gallon fees only |
 | P3 | Hub column | Shows the ship-to's hub |
 | P4 | Click the Fee cell | Side sheet: ship-to · product, with the Applied pricing tag |
 | P5 | Groups | Always applied (By rule fees included, rule under the name) · Review and apply · Removed. Two versions on a switch: **Tabs** or **Filter**. Persisted per browser |
@@ -166,7 +166,7 @@ Changes reach new and undelivered orders. Delivered orders keep what they had.
 
 - **Activity feed:** still reads the old fee field, not the new removals and edits.
 - **Hub pricing edits:** don't change the prices of ship-tos tagged Hub yet.
-- **Conflicts:** "the bigger fee wins" is agreed, not built.
+- **Conflicts:** replaced by "Multiple fees on one order" (PRD §6, 2026-12-24), built.
 - **Vendor rates:** flat $ only, no range or %.
 - **Fee groups:** both Tabs and Filter versions are still in; one has to go.
 

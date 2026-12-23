@@ -43,12 +43,12 @@ import { ApplicableTaxesSection } from "./TaxExemptions";
 import { inTenant } from "./tenant";
 import { VENDOR_BASE, VENDOR_RATE_ID, defaultVendors, fpIdOf, marginRange, ownFor, ownKeyOf, rangeText } from "./vendorPricing";
 import { VENDORS } from "./vendors";
-import type { PassKind, PassThrough, VendorMarginRow } from "./changeLog";
+import { NOW, type PassKind, type PassThrough, type VendorMarginRow } from "./changeLog";
 import { HangingAdd } from "../HangingAdd";
 import { NO_PASS, PassThroughSection, passNote, passText } from "./PassThrough";
 import { BreakdownPopover } from "../BreakdownCard";
 import { SelectionTabsMultiSelect } from "./SelectionTabsMultiSelect";
-import { addEntity, configureTplShiptos, configureShiptos, metaOf, existingOff, jobFor, MARGIN_FROM_LABEL, jobMessage, modeOf, nearestFrom, saveDraftMarket, saveMarginSource, type MarginFrom, type MarginSource, shiptoPoint, savePricing, setShiptoMode, useChangeLog } from "./changeLogStore";
+import { addEntity, configureTplShiptos, configureShiptos, metaOf, existingOff, jobFor, MARGIN_FROM_LABEL, jobMessage, modeOf, nearestFrom, saveDraftMarket, saveMarginSource, multiFeeRows, saveMultiFee, type MultiFeeTarget, type MarginFrom, type MarginSource, shiptoPoint, savePricing, setShiptoMode, useChangeLog } from "./changeLogStore";
 import { PendingStrip, attend } from "../PendingStrip";
 import { Progress } from "@/components/ui/progress";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -60,7 +60,10 @@ import { contractPricing, fmtDay, useContracts } from "./contracts";
 import { go } from "./ContractScreens";
 import { APPLIED_LABEL, UNCONFIGURED, customerPricing, historyOf, perGal, type PricingTarget } from "./pricingConfig";
 import { FeeGroups, useFeeLines } from "./FeeApplication";
-import { isCharged, perGallon } from "./fees";
+import { useFees } from "./fees";
+import { ASSUMED_GALLONS, galOf, loadCosts, loadFees, loadMiles, type Basis } from "./noticeQuantity";
+import { MultiFeeSection } from "./MultiFeeSection";
+import { NO_MULTI, multiNote, type MultiFee } from "./multiFee";
 import { miles } from "./nearestMarket";
 
 /*
@@ -280,7 +283,31 @@ function PricingSheetBody({
     return () => window.clearTimeout(t);
   }, [margins]);
   React.useEffect(() => () => saveMargins.current(), []);
-  const saveState = useDraftSaveState(React.useMemo(() => ({ draft, margins }), [draft, margins]));
+  /* MULTIPLE FEES ON ONE ORDER (Yash, 2026-12-24) — on the same autosave. A
+     customer's reaches the prices that inherit it; a ship-to's covers all its
+     products, and moves them to Ship-to pricing. First party only. */
+  const multiTarget: MultiFeeTarget | null = tpl || !ownerId ? null : target.kind === "row" ? { kind: "shipto", customerId: ownerId, shiptoId: target.shiptoId } : { kind: "customer", customerId: ownerId };
+  const [multiBase] = React.useState(() => (multiTarget ? multiFeeRows(multiTarget) : []));
+  const [multi, setMulti] = React.useState<MultiFee>(() => found.record?.multiFee ?? NO_MULTI);
+  const multiBefore = React.useRef(multi);
+  const multiSaved = React.useRef(multi);
+  const multiChange = React.useRef<string | null>(null);
+  const feeStore = useFees();
+  const saveMulti = React.useRef(() => {});
+  saveMulti.current = () => {
+    if (lock || !multiTarget || !configured || multi === multiSaved.current) return;
+    multiSaved.current = multi;
+    const note = multiNote(multiBefore.current, multi, (id) => feeStore.fees.find((f) => f.id === id)?.name ?? id);
+    multiChange.current = saveMultiFee({ target: multiTarget, baseline: multiBase, after: multi, note, changeId: multiChange.current, moved: isRow && changeId.current ? [target.rowId] : [] });
+    /* The form's own save starts from the record as this left it. */
+    if (isRow) setFound((f) => ({ ...f, baseline: f.baseline.map((r) => ({ ...r, applied: note ? ("shipto" as const) : (multiBase.find((b) => b.id === r.id)?.applied ?? r.applied) })) }));
+  };
+  React.useEffect(() => {
+    const t = window.setTimeout(() => saveMulti.current(), 600);
+    return () => window.clearTimeout(t);
+  }, [multi]);
+  React.useEffect(() => () => saveMulti.current(), []);
+  const saveState = useDraftSaveState(React.useMemo(() => ({ draft, margins, multi }), [draft, margins, multi]));
 
   const rowIds = isRow ? [target.rowId] : found.customerRows;
   const editsFor = React.useCallback(
@@ -333,9 +360,17 @@ function PricingSheetBody({
     return () => window.clearTimeout(t);
   }, [draft, vendorRows, pass]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  /* THE RECORD AS IT STANDS NOW — for the summary. */
+  const live = isRow ? log.rows.find((r) => r.id === target.rowId) : undefined;
+  /* CONTRACT PRICING COMES FIRST (Yash, 2026-12-21) — a live contract that
+     covers this ship-to's product sets its price: the rate type and market
+     are locked here, the margin is not. First party and 3PL alike (2026-12-24). */
+  useContracts();
+  const byContract = live ? contractPricing(live.customerId, live.shiptoId, live.productId) : null;
   const missing = [
-    !draft.rateType.length && { key: "rateType", label: "Choose a rate type", target: "pricing-details" },
-    !draft.market.length && !(target.kind === "customer" && !tpl && (configured ? modeOf(target.customerId, log) === "nearest" : draftNearest)) && { key: "market", label: "Choose a market", target: "pricing-details" },
+    /* A contract sets these two, so they are locked and not asked for. */
+    !byContract && !draft.rateType.length && { key: "rateType", label: "Choose a rate type", target: "pricing-details" },
+    !byContract && !draft.market.length && !(target.kind === "customer" && !tpl && (configured ? modeOf(target.customerId, log) === "nearest" : draftNearest)) && { key: "market", label: "Choose a market", target: "pricing-details" },
   ].filter(Boolean) as { key: string; label: string; target: string }[];
 
   const configure = () => {
@@ -387,13 +422,6 @@ function PricingSheetBody({
     else onClose();
   };
 
-  /* THE RECORD AS IT STANDS NOW — for the summary. */
-  const live = isRow ? log.rows.find((r) => r.id === target.rowId) : undefined;
-  /* CONTRACT PRICING COMES FIRST (Yash, 2026-12-21) — a live contract that
-     covers this ship-to's product sets its price: the rate type and market
-     are locked here, the margin is not (contracts carry none). */
-  useContracts();
-  const byContract = live && live.channel !== "3pl" ? contractPricing(live.customerId, live.shiptoId, live.productId) : null;
   const places = usePlaces();
   const sample = live ?? found.record ?? log.rows.find((r) => r.customerId === (target as { customerId: string }).customerId)!;
   const now = withDraft(sample, draft);
@@ -403,14 +431,20 @@ function PricingSheetBody({
      replaces them sits on their section. */
   const feeLines = useFeeLines(configured || tpl ? feeTarget : null);
   const passed = (k: PassKind) => !!tpl && pass[k].on;
-  const feePerGal = feeLines.filter((l) => !l.removed && isCharged(l.fee)).reduce((t, l) => t + perGallon(l.fee), 0);
+  /* THE SUMMARY PRICES A LOAD (Yash, 2026-12-24) — 1,000 gal, as a price
+     notice does: fees per delivery and by quantity are spread over it, after
+     Multiple fees on one order, and a ship-to's freight is for it. */
+  const load: Basis = { gallons: ASSUMED_GALLONS, terminal: "" };
+  const freightOnLoad = live?.configured ? loadCosts(live, ents, load, NOW) : null;
+  const feesOnLoad = loadFees(feeLines.filter((l) => !l.removed).map((l) => l.fee), load.gallons, live ? loadMiles(live, ents, load) : null, NOW, multiTarget ? multi : undefined);
+  const feePerGal = feesOnLoad.reduce((t, x) => t + x.value, 0);
   const part = (s: Setting) => ((s === "fee" || s === "tax") && passed(s) ? 0 : s === "fee" ? feePerGal : readSetting(now, s, ents).value);
   /* No rate type, no base price. */
   const base = byContract ? byContract.price : isRow && now.rateType && !onVendor ? sample.base : null;
-  const effective = (base ?? 0) + part("margin") + part("fee") + part("tax") + part("adder") - now.discount;
+  const effective = (base ?? 0) + part("margin") + part("fee") + part("tax") + part("adder") + (freightOnLoad?.freight ?? 0) - now.discount;
   /* VENDOR PRICING — the vendor's base, and a margin per vendor: a range. */
   const vRange = marginRange({ margin: draft.margin[0] ?? "", vendorMargins: vendorRows });
-  const vRest = part("fee") + part("tax") + part("adder") - now.discount;
+  const vRest = part("fee") + part("tax") + part("adder") + (freightOnLoad?.freight ?? 0) - now.discount;
 
   /* A DEACTIVATED TAX IS NOT OFFERED (Yash, 2026-12-05) — Pricing setup › Tax. */
   /* A tenant's own tax is offered in that tenant only. */
@@ -856,6 +890,9 @@ function PricingSheetBody({
           ) : (
             configured && <FeeGroups target={feeTarget} lines={feeLines} title="Fee" />
           )}
+          {configured && multiTarget && (
+            <MultiFeeSection value={multi} onChange={setMulti} fees={feeLines.filter((l) => !l.removed).map((l) => l.fee)} products={isRow ? multiBase.length : 0} />
+          )}
           {/* FREIGHT ON THE FORM (z97h2mpt6j) — what reaches this ship-to, or
               the customer's ship-tos, and how; added and removed here. */}
           {isRow && live ? (
@@ -894,22 +931,29 @@ function PricingSheetBody({
         <SheetRail>
           <SummaryCard title="Price summary">
             <dl className="flex flex-col">
+              <RailRow variant="line" label="Based on" value={galOf(load.gallons)} />
               {base !== null && <RailRow variant="line" label={byContract ? "Contract price ($/gal)" : "Base price ($/gal)"} value={perGal(base)} />}
-              {onVendor && <RailRow variant="line" label="Base price ($/gal)" value={VENDOR_BASE} />}
+              {onVendor && !byContract && <RailRow variant="line" label="Base price ($/gal)" value={VENDOR_BASE} />}
               {/* A CUSTOMER PRICED FROM ITS SHIP-TOS OR HUBS sets no margin,
                   tax or fee here — the summary shows only what it does set. */}
               {(isRow || source === "customer") && (
                 <RailRow variant="line" label="Margin ($/gal)" value={onVendor ? rangeText(vRange.min, vRange.max) : perGal(part("margin"))} />
               )}
               <RailRow variant="line" label={passed("tax") ? "Tax" : "Tax ($/gal)"} value={passed("tax") ? passText(pass.tax) : perGal(part("tax"))} />
-              <RailRow variant="line" label={passed("fee") ? "Fee" : "Fee ($/gal)"} value={passed("fee") ? passText(pass.fee) : perGal(part("fee"))} />
+              <RailRow
+                variant="line"
+                label={passed("fee") ? "Fee" : "Fee ($/gal)"}
+                value={passed("fee") ? passText(pass.fee) : perGal(part("fee"))}
+                breakdown={passed("fee") ? undefined : feesOnLoad.map((x) => ({ label: `${x.fee.name}${x.cut ? ` · ${x.cut.kind === "dropped" ? "Dropped" : "Reduced"}` : ""}`, value: perGal(x.value) }))}
+              />
+              {freightOnLoad && (base !== null || onVendor) && <RailRow variant="line" label="Freight ($/gal)" value={freightOnLoad.quoted ? "Quoted on order" : perGal(freightOnLoad.freight)} />}
               <RailRow variant="line" label="Adders ($/gal)" value={perGal(part("adder"))} />
               {now.discount > 0 && <RailRow variant="line" label="Discount ($/gal)" value={`−${perGal(now.discount)}`} />}
-              {base !== null && <RailRow variant="total" label="Effective price ($/gal)" value={perGal(effective)} />}
+              {base !== null && <RailRow variant="total" label="Effective price ($/gal)" value={onVendor ? rangeText(base + vRange.min + vRest, base + vRange.max + vRest) : perGal(effective)} />}
               {/* ONE LINE (Yash, 2026-12-17) — "Effective price" without the unit
                   leaves room for "Vendor + …" at the total's size; a range
                   (two figures) steps down one size to fit. */}
-              {onVendor && (
+              {onVendor && !byContract && (
                 <RailRow
                   variant="total"
                   label={<span className={vRange.min !== vRange.max ? "text-sm" : undefined}>Effective price</span>}

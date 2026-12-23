@@ -93,15 +93,30 @@ export function RailRow({
   /** `line` / `total` — the Summary card's statement rows (2026-10-05). */
   variant?: "rail" | "line" | "total";
 }) {
-  const row = (
+  const figure = (
+    <dd
+      className={cn(
+        "min-w-0 shrink-0 truncate tabular-nums",
+        variant === "rail" && "text-sm text-foreground",
+        variant === "line" && "text-sm text-muted-foreground",
+        variant === "total" && "ml-auto text-base font-semibold text-foreground",
+        /* THE DOTTED RULE IS THE WHOLE AFFORDANCE. A figure that explains
+           itself has to say so without a second control beside it. */
+        breakdown?.length &&
+          "cursor-help underline decoration-dotted decoration-muted-foreground underline-offset-4"
+      )}
+    >
+      {value}
+    </dd>
+  );
+  return (
     <div
       className={cn(
         "flex items-baseline justify-between gap-3",
         variant === "rail" ? "px-4 py-2.5" : "py-1",
         /* A TOTAL NEVER CUTS ITS LABEL (Pavan, 2026-10-20) — too long for
            one line, the figure drops under it, right-aligned. */
-        variant === "total" && "flex-wrap gap-y-0.5",
-        breakdown?.length && "cursor-help"
+        variant === "total" && "flex-wrap gap-y-0.5"
       )}
     >
       <dt
@@ -114,37 +129,26 @@ export function RailRow({
       >
         {label}
       </dt>
-      <dd
-        className={cn(
-          "min-w-0 shrink-0 truncate tabular-nums",
-          variant === "rail" && "text-sm text-foreground",
-          variant === "line" && "text-sm text-muted-foreground",
-          variant === "total" && "ml-auto text-base font-semibold text-foreground",
-          /* THE DOTTED RULE IS THE WHOLE AFFORDANCE. A figure that explains
-             itself has to say so without a second control beside it. */
-          breakdown?.length &&
-            "underline decoration-dotted decoration-muted-foreground underline-offset-4"
-        )}
-      >
-        {value}
-      </dd>
-    </div>
-  );
-  if (!breakdown?.length) return row;
-  return (
-    <Tooltip>
-      <TooltipTrigger asChild>{row}</TooltipTrigger>
-      <TooltipContent side="left" className="max-w-xs">
-        <span className="flex flex-col gap-1">
-          {breakdown.map((b) => (
-            <span key={b.label} className="flex items-baseline justify-between gap-4">
-              <span className="min-w-0 truncate">{b.label}</span>
-              <span className="shrink-0 tabular-nums">{b.value}</span>
+      {/* THE WORKING OPENS BESIDE THE FIGURE (Yash, 2026-12-24) — the underlined
+          value is what is pointed at, so the tooltip hangs off it, not the row. */}
+      {breakdown?.length ? (
+        <Tooltip>
+          <TooltipTrigger asChild>{figure}</TooltipTrigger>
+          <TooltipContent side="left" className="max-w-xs">
+            <span className="flex flex-col gap-1">
+              {breakdown.map((b) => (
+                <span key={b.label} className="flex items-baseline justify-between gap-4">
+                  <span className="min-w-0 truncate">{b.label}</span>
+                  <span className="shrink-0 tabular-nums">{b.value}</span>
+                </span>
+              ))}
             </span>
-          ))}
-        </span>
-      </TooltipContent>
-    </Tooltip>
+          </TooltipContent>
+        </Tooltip>
+      ) : (
+        figure
+      )}
+    </div>
   );
 }
 

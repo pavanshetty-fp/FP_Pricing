@@ -1,7 +1,7 @@
 import * as React from "react";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
-import { Ban, FileSignature, ListOrdered, MoreHorizontal, Pencil, Printer, ScrollText, Trash2, Workflow } from "lucide-react";
+import { Ban, FileSignature, ListOrdered, LockOpen, MoreHorizontal, Pencil, Printer, ScrollText, Trash2, TrendingUp, Workflow } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Label } from "@/components/ui/label";
@@ -41,6 +41,7 @@ import {
   opsOf,
   restoreRule,
   saveRule,
+  setIndexDays,
   setPriority,
   setProcess,
   useContracts,
@@ -53,7 +54,7 @@ import {
   type SelectionRule,
 } from "./contracts";
 import { ContractSheets, alertOf, AppliesTo } from "./ContractScreens";
-import { CheckRow, Choice, SwitchRow, gal, pickRows, type Opened } from "./ContractForms";
+import { CheckRow, Choice, NumField, SwitchRow, gal, pickRows, type Opened } from "./ContractForms";
 
 /*
   THE OTHER CONTRACT PAGES (Yash, 2026-12-21) — from the Lovable mock:
@@ -104,7 +105,7 @@ export function BlockedOrdersScreen() {
       case "reason":
         return BLOCK_LABEL[b.reason];
       case "resolution":
-        return b.reason === "monthly" ? "Next month or more volume" : "Add volume or renew";
+        return b.reason === "exhausted" ? "Add volume" : "Release order";
       default:
         return "";
     }
@@ -113,7 +114,7 @@ export function BlockedOrdersScreen() {
   const act = (b: Blocked) => {
     const c = contractById(b.contractId)!;
     if (b.reason === "exhausted") return setOpen({ sheet: "form", kind: "volume", fromId: c.id });
-    return setOpen({ sheet: "contract", id: c.id, tab: "orders", picked: ["status:Blocked"] });
+    return setOpen({ sheet: "release", id: b.line.id });
   };
   return (
     <>
@@ -135,7 +136,7 @@ export function BlockedOrdersScreen() {
                   act(b);
                 }}
               >
-                {b.reason === "exhausted" ? "Add volume" : "Review contract"}
+                {text(b, "resolution")}
               </Button>
             );
           const t = text(b, k);
@@ -153,6 +154,10 @@ export function BlockedOrdersScreen() {
               </Button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end" className="w-52">
+              <DropdownMenuItem onSelect={() => setOpen({ sheet: "release", id: b.line.id })}>
+                <LockOpen />
+                Release order
+              </DropdownMenuItem>
               <DropdownMenuItem onSelect={() => setOpen({ sheet: "contract", id: b.contractId, tab: "orders", picked: ["status:Blocked"] })}>
                 <ScrollText />
                 Open contract
@@ -761,16 +766,21 @@ export function ContractSettingsScreen() {
   const s = useContracts();
   const [priority, setP] = React.useState<Priority>(s.priority);
   const [proc, setProc] = React.useState<Process>(s.process);
-  const dirty = priority !== s.priority || JSON.stringify(proc) !== JSON.stringify(s.process);
+  const [days, setDays] = React.useState(s.indexDays);
+  const [n, setN] = React.useState(0);
+  const dirty = days !== s.indexDays || priority !== s.priority || JSON.stringify(proc) !== JSON.stringify(s.process);
   return (
     <SettingsPage
       dirty={dirty}
       onDiscard={() => {
         setP(s.priority);
+        setDays(s.indexDays);
+        setN((x) => x + 1);
         setProc(s.process);
       }}
       onSave={() => {
         setPriority(priority);
+        setIndexDays(days);
         setProcess(proc);
         toast.success("Contract settings saved");
       }}
@@ -791,6 +801,18 @@ export function ContractSettingsScreen() {
                 </div>
               ))}
             </RadioGroup>
+          ),
+        },
+        {
+          key: "index",
+          label: "Index price",
+          icon: <TrendingUp />,
+          content: (
+            <SheetField label="Use the last posted price for up to">
+              <div className="w-40">
+                <NumField key={n} value={days} unit="days" label="Days the last posted price can be used" onChange={(v) => setDays(Math.max(0, Math.floor(v)))} />
+              </div>
+            </SheetField>
           ),
         },
         {

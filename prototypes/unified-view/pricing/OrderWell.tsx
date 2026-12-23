@@ -10,7 +10,7 @@ import { kindTone } from "../statusKind";
 import { fmtWhen, uniq } from "./changeLog";
 import { useChangeLog } from "./changeLogStore";
 import { feesOnOrder, useFees, useHubMap } from "./fees";
-import { OrderDetailsSheet, useFeeOrders } from "./OrderDetails";
+import { OrderDetailsSheet, useFeeOrders, useOrderBill } from "./OrderDetails";
 import { ORDER_STATUS_KIND, money2, orderFactsOf, orderLabel, type PricedOrder } from "./orderTrace";
 
 /*
@@ -33,6 +33,7 @@ const COLUMNS: ListColumn<K>[] = [
 
 export function OrderWellScreen() {
   const all = useFeeOrders();
+  const billFor = useOrderBill();
   const log = useChangeLog();
   const store = useFees();
   const hub = useHubMap(log.rows, log.entityMap);
@@ -55,10 +56,12 @@ export function OrderWellScreen() {
     (o: PricedOrder) => {
       const row = log.rows.find((r) => r.id === o.rowId);
       const fs = row ? feesOnOrder(o.id, row, hub(row.shiptoId), orderFactsOf(o), store) : [];
-      return { all: fs.filter((x) => x.state !== "offered").length, review: fs.filter((x) => x.state === "offered").length };
+      return { all: fs.filter((x) => x.state !== "offered" && x.cut?.kind !== "dropped").length, review: fs.filter((x) => x.state === "offered").length };
     },
     [log.rows, hub, store]
   );
+  const totals = React.useMemo(() => new Map(shown.map((o) => [o.id, billFor(o).total])), [shown, billFor]);
+  const totalOf = (o: PricedOrder) => totals.get(o.id) ?? 0;
   const text = (o: PricedOrder, key: K): string => {
     const n = orderLabel(o);
     switch (key) {
@@ -81,10 +84,10 @@ export function OrderWellScreen() {
         return `${c.all} fees${c.review ? ` · ${c.review} to review` : ""}`;
       }
       case "total":
-        return money2(o.total);
+        return money2(totalOf(o));
     }
   };
-  const columns = React.useMemo(() => fitColumns(COLUMNS, orders.slice(0, 25), (o, key) => [text(o, key)], ["status", "fees"]), [orders, feeCount]); // eslint-disable-line react-hooks/exhaustive-deps
+  const columns = React.useMemo(() => fitColumns(COLUMNS, orders.slice(0, 25), (o, key) => [text(o, key)], ["status", "fees"]), [orders, feeCount, totals]); // eslint-disable-line react-hooks/exhaustive-deps
   const facets: ListFacet[] = [
     ...(["customer", "product"] as K[]).map((key) => ({
       key,
@@ -102,7 +105,7 @@ export function OrderWellScreen() {
         columns={columns}
         rowId={(o) => o.id}
         text={text}
-        sortValue={(o, key) => (key === "when" ? o.deliveredAt : key === "gallons" ? o.gallons + o.extras.reduce((t, x) => t + x.gallons, 0) : key === "total" ? o.total : undefined)}
+        sortValue={(o, key) => (key === "when" ? o.deliveredAt : key === "gallons" ? o.gallons + o.extras.reduce((t, x) => t + x.gallons, 0) : key === "total" ? totalOf(o) : undefined)}
         renderCell={(o, key) => {
           if (key === "status")
             return (

@@ -108,7 +108,7 @@ export function OrderTraceScreen() {
           key: `fee-${x.fee.id}`,
           group: "Fee" as const,
           name: x.fee.name,
-          how: `${x.state === "applied" ? "Applied on review" : x.why} · ${rateText(x.fee.amount)}`,
+          how: `${x.state === "applied" ? "Applied on review" : x.why} · ${rateText(x.fee.amount)}${x.cut ? ` · ${x.cut.kind === "dropped" ? "Dropped" : "Reduced"}: ${x.cut.text}` : ""}`,
           perGal: (x.amount ?? 0) / Math.max(1, facts.deliveredGallons ?? facts.orderedGallons),
           amount: x.amount ?? 0,
           history: [],

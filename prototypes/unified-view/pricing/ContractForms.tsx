@@ -4,6 +4,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Combobox } from "@/components/ui/combobox";
 import { CalendarIcon, Info as InfoIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { DATE_LABEL_FMT, DatePanel, DatePopover } from "@/components/ui/date-picker";
 import { Pill } from "@/components/ui/pill";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
@@ -55,6 +56,8 @@ import {
   fmtDay,
   lineOrder,
   previewOrder,
+  previewRelease,
+  releaseOrder,
   reachOf,
   proposeUpdate,
   recordPayment,
@@ -88,7 +91,9 @@ export type Opened =
   | { sheet: "order"; id: string; simulate?: boolean }
   | { sheet: "payment"; id: string }
   | { sheet: "document"; id: string }
-  | { sheet: "ack"; id: string };
+  | { sheet: "ack"; id: string }
+  /** A blocked order, by its line. */
+  | { sheet: "release"; id: string };
 
 export const money4 = (n: number) => `${n < 0 ? "−" : ""}$${Math.abs(n).toFixed(4)}`;
 export const money2 = (n: number) => n.toLocaleString("en-US", { style: "currency", currency: "USD" });
@@ -628,7 +633,7 @@ function LimitFields({ t, patch }: { t: Terms; patch: (p: Partial<Terms>) => voi
       </div>
       <div className="flex flex-col gap-5">
         <SheetField label="Overage">
-          <RadioGroup value={t.overage} onValueChange={(v) => patch({ overage: v as Terms["overage"] })} className="flex min-h-9 flex-wrap items-center gap-x-6 gap-y-2">
+          <RadioGroup value={t.overage} onValueChange={(v) => patch({ overage: v as Terms["overage"] })} className="flex flex-col gap-3 pt-2">
             {(Object.keys(OVERAGE_LABEL) as Terms["overage"][]).map((k) => (
               <div key={k} className="flex items-center gap-2">
                 <RadioGroupItem value={k} id={`ov-${k}`} />
@@ -1091,8 +1096,8 @@ export function SimulateSheet({ id, level, onClose }: { id: string; level: 1 | 2
           {row("Available after", Math.max(0, pool.available - o.gallons))}
           {row("Over allocation", over)}
         </dl>
-        {(over > 0 || (o.gallons > 0 && p.blocked?.reason === "monthly")) && (
-          <p className="mt-2 text-sm text-status-failed">{over > 0 ? `Exceeds available allocation by ${gal(over)} gal.` : "Exceeds the monthly limit."}</p>
+        {(over > 0 || (o.gallons > 0 && !!p.blocked)) && (
+          <p className="mt-2 text-sm text-status-failed">{over > 0 ? `Exceeds available allocation by ${gal(over)} gal.` : p.blocked?.reason === "monthly" ? "Exceeds the monthly limit." : `${BLOCK_LABEL[p.blocked!.reason]}.`}</p>
         )}
       </SheetSection>
     </RecordSheet>
@@ -1148,6 +1153,7 @@ export function OrderSheet({ id, level, onClose }: { id: string; level: 1 | 2; o
         const r = createOrder(o);
         if (r.blocked) toast.message(`Order ${r.line.orderId} created · blocked: ${BLOCK_LABEL[r.blocked.reason].toLowerCase()}`);
         else toast.success(`Order ${r.line.orderId} created · ${gal(o.gallons)} gal reserved`);
+        if (r.displaced.length) toast.warning(`${plural(r.displaced.length, "later order")} now blocked: ${r.displaced.map((d) => d.line.orderId).join(", ")}`);
         onClose();
       }}
     >
@@ -1219,6 +1225,59 @@ export function OrderSheet({ id, level, onClose }: { id: string; level: 1 | 2; o
         </dl>
       </SheetSection>
     </RecordSheet>
+  );
+}
+
+/**
+ * RELEASE A BLOCKED ORDER (the PM, 2026-12-24) — one order, with a note. It
+ * shows what each part of it will be charged before it goes.
+ */
+export function ReleaseDialog({ id, onClose }: { id: string; onClose: () => void }) {
+  const s = useContracts();
+  const b = s.blocked.find((x) => x.line.id === id);
+  const [note, setNote] = React.useState("");
+  const [raised, setRaised] = React.useState(false);
+  const parts = React.useMemo(() => previewRelease(id), [id, s]); // eslint-disable-line react-hooks/exhaustive-deps
+  if (!b) return null;
+  return (
+    <Dialog open onOpenChange={(o) => !o && onClose()}>
+      <DialogContent className="sm:max-w-md" aria-describedby={undefined}>
+        <DialogHeader>
+          <DialogTitle>{`Release order ${b.line.orderId}`}</DialogTitle>
+        </DialogHeader>
+        <dl className="flex flex-col">
+          <RailRow variant="line" label="Contract" value={contractById(b.contractId)?.code ?? "—"} />
+          <RailRow variant="line" label="Blocked reason" value={BLOCK_LABEL[b.reason]} />
+          {parts.map((e) => (
+            <RailRow
+              key={e.id}
+              variant="line"
+              label={e.kind !== "overage" ? `Contract price · ${contractById(e.contractId)?.code}` : e.overagePrice === "standard" ? "Standard price" : "Overage price"}
+              value={`${gal(e.gallons)} gal at ${money4(e.price)}`}
+            />
+          ))}
+        </dl>
+        <SheetField label="Note" required>
+          <Textarea rows={3} value={note} placeholder="Enter note" aria-label="Note" aria-invalid={(raised && !note.trim()) || undefined} onChange={(e) => setNote(e.target.value)} />
+        </SheetField>
+        <DialogFooter>
+          <Button
+            onClick={() => {
+              if (!parts.length) return void toast.warning("This order has no standard price. Configure it in Pricing configuration, then release it.");
+              if (!note.trim()) {
+                setRaised(true);
+                return void toast.warning("Enter a note to release this order.");
+              }
+              releaseOrder(id, note.trim());
+              toast.success(`Order ${b.line.orderId} released`);
+              onClose();
+            }}
+          >
+            Release order
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   );
 }
 

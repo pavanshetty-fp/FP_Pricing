@@ -12,7 +12,6 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { DropdownMenuItem } from "@/components/ui/dropdown-menu";
-import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { Pill } from "@/components/ui/pill";
 import { BreakdownPopover } from "../BreakdownCard";
 import { ShiptoCount } from "./customerShiptoParts";
@@ -45,7 +44,6 @@ import { useFreight } from "./freight";
 import { feeCell, feeGroupText, feesOnCustomer, isCharged, perGallon, useFees, useHubMap } from "./fees";
 import {
   CHANNEL_LABEL,
-  MODE_OPTIONS,
   VENDOR_BASE,
   channelOf,
   fpIdOf,
@@ -57,7 +55,6 @@ import {
   vendorMarginLines,
   vendorMarginTexts,
   type Channel,
-  type ModeView,
 } from "./vendorPricing";
 import {
   APPLIED_LABEL,
@@ -94,28 +91,9 @@ function openHistory(t: PricingTarget) {
   }
 }
 
-/* THE MODE (Yash, 2026-12-16) — First party · 3PL · Both, as dev's Mode
-   switch; a quick-filter segment at the head of the toolbar (UX-40: an
-   exhaustive split flipped often, two different jobs). Opens on First party
-   and keeps the pick while the app is open. */
-const MODE = { shipto: "first" as ModeView, customer: "first" as ModeView };
-function useMode(page: keyof typeof MODE) {
-  const [mode, setModeState] = React.useState<ModeView>(MODE[page]);
-  const setMode = (m: ModeView) => {
-    MODE[page] = m;
-    setModeState(m);
-  };
-  const control = (
-    <ToggleGroup type="single" variant="outline" value={mode} onValueChange={(v) => v && setMode(v as ModeView)} className="h-8 shrink-0" aria-label="Mode">
-      {MODE_OPTIONS.map((o) => (
-        <ToggleGroupItem key={o.value} value={o.value} className="h-8 px-3 text-sm">
-          {o.label}
-        </ToggleGroupItem>
-      ))}
-    </ToggleGroup>
-  );
-  return { mode, control };
-}
+/** READY-MADE VIEWS (Yash, 2026-12-24) — one per channel, beside Table view; a
+ *  view like any other, so it can be renamed, changed or removed. */
+const CHANNEL_VIEWS = (["first", "3pl"] as const).map((c) => ({ id: `channel-${c}`, name: CHANNEL_LABEL[c], facets: [`channel:${CHANNEL_LABEL[c]}`] }));
 
 /** The pricing sheet a configuration page opens. */
 function useSheets() {
@@ -155,7 +133,7 @@ const SHIPTO_COLUMNS: ListColumn<SKey>[] = [
   { key: "customer", label: "Customer", width: 200, sortable: true, grow: 0 },
   /* PRODUCT BESIDE CUSTOMER (Yash, 2026-12-16) — what the record is, read together. */
   { key: "product", label: "Product", width: 200, sortable: true, grow: 0 },
-  /* CHANNEL, IN BOTH (dev's compare mode) — which record the row is. */
+  /* CHANNEL — which of the ship-to's two records the row is. */
   { key: "channel", label: "Channel", width: 120, sortable: true, grow: 0 },
   { key: "fee", label: "Fee", width: 180, sortable: true },
   /* FREIGHT (Yash, 2026-12-07) — the freight an order here gets, as on dev. */
@@ -175,7 +153,6 @@ const SHIPTO_COLUMNS: ListColumn<SKey>[] = [
   { key: "actions", label: "", width: 44, grow: 0 },
 ];
 
-const shiptoPair = (r: ConfigRow) => fpIdOf(r.id);
 const appliedBase = (r: ConfigRow) => (r.configured ? APPLIED_LABEL[r.applied] : UNCONFIGURED);
 /** CONTRACT PRICING (Yash, 2026-12-21) — a ship-to's product a live contract
  *  covers takes the contract's price, first and not overridable here. */
@@ -240,14 +217,13 @@ export function ShiptoPricingScreen() {
   const log = useChangeLog();
   const ents = log.entityMap;
   const { setPricing, setHistory, sheets } = useSheets();
-  const { mode, control: modeControl } = useMode("shipto");
-  /* THE ROWS THE MODE SHOWS — Both pairs each first-party record with its 3PL one. */
+  /* ONE PLAIN ROW PER RECORD (Yash, 2026-12-24, from the PM) — first party and
+     3PL are values of Channel, a column and a filter; anyone who wants only
+     one saves it as a view. A record's two rows sit together, unmerged. */
   const rows = React.useMemo(() => {
-    if (mode === "first") return log.rows;
-    if (mode === "3pl") return log.tplRows;
     const tpl = new Map(log.tplRows.map((r) => [fpIdOf(r.id), r]));
     return log.rows.flatMap((r) => (tpl.get(r.id) ? [r, tpl.get(r.id)!] : [r]));
-  }, [mode, log.rows, log.tplRows]);
+  }, [log.rows, log.tplRows]);
   const fpById = React.useMemo(() => new Map(log.rows.map((r) => [r.id, r])), [log.rows]);
   /** Fees reach a 3PL record by the same scope as its first-party twin. */
   const feeRow = React.useCallback((r: ConfigRow) => (r.channel === "3pl" ? fpById.get(fpIdOf(r.id)) ?? r : r), [fpById]);
@@ -275,7 +251,6 @@ export function ShiptoPricingScreen() {
   const contractOf = React.useMemo(() => {
     const m = new Map<string, ReturnType<typeof contractPricing>>();
     return (r: ConfigRow) => {
-      if (r.channel === "3pl") return null;
       if (!m.has(r.id)) m.set(r.id, contractPricing(r.customerId, r.shiptoId, r.productId));
       return m.get(r.id)!;
     };
@@ -299,9 +274,10 @@ export function ShiptoPricingScreen() {
     (r: ConfigRow) => {
       const rest = effective(r) - r.base - readSetting(r, "margin", ents).value;
       const m = marginRange(r);
-      return `Vendor + ${rangeText(m.min + rest, m.max + rest)}`;
+      /* A contract sets the fuel price, so the figure is the whole price. */
+      return `${contractOf(r) ? "" : "Vendor + "}${rangeText(m.min + rest, m.max + rest)}`;
     },
-    [effective, ents]
+    [effective, ents, contractOf]
   );
 
   const lines = React.useCallback(
@@ -365,7 +341,7 @@ export function ShiptoPricingScreen() {
           return [centsOf(c.value), c.count];
         }
         case "effective":
-          return [dash ? "—" : isVendorRate(r) ? onTop(r) : perGal(effective(r))];
+          return [dash && !contractOf(r) ? "—" : isVendorRate(r) ? onTop(r) : perGal(effective(r))];
         case "lastDelivery":
           return [f.lastDelivery ? fmtWhen(f.lastDelivery) : "—"];
         case "hub":
@@ -380,13 +356,13 @@ export function ShiptoPricingScreen() {
   );
   const sortValue = (r: ConfigRow, key: SKey) =>
     key === "base"
-      ? isVendorRate(r) ? -1 : r.base
+      ? contractOf(r)?.price ?? (isVendorRate(r) ? -1 : r.base)
       : key === "fee"
         ? (r.configured ? (passes(r, "fee") ? 0 : feeOf(r).perGal) : -1)
         : key === "margin"
           ? (r.configured ? (isVendorRate(r) ? marginRange(r).min : marginValue(r.margin)) : -1)
           : key === "effective"
-            ? (r.configured ? (isVendorRate(r) ? effective(r) - r.base : effective(r)) : -1)
+            ? (r.configured || contractOf(r) ? (isVendorRate(r) && !contractOf(r) ? effective(r) - r.base : effective(r)) : -1)
             : key === "lastDelivery"
               ? facts.get(r.id)!.lastDelivery ?? 0
               : undefined;
@@ -418,7 +394,7 @@ export function ShiptoPricingScreen() {
     { key: "rateType", label: "Rate type", hides: "rateType", valuesOf: (r) => (r.configured ? values.rateType(r) : [UNCONFIGURED]) },
     { key: "state", label: "State", hides: "state", valuesOf: values.state },
     { key: "applied", label: "Applied pricing", hides: "applied", valuesOf: values.applied },
-    ...(mode === "both" ? [{ key: "channel", label: "Channel", hides: "channel" as const, valuesOf: values.channel }] : []),
+    { key: "channel", label: "Channel", hides: "channel", valuesOf: values.channel },
   ];
 
   const renderCell = (r: ConfigRow, key: SKey) => {
@@ -475,19 +451,16 @@ export function ShiptoPricingScreen() {
 
   const targetOf = (r: ConfigRow) => ({ kind: "row" as const, rowId: r.id, shiptoId: r.shiptoId, channel: r.channel });
   const open = (r: ConfigRow) => setPricing(targetOf(r));
-  const unconfigured = rows.filter((r) => !r.configured).length;
-  const unconfiguredWhat = mode === "3pl" ? "3PL price" : mode === "first" ? "ship-to price" : "price";
+  const unconfigured = rows.filter((r) => appliedOf(r) === UNCONFIGURED).length;
 
   return (
     <>
       <ConfigList<ConfigRow, SKey>
         storageKey="pricing-config-shipto"
+        views={CHANNEL_VIEWS}
         rows={rows}
         rowId={(r) => r.id}
-        columns={mode === "both" ? SHIPTO_COLUMNS : SHIPTO_COLUMNS.filter((c) => c.key !== "channel")}
-        quickFilters={modeControl}
-        pairOf={mode === "both" ? shiptoPair : undefined}
-        pairCells={["shipto", "customer", "product"]}
+        columns={SHIPTO_COLUMNS}
         lines={lines}
         sortValue={sortValue}
         renderCell={renderCell}
@@ -495,7 +468,7 @@ export function ShiptoPricingScreen() {
         facets={[
           { key: "customer", label: "Customer", searchable: true },
           { key: "shipto", label: "Ship-to", searchable: true },
-          ...(mode === "both" ? [{ key: "channel", label: "Channel", order: [CHANNEL_LABEL.first, CHANNEL_LABEL["3pl"]] }] : []),
+          { key: "channel", label: "Channel", order: [CHANNEL_LABEL.first, CHANNEL_LABEL["3pl"]] },
           { key: "product", label: "Product", searchable: true },
           { key: "applied", label: "Applied pricing", order: [CONTRACT_APPLIED, "Ship-to", "Customer", "Hub", UNCONFIGURED] },
           { key: "category", label: "Category" },
@@ -515,7 +488,7 @@ export function ShiptoPricingScreen() {
         noun="prices"
         one="price"
         searchPlaceholder="Search ship-tos, customers, products…"
-        unconfigured={{ count: unconfigured, title: `${plural(unconfigured, unconfiguredWhat)} not configured yet`, facet: `applied:${UNCONFIGURED}` }}
+        unconfigured={{ count: unconfigured, title: `${plural(unconfigured, "price")} not configured yet`, facet: `applied:${UNCONFIGURED}` }}
         leadAlerts={[
           ...bulkRunAlert(bulkLock),
           ...jobAlerts(log.jobs),
@@ -565,7 +538,7 @@ export function ShiptoPricingScreen() {
       />
       {sheets}
       <FeeApplicationSheet target={feeTarget} onClose={() => setFeeTarget(null)} />
-      <AddShiptoSheet open={adding} onClose={() => setAdding(false)} onAdded={(rowId) => setPricing({ kind: "row", rowId, shiptoId: rowId.split("~")[0], channel: mode === "3pl" ? "3pl" : undefined })} />
+      <AddShiptoSheet open={adding} onClose={() => setAdding(false)} onAdded={(rowId) => setPricing({ kind: "row", rowId, shiptoId: rowId.split("~")[0] })} />
       <AlertDialog open={!!defaulting} onOpenChange={(o) => !o && setDefaulting(null)}>
         <AlertDialogContent>
           <AlertDialogHeader>
@@ -644,24 +617,21 @@ const CUSTOMER_COLUMNS: ListColumn<CKey>[] = [
 const CONFIGURED = "Configured";
 /** A customer's record on one channel. */
 type CustRow = CustomerPricing & { channel: Channel };
-const customerPair = (c: CustRow) => c.customerId;
 const custKey = (c: CustRow) => (c.channel === "3pl" ? `${c.customerId}~3pl` : c.customerId);
 
 export function CustomerPricingScreen() {
   const log = useChangeLog();
   const ents = log.entityMap;
   const { setPricing, setHistory, sheets } = useSheets();
-  const { mode, control: modeControl } = useMode("customer");
   const rows = React.useMemo((): CustRow[] => {
-    const fp = mode === "3pl" ? [] : customerPricing(log.rows, ownFor(log.customerOwn, "first")).map((c) => ({ ...c, channel: "first" as const }));
-    const tpl = mode === "first" ? [] : customerPricing(log.tplRows, ownFor(log.customerOwn, "3pl")).map((c) => ({ ...c, channel: "3pl" as const }));
+    const fp = customerPricing(log.rows, ownFor(log.customerOwn, "first")).map((c) => ({ ...c, channel: "first" as const }));
+    const tpl = customerPricing(log.tplRows, ownFor(log.customerOwn, "3pl")).map((c) => ({ ...c, channel: "3pl" as const }));
     /* EMPTY LAST (Yash, 2026-12-16) — a customer with no ship-to here and no
        pricing of its own sits after the ones with something to show. */
     const has = new Set([...log.rows, ...log.tplRows].map((r) => r.customerId));
     const last = <C extends CustRow>(list: C[]) => [...list.filter((c) => has.has(c.customerId) || c.record), ...list.filter((c) => !has.has(c.customerId) && !c.record)];
-    if (mode !== "both") return last([...fp, ...tpl]);
     return last(fp).flatMap((c) => [c, tpl.find((t) => t.customerId === c.customerId)!].filter(Boolean));
-  }, [mode, log.rows, log.tplRows, log.customerOwn]);
+  }, [log.rows, log.tplRows, log.customerOwn]);
   const rowById = React.useMemo(() => new Map([...log.rows, ...log.tplRows].map((r) => [r.id, r])), [log.rows, log.tplRows]);
   const statusOf = (c: CustomerPricing) => (c.record ? CONFIGURED : UNCONFIGURED);
   const feeStore = useFees();
@@ -794,19 +764,17 @@ export function CustomerPricingScreen() {
     <>
       <ConfigList<CustRow, CKey>
         storageKey="pricing-config-customer"
+        views={CHANNEL_VIEWS}
         rows={rows}
         rowId={custKey}
-        columns={mode === "both" ? CUSTOMER_COLUMNS : CUSTOMER_COLUMNS.filter((c) => c.key !== "channel")}
-        quickFilters={modeControl}
-        pairOf={mode === "both" ? customerPair : undefined}
-        pairCells={["customer"]}
+        columns={CUSTOMER_COLUMNS}
         lines={lines}
         sortValue={(c, key) => (key === "shiptos" ? c.shiptos : key === "discount" ? c.record?.discount ?? -1 : key === "margin" ? (c.record ? (isVendorRate(c.record) ? marginRange(c.record).min : marginValue(c.record.margin)) : -1) : undefined)}
         renderCell={renderCell}
         pillColumns={["status", "channel"]}
         facets={[
           { key: "customer", label: "Customer", searchable: true },
-          ...(mode === "both" ? [{ key: "channel", label: "Channel", order: [CHANNEL_LABEL.first, CHANNEL_LABEL["3pl"]] }] : []),
+          { key: "channel", label: "Channel", order: [CHANNEL_LABEL.first, CHANNEL_LABEL["3pl"]] },
           { key: "status", label: "Pricing status", order: [CONFIGURED, UNCONFIGURED] },
           { key: "rateType", label: "Rate type" },
           { key: "market", label: "Market", searchable: true },
@@ -814,7 +782,7 @@ export function CustomerPricingScreen() {
         ]}
         values={values}
         groupDims={[
-          ...(mode === "both" ? [{ key: "channel", label: "Channel", hides: "channel" as const, valuesOf: values.channel }] : []),
+          { key: "channel", label: "Channel", hides: "channel", valuesOf: values.channel },
           { key: "status", label: "Pricing status", hides: "status", valuesOf: values.status },
           { key: "rateType", label: "Rate type", hides: "rateType", valuesOf: (c) => (c.record ? values.rateType(c) : [UNCONFIGURED]) },
           { key: "market", label: "Market", hides: "market", valuesOf: (c) => (c.record ? values.market(c) : [UNCONFIGURED]) },
@@ -822,7 +790,7 @@ export function CustomerPricingScreen() {
         noun="customers"
         one="customer"
         searchPlaceholder="Search customers…"
-        unconfigured={{ count: unconfigured, title: `${plural(unconfigured, "customer")} without ${mode === "3pl" ? "3PL " : ""}customer pricing`, facet: `status:${UNCONFIGURED}` }}
+        unconfigured={{ count: unconfigured, title: `${plural(unconfigured, "customer")} without customer pricing`, facet: `status:${UNCONFIGURED}` }}
         leadAlerts={[...bulkRunAlert(bulkLock), ...jobAlerts(log.jobs)]}
         configured={(c) => !!c.record}
         nameOf={(c) => customerOf(c.customerId).name}

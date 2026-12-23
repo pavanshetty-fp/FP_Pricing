@@ -333,9 +333,17 @@ function PricingSheetBody({
     return () => window.clearTimeout(t);
   }, [draft, vendorRows, pass]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  /* THE RECORD AS IT STANDS NOW — for the summary. */
+  const live = isRow ? log.rows.find((r) => r.id === target.rowId) : undefined;
+  /* CONTRACT PRICING COMES FIRST (Yash, 2026-12-21) — a live contract that
+     covers this ship-to's product sets its price: the rate type and market
+     are locked here, the margin is not. First party and 3PL alike (2026-12-24). */
+  useContracts();
+  const byContract = live ? contractPricing(live.customerId, live.shiptoId, live.productId) : null;
   const missing = [
-    !draft.rateType.length && { key: "rateType", label: "Choose a rate type", target: "pricing-details" },
-    !draft.market.length && !(target.kind === "customer" && !tpl && (configured ? modeOf(target.customerId, log) === "nearest" : draftNearest)) && { key: "market", label: "Choose a market", target: "pricing-details" },
+    /* A contract sets these two, so they are locked and not asked for. */
+    !byContract && !draft.rateType.length && { key: "rateType", label: "Choose a rate type", target: "pricing-details" },
+    !byContract && !draft.market.length && !(target.kind === "customer" && !tpl && (configured ? modeOf(target.customerId, log) === "nearest" : draftNearest)) && { key: "market", label: "Choose a market", target: "pricing-details" },
   ].filter(Boolean) as { key: string; label: string; target: string }[];
 
   const configure = () => {
@@ -387,13 +395,6 @@ function PricingSheetBody({
     else onClose();
   };
 
-  /* THE RECORD AS IT STANDS NOW — for the summary. */
-  const live = isRow ? log.rows.find((r) => r.id === target.rowId) : undefined;
-  /* CONTRACT PRICING COMES FIRST (Yash, 2026-12-21) — a live contract that
-     covers this ship-to's product sets its price: the rate type and market
-     are locked here, the margin is not (contracts carry none). */
-  useContracts();
-  const byContract = live && live.channel !== "3pl" ? contractPricing(live.customerId, live.shiptoId, live.productId) : null;
   const places = usePlaces();
   const sample = live ?? found.record ?? log.rows.find((r) => r.customerId === (target as { customerId: string }).customerId)!;
   const now = withDraft(sample, draft);
@@ -895,7 +896,7 @@ function PricingSheetBody({
           <SummaryCard title="Price summary">
             <dl className="flex flex-col">
               {base !== null && <RailRow variant="line" label={byContract ? "Contract price ($/gal)" : "Base price ($/gal)"} value={perGal(base)} />}
-              {onVendor && <RailRow variant="line" label="Base price ($/gal)" value={VENDOR_BASE} />}
+              {onVendor && !byContract && <RailRow variant="line" label="Base price ($/gal)" value={VENDOR_BASE} />}
               {/* A CUSTOMER PRICED FROM ITS SHIP-TOS OR HUBS sets no margin,
                   tax or fee here — the summary shows only what it does set. */}
               {(isRow || source === "customer") && (
@@ -905,11 +906,11 @@ function PricingSheetBody({
               <RailRow variant="line" label={passed("fee") ? "Fee" : "Fee ($/gal)"} value={passed("fee") ? passText(pass.fee) : perGal(part("fee"))} />
               <RailRow variant="line" label="Adders ($/gal)" value={perGal(part("adder"))} />
               {now.discount > 0 && <RailRow variant="line" label="Discount ($/gal)" value={`−${perGal(now.discount)}`} />}
-              {base !== null && <RailRow variant="total" label="Effective price ($/gal)" value={perGal(effective)} />}
+              {base !== null && <RailRow variant="total" label="Effective price ($/gal)" value={onVendor ? rangeText(base + vRange.min + vRest, base + vRange.max + vRest) : perGal(effective)} />}
               {/* ONE LINE (Yash, 2026-12-17) — "Effective price" without the unit
                   leaves room for "Vendor + …" at the total's size; a range
                   (two figures) steps down one size to fit. */}
-              {onVendor && (
+              {onVendor && !byContract && (
                 <RailRow
                   variant="total"
                   label={<span className={vRange.min !== vRange.max ? "text-sm" : undefined}>Effective price</span>}

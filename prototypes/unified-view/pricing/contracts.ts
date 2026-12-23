@@ -1,5 +1,6 @@
 import * as React from "react";
 import { DAY, ENTITIES, NOW } from "./changeLog";
+import { logSnapshot } from "./changeLogStore";
 import { COUNTIES } from "./taxes";
 import { CURRENT_USER, CUSTOMERS, customerOf, shiptoOf, shiptosOfCustomer, stateOf } from "./seed";
 
@@ -15,7 +16,8 @@ import { CURRENT_USER, CUSTOMERS, customerOf, shiptoOf, shiptosOfCustomer, state
   across the two. The line's order is the matching selection rule, else the
   default contract priority. Only when nothing is next in line does the
   contract's overage rule decide: block the order, or deliver the excess at
-  the agreed overage price (two rules only, as the mock — Yash, 2026-12-22).
+  the agreed overage price or at the standard price — Pricing configuration's
+  (back 2026-12-24, confirmed by the PM).
 
   THE USAGE LEDGER IS THE AUDIT (Yash, 2026-12-21) — every gallon a contract
   gives up is one ledger entry (delivered, reserved by an open order, or
@@ -28,10 +30,11 @@ import { CURRENT_USER, CUSTOMERS, customerOf, shiptoOf, shiptosOfCustomer, state
 
 // -------------------------------------------------------------------- terms --
 
-export type OverageRule = "block" | "set";
+export type OverageRule = "block" | "set" | "standard";
 export const OVERAGE_LABEL: Record<OverageRule, string> = {
   block: "Block the order",
   set: "Allow at overage price",
+  standard: "Allow at standard price",
 };
 
 export type ContractKind = "new" | "renewal" | "volume";
@@ -242,6 +245,10 @@ export interface OrderLine {
   bol: string | null;
   pulled: number | null;
   window: string;
+  /** CREDIT HOLD keeps the order's gallons (the PM, 2026-12-24) — it stays reserved. */
+  creditHold?: boolean;
+  /** RELEASED BY HAND — a blocked order let through, with who and why. */
+  release?: { note: string; by: string; at: number };
 }
 
 export type EntryKind = "delivered" | "reserved" | "overage";
@@ -258,11 +265,11 @@ export interface LedgerEntry {
   balance: number;
   from: string | null;
   to: string | null;
-  overagePrice?: "set";
+  overagePrice?: "set" | "standard";
 }
 
-export type BlockReason = "exhausted" | "monthly";
-export const BLOCK_LABEL: Record<BlockReason, string> = { exhausted: "Allocation exhausted", monthly: "Monthly limit reached" };
+export type BlockReason = "exhausted" | "monthly" | "index" | "standard";
+export const BLOCK_LABEL: Record<BlockReason, string> = { exhausted: "Allocation exhausted", monthly: "Monthly limit reached", index: "Index price missing", standard: "No standard price" };
 
 export interface Blocked {
   line: OrderLine;
@@ -421,9 +428,17 @@ export function termsAt(c: Contract, t: number): Pick<Terms, "price" | "productT
 
 const round4 = (n: number) => Math.round(n * 10000) / 10000;
 const BENCH_SPREAD: Record<string, number> = { "OPIS Low": -0.045, "OPIS Medium": 0, "OPIS Average": 0.006, "OPIS High": 0.048, "OPIS Branded": 0.092 };
-/** The benchmark as posted for a day — a stand-in for the OPIS feed. */
+/** SAMPLE GAP — a benchmark the feed stopped posting; the rest are up to date. */
+const LAST_POSTED: Record<string, number> = { "OPIS Average:def": NOW - 9 * DAY };
+export const lastPosted = (benchmark: string, productId: string) => LAST_POSTED[`${benchmark}:${productId}`] ?? null;
+/** Days since a contract's index was last posted for a product; 0 — up to date, or a firm price. */
+export function indexAge(c: Pick<Contract, "basis" | "benchmark">, productId: string) {
+  const at = c.basis === "index" ? lastPosted(c.benchmark, productId) : null;
+  return at === null ? 0 : Math.floor((NOW - at) / DAY);
+}
+/** The benchmark as posted for a day, or the last one before it — a stand-in for the OPIS feed. */
 export function benchmarkRate(benchmark: string, productId: string, t: number) {
-  const d = Math.floor(t / DAY);
+  const d = Math.floor(Math.min(t, lastPosted(benchmark, productId) ?? t) / DAY);
   const base = 2.42 + hash(`p${productId}`) * 0.6;
   return round4(base + Math.sin(d / 9) * 0.05 + (hash(`${productId}${d}`) - 0.5) * 0.02 + (BENCH_SPREAD[benchmark] ?? 0));
 }
@@ -439,6 +454,11 @@ export function priceFor(c: Contract, productId: string, t: number) {
   if (c.basis === "firm") return price;
   const idx = round4(benchmarkRate(c.benchmark, productId, t) + (pt ? (pt.adjustment ?? 0) : x.adjustment));
   return c.comparison === "higher" ? Math.max(price, idx) : c.comparison === "lower" ? Math.min(price, idx) : idx;
+}
+/** THE STANDARD PRICE — what Pricing configuration charges for the fuel; null when it has none. */
+export function standardPrice(l: Pick<OrderLine, "shiptoId" | "productId">): number | null {
+  const r = logSnapshot().rows.find((x) => x.shiptoId === l.shiptoId && x.productId === l.productId);
+  return r?.configured && r.rateType ? r.base : null;
 }
 /** The pricing artifacts for a product. */
 export const artifactsOf = (c: Pick<Terms, "split" | "productTerms" | "artifacts">, productId: string) =>
@@ -519,6 +539,8 @@ function orderFor(cands: Contract[], rule: SelectionRule | null, priority: Prior
 interface Settings {
   rules: SelectionRule[];
   priority: Priority;
+  /** How many days an index price that is no longer posted may still be used. */
+  indexDays: number;
 }
 
 export function allocate(contracts: Contract[], lines: OrderLine[], s: Settings) {
@@ -577,6 +599,9 @@ export function allocate(contracts: Contract[], lines: OrderLine[], s: Settings)
     let prev: string | null = null;
     let monthHit = false;
     const parts: LedgerEntry[] = [];
+    let stale: Contract | null = null;
+    /* THE WHOLE ORDER WAITS — none of it is drawn. */
+    const undo = () => parts.forEach((p) => take(contracts.find((x) => x.id === p.contractId)!, line, -p.gallons));
     for (const c of cands) {
       if (need <= 0) break;
       const pool = poolRoom(c, line.productId);
@@ -584,23 +609,33 @@ export function allocate(contracts: Contract[], lines: OrderLine[], s: Settings)
       if (month < pool && month < need) monthHit = true;
       const n = Math.min(pool, month, need);
       if (n <= 0) continue;
+      /* AN INDEX PRICE TOO OLD to use blocks the order (2026-12-24). */
+      if (line.status === "open" && !line.release && indexAge(c, line.productId) > s.indexDays) {
+        stale = c;
+        break;
+      }
       take(c, line, n);
       need -= n;
       const price = priceFor(c, line.productId, line.at);
       parts.push({ id: `${line.id}:${c.id}`, contractId: c.id, line, kind, gallons: n, price, balance: poolRoom(c, line.productId), from: prev, to: null });
       prev = c.id;
     }
+    if (stale) {
+      undo();
+      blocked.push({ line, contractId: stale.id, reason: "index", available: line.gallons });
+      continue;
+    }
     parts.forEach((p, i) => (p.to = parts[i + 1]?.contractId ?? null));
     if (need > 0) {
       /* NOTHING NEXT IN LINE — the last contract's overage rule decides. */
       const last = contracts.find((c) => c.id === (prev ?? cands[cands.length - 1].id))!;
-      if (last.overage === "block") {
-        /* THE WHOLE ORDER WAITS — none of it is drawn. */
-        for (const p of parts) {
-          const c = contracts.find((x) => x.id === p.contractId)!;
-          take(c, line, -p.gallons);
-        }
-        blocked.push({ line, contractId: last.id, reason: monthHit ? "monthly" : "exhausted", available: line.gallons - need });
+      /* RELEASED BY HAND — the extra goes at the contract's overage price, or
+         at the standard price when it has none. */
+      const how = last.overage === "block" && line.release ? "standard" : last.overage;
+      const std = how === "standard" ? standardPrice(line) : null;
+      if (how === "block" || (how === "standard" && std === null)) {
+        undo();
+        blocked.push({ line, contractId: last.id, reason: how === "standard" ? "standard" : monthHit ? "monthly" : "exhausted", available: line.gallons - need });
         continue;
       }
       if (parts.length) parts[parts.length - 1].to = last.id;
@@ -610,11 +645,11 @@ export function allocate(contracts: Contract[], lines: OrderLine[], s: Settings)
         line,
         kind: "overage",
         gallons: need,
-        price: last.overagePrice,
+        price: std ?? last.overagePrice,
         balance: 0,
         from: parts.length ? prev : null,
         to: null,
-        overagePrice: last.overage,
+        overagePrice: how,
       });
     }
     ledger.push(...parts);
@@ -802,7 +837,7 @@ function demand(customerId: string, productIds: string[], where: { shiptoIds?: s
   out.forEach((l, k) => (l.at = a + Math.round(((b - a) * (k + 0.5)) / out.length / 3_600_000) * 3_600_000 + 9 * 3_600_000));
   return out;
 }
-function orderLine(p: { customerId: string; shiptoId: string; productId: string; at: number; gallons: number; status?: OrderLine["status"]; assetId?: string | null }): OrderLine {
+function orderLine(p: { customerId: string; shiptoId: string; productId: string; at: number; gallons: number; status?: OrderLine["status"]; assetId?: string | null; creditHold?: boolean }): OrderLine {
   const status = p.status ?? "open";
   const l: OrderLine = { id: lineId(), orderId: String(orderNo), assetId: null, status, ...p, ...lineFields(`${orderNo}`, status === "delivered", p.gallons) };
   orderNo++;
@@ -990,7 +1025,9 @@ function seed() {
     ...demand("adamas", ["u87e"], {}, "2026-01-02", "2026-06-29", 28200),
     orderLine({ customerId: "onsite", shiptoId: onsiteSts[2], productId: "dcb", at: NOW + 2 * DAY, gallons: 2200 }),
     orderLine({ customerId: "adamas", shiptoId: adamasSts[0], productId: "dct", at: NOW + DAY, gallons: 3600 }),
-    orderLine({ customerId: "adamas", shiptoId: adamasSts[1], productId: "dct", at: NOW + 3 * DAY, gallons: 2900 })
+    orderLine({ customerId: "adamas", shiptoId: adamasSts[1], productId: "dct", at: NOW + 3 * DAY, gallons: 2900, creditHold: true }),
+    /* Its index stopped posting 9 days ago — blocked until it is, or released. */
+    orderLine({ customerId: "onsite", shiptoId: onsiteSts[0], productId: "def", at: NOW + 2 * DAY, gallons: 900 })
   );
   /* SAMPLE HISTORY — a price amendment applied on FC-2026-1001, one waiting
      on FC-2026-1006 for its review, and FC-2026-1011 terminated. */
@@ -1048,6 +1085,7 @@ interface State {
   rules: SelectionRule[];
   priority: Priority;
   process: Process;
+  indexDays: number;
   ledger: LedgerEntry[];
   blocked: Blocked[];
   usage: Map<string, Usage>;
@@ -1056,7 +1094,7 @@ interface State {
 type Base = Omit<State, "ledger" | "blocked" | "usage" | "invoices">;
 
 function derive(b: Base): State {
-  const { ledger, blocked } = allocate(b.contracts, b.lines, { rules: b.rules, priority: b.priority });
+  const { ledger, blocked } = allocate(b.contracts, b.lines, { rules: b.rules, priority: b.priority, indexDays: b.indexDays });
   return { ...b, ledger, blocked, usage: usageOf(b.contracts, ledger, blocked, b.priority), invoices: invoicesOf(b.lines, ledger) };
 }
 
@@ -1064,6 +1102,7 @@ const start = seed();
 let state: State = derive({
   ...start,
   priority: "ending",
+  indexDays: 7,
   process: { requireReason: true, requireReview: true, reviewerRole: "Pricing manager", requireAck: true },
 });
 const listeners = new Set<() => void>();
@@ -1316,29 +1355,49 @@ export function previewOrder(o: OrderDraft) {
   const rule = ruleFor(state.rules, probe);
   const avail = (c: Contract) => state.usage.get(c.id)?.available ?? 0;
   const linked = orderFor(live, rule, state.priority, avail);
-  const out = allocate(state.contracts, [...state.lines, probe], { rules: state.rules, priority: state.priority });
+  const out = allocate(state.contracts, [...state.lines, probe], { rules: state.rules, priority: state.priority, indexDays: state.indexDays });
   const entries = out.ledger.filter((e) => e.line.id === "probe");
   const blocked = out.blocked.find((b) => b.line.id === "probe") ?? null;
   return { linked, rule, entries, blocked };
+}
+
+/** What a release would draw, before it is done. Empty when it has no price to use. */
+export function previewRelease(lineId: string): LedgerEntry[] {
+  const lines = state.lines.map((l) => (l.id === lineId ? { ...l, release: { note: "", by: "", at: NOW } } : l));
+  return allocate(state.contracts, lines, { rules: state.rules, priority: state.priority, indexDays: state.indexDays }).ledger.filter((e) => e.line.id === lineId);
+}
+/** RELEASE ONE BLOCKED ORDER (the PM, 2026-12-24) — Billing and accounting's act, always with a note. */
+export function releaseOrder(lineId: string, note: string, by = CURRENT_USER) {
+  const was = state.blocked.find((b) => b.line.id === lineId);
+  if (!was) return;
+  commit({ lines: state.lines.map((l) => (l.id === lineId ? { ...l, release: { note, by, at: NOW } } : l)) });
+  patchContract(was.contractId, (c) => log(c, by, `Order ${was.line.orderId} released · ${note}`));
 }
 
 export function createOrder(o: OrderDraft, by = CURRENT_USER) {
   const line = orderLine({ ...o, status: "open" });
   line.fulfillment = o.fulfillment;
   line.window = o.window;
+  const before = new Set(state.blocked.map((b) => b.line.id));
   commit({ lines: [...state.lines, line] });
+  /* EARLIEST DELIVERY FIRST — an earlier order can take a later one's gallons. */
+  const displaced = state.blocked.filter((b) => b.line.id !== line.id && !before.has(b.line.id));
+  for (const d of displaced) patchContract(d.contractId, (c) => log(c, by, `Order ${d.line.orderId} blocked · ${BLOCK_LABEL[d.reason].toLowerCase()} · order ${line.orderId} delivers earlier`));
   const blocked = state.blocked.find((b) => b.line.id === line.id) ?? null;
   const entries = state.ledger.filter((e) => e.line.id === line.id);
   for (const id of new Set([...entries.map((e) => e.contractId), ...(blocked ? [blocked.contractId] : [])])) {
     patchContract(id, (c) => log(c, by, blocked ? `Order ${line.orderId} blocked · ${BLOCK_LABEL[blocked.reason].toLowerCase()}` : `Order ${line.orderId} reserved · ${line.gallons.toLocaleString()} gal`));
   }
-  return { line, blocked, entries };
+  return { line, blocked, entries, displaced };
 }
 
 // ------------------------------------------------------------------ settings --
 
 export function setPriority(p: Priority) {
   commit({ priority: p });
+}
+export function setIndexDays(indexDays: number) {
+  commit({ indexDays });
 }
 export function setProcess(p: Process) {
   commit({ process: p });

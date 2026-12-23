@@ -1,6 +1,7 @@
-import { SlidersHorizontal } from "lucide-react";
+import { PanelsTopLeft, SlidersHorizontal } from "lucide-react";
 import { Switch } from "@/components/ui/switch";
 import { Field, FieldLabel } from "@/components/ui/field";
+import { DetailViewChoice } from "./RecordSheet";
 import { SettingsPage } from "./SettingsPage";
 import { setLocationTaxOn, setNearestOn, useChangeLog } from "./pricing/changeLogStore";
 
@@ -13,6 +14,9 @@ import { setLocationTaxOn, setNearestOn, useChangeLog } from "./pricing/changeLo
 
   LOCATION-BASED TAXES (Yash, 2026-12-05) — the second: on, every tax carries
   an applicable jurisdiction (Pricing setup › Tax), as on the dev tenant.
+
+  INFORMATION PAGE VIEW (Yash, 2026-12-24) — how records open, in every
+  module; moved here from each list's gear.
 */
 export function SettingsScreen() {
   const log = useChangeLog();
@@ -33,6 +37,16 @@ export function SettingsScreen() {
                 <FieldLabel htmlFor="location-taxes">Enable location-based taxes</FieldLabel>
                 <Switch id="location-taxes" checked={log.locationTaxOn} onCheckedChange={setLocationTaxOn} />
               </Field>
+            </div>
+          ),
+        },
+        {
+          key: "page-view",
+          label: "Information page view",
+          icon: <PanelsTopLeft />,
+          content: (
+            <div className="max-w-sm">
+              <DetailViewChoice />
             </div>
           ),
         },

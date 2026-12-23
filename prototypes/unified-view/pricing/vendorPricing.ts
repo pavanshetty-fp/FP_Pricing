@@ -18,14 +18,7 @@ import { VENDORS } from "./vendors";
 */
 
 export type Channel = "first" | "3pl";
-export type ModeView = Channel | "both";
 export const CHANNEL_LABEL: Record<Channel, string> = { first: "First party", "3pl": "3PL" };
-export const MODE_OPTIONS: { value: ModeView; label: string }[] = [
-  { value: "first", label: "First party" },
-  { value: "3pl", label: "3PL" },
-  { value: "both", label: "Both" },
-];
-
 /** The 3PL-only rate type: the vendor supplies the base price on the order. */
 export const VENDOR_RATE_ID = "r-vendor-pricing";
 export const VENDOR_RATE: Entity = {

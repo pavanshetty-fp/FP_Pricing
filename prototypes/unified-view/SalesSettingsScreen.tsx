@@ -102,7 +102,7 @@ function Head({ children, className }: { children?: React.ReactNode; className?:
  * onto a row, or arrow up/down on the handle. `allow` can refuse an order —
  * the stages keep the core five in theirs.
  */
-function useReorder<T>(
+export function useReorder<T>(
   items: T[],
   keyOf: (t: T) => string,
   commit: (next: T[]) => void,

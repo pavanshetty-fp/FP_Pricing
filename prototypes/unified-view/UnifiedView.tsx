@@ -44,13 +44,14 @@ import {
   Warehouse,
   Factory,
   FileText,
+  Ban,
+  Printer,
   Settings,
   History,
   ChartColumn,
   Bell,
   Mail,
   PauseCircle,
-  Percent,
   Receipt,
   Activity,
   Route,
@@ -71,8 +72,10 @@ import { CustomerShiptoDashboard } from "./pricing/CustomerShiptoDashboard";
 import { OrderTraceScreen } from "./pricing/OrderTraceScreen";
 import { CustomerPricingScreen, ShiptoPricingScreen } from "./pricing/ConfigScreens";
 import { BulkRulesScreen, BulkTemplatesScreen } from "./pricing/BulkRulesScreen";
-import { MarginSetupScreen, MarketSetupScreen, RateTypeSetupScreen } from "./pricing/SetupScreens";
-import { NoticeHoldsScreen, NoticeRecipientsScreen, NoticeRulesScreen, NoticeTemplatesScreen, NoticesDashboardScreen, SentNoticesScreen } from "./pricing/NoticeScreens";
+import { MarketSetupScreen, RateTypeSetupScreen } from "./pricing/SetupScreens";
+import { ContractsScreen } from "./pricing/ContractScreens";
+import { BlockedOrdersScreen, ContractSettingsScreen, DeliveryBalancesScreen, SelectionRulesScreen } from "./pricing/ContractPages";
+import { NoticeHoldsScreen, NoticeRecipientsScreen, NoticeRulesScreen, NoticeTemplatesScreen, NoticesDashboardScreen, QuantityTemplatesScreen, SentNoticesScreen } from "./pricing/NoticeScreens";
 import { FeeSetupScreen } from "./pricing/FeeSetup";
 import { TaxSetupScreen } from "./pricing/TaxSetup";
 import { TaxExemptionsScreen } from "./pricing/TaxExemptions";
@@ -85,6 +88,7 @@ import { MasterCustomersScreen } from "./masterdata/CustomersScreen";
 import { MasterShipTosScreen } from "./masterdata/ShipTosScreen";
 import { MasterSuppliersScreen, MasterTerminalsScreen } from "./masterdata/FuelSourceScreens";
 import { AppShell } from "@/components/app-shell";
+import { PageHostContext, leavePages, usePageStack, type Crumb } from "./pageStack";
 import type { NavGroup, NavItem } from "@/components/navigation-drawer";
 import { TopBar } from "@/components/top-bar";
 import { AccessibilityPanel } from "@/components/theme";
@@ -264,6 +268,8 @@ const PRICING_NAV: NavItem[] = [
   { key: "pricing-order-well", label: "Order well", icon: <ClipboardList /> },
   { key: "pricing-configuration", label: "Pricing configuration", icon: <SlidersHorizontal /> },
   { key: "pricing-setup", label: "Pricing setup", icon: <Settings /> },
+  /* CONTRACTS BELOW PRICING SETUP (Yash, 2026-12-22). */
+  { key: "pricing-contracts", label: "Contracts", icon: <FileSignature /> },
   /* CHANGE LOG ABOVE TODAY'S PRICING (Yash, 2026-11-17). */
   { key: "pricing-change-log", label: "Change log", icon: <History /> },
   { key: "pricing-today", label: "Today's pricing", icon: <CalendarClock /> },
@@ -319,10 +325,24 @@ const SUB_NAV: Record<string, NavGroup[]> = {
       items: [
         { key: "pricing-notices-dashboard", label: "Dashboard", icon: <LayoutDashboard /> },
         { key: "pricing-notices-rules", label: "Notice rules", icon: <Bell /> },
-        { key: "pricing-notices-templates", label: "Templates", icon: <FileText /> },
+        { key: "pricing-notices-templates", label: "Email templates", icon: <FileText /> },
+        { key: "pricing-notices-quantity", label: "Quantity templates", icon: <Fuel /> },
         { key: "pricing-notices-recipients", label: "Recipients", icon: <Users /> },
         { key: "pricing-notices-sent", label: "Sent notices", icon: <Mail /> },
         { key: "pricing-notices-holds", label: "Holds", icon: <PauseCircle /> },
+      ],
+    },
+  ],
+  /* CONTRACTS (Yash, 2026-12-21) — the list and its pages. Usage lives in
+     each contract (Yash, 2026-12-22), not as a page of its own. */
+  "pricing-contracts": [
+    {
+      items: [
+        { key: "pricing-contracts-list", label: "Contracts", icon: <FileSignature /> },
+        { key: "pricing-contracts-blocked", label: "Blocked orders", icon: <Ban /> },
+        { key: "pricing-contracts-balances", label: "Delivery balances", icon: <Printer /> },
+        { key: "pricing-contracts-rules", label: "Selection rules", icon: <Workflow /> },
+        { key: "pricing-contracts-settings", label: "Settings", icon: <Settings /> },
       ],
     },
   ],
@@ -332,7 +352,6 @@ const SUB_NAV: Record<string, NavGroup[]> = {
         /* BULK RULES LIVE IN PRICING SETUP, FIRST (Yash, 2026-11-27) — was
            Pricing configuration; at the top of the list. */
         { key: "pricing-setup-bulk-rules", label: "Bulk rules", icon: <Workflow /> },
-        { key: "pricing-setup-margin", label: "Margin", icon: <Percent /> },
         { key: "pricing-setup-fee", label: "Fee", icon: <Receipt /> },
         {
           key: "pricing-setup-tax",
@@ -749,7 +768,7 @@ const [archiveVersion, setArchiveVersion] = React.useState<"v1" | "v2">("v1");
   const pricingNav = usePricingNav();
   React.useEffect(() => {
     if (!pricingNav.go) return;
-    setNavKey(pricingNav.go.key.startsWith("pricing-log") ? "pricing-change-log" : pricingNav.go.key.startsWith("pricing-setup") ? "pricing-setup" : pricingNav.go.key.startsWith("pricing-notices") ? "pricing-notices" : "pricing-configuration");
+    setNavKey(pricingNav.go.key.startsWith("pricing-log") ? "pricing-change-log" : pricingNav.go.key.startsWith("pricing-setup") ? "pricing-setup" : pricingNav.go.key.startsWith("pricing-notices") ? "pricing-notices" : pricingNav.go.key.startsWith("pricing-contracts") ? "pricing-contracts" : "pricing-configuration");
     setSubKey(pricingNav.go.key);
   }, [pricingNav.go]);
   /* THE CURRENT PAGE SCROLLS INTO VIEW IN THE SIDE NAV (Yash, 2026-11-17) —
@@ -764,6 +783,24 @@ const [archiveVersion, setArchiveVersion] = React.useState<"v1" | "v2">("v1");
   React.useEffect(() => {
     if (screenKey !== "pricing-log-activity") clearTrail();
   }, [screenKey]);
+  /* THE CONTENT AREA HOSTS FULL PAGES (Yash, 2026-12-22) — see pageStack. */
+  const [pageHost, setPageHost] = React.useState<HTMLElement | null>(null);
+  const findHost = React.useCallback((el: HTMLDivElement | null) => setPageHost(el?.closest("section") ?? null), []);
+  const pagesOpen = usePageStack().length > 0;
+  /* The path to the list: its menu page and that page's parent, by the menu's
+     own names; a page named like its parent (Contracts) is said once. */
+  const pageTrail = React.useMemo<Crumb[]>(() => {
+    if (accountTitle || !active) return [];
+    const parent = subGroups?.flatMap((g) => g.items).find((i) => i.children?.some((c) => c.key === subKey));
+    const open = (key: string) => () => setSubKey(key);
+    const path: Crumb[] = [
+      { label: active.label, onSelect: () => setSubKey(firstSubKey(active.key)) },
+      ...(parent ? [{ label: parent.label, onSelect: open(parent.children![0].key) }] : []),
+      ...(activeSub ? [{ label: activeSub.label, onSelect: open(activeSub.key) }] : []),
+    ].slice(-2);
+    return path.filter((c, i) => path[i + 1]?.label !== c.label);
+  }, [accountTitle, active, activeSub, subGroups, subKey]);
+  const pageHostValue = React.useMemo(() => ({ host: pageHost, trail: pageTrail }), [pageHost, pageTrail]);
   const feedTrail = screenKey === "pricing-log-activity" ? pricingNav.trail : null;
   /* Leaving Recurring closes its archive, so coming back opens the live screen. */
   React.useEffect(() => {
@@ -1076,8 +1113,6 @@ const [archiveVersion, setArchiveVersion] = React.useState<"v1" | "v2">("v1");
         return <RateTypeSetupScreen />;
       case "pricing-setup-market":
         return <MarketSetupScreen />;
-      case "pricing-setup-margin":
-        return <MarginSetupScreen />;
       case "pricing-setup-fee":
         return <FeeSetupScreen />;
       case "pricing-setup-tax":
@@ -1100,12 +1135,25 @@ const [archiveVersion, setArchiveVersion] = React.useState<"v1" | "v2">("v1");
         return <NoticeRulesScreen />;
       case "pricing-notices-templates":
         return <NoticeTemplatesScreen />;
+      case "pricing-notices-quantity":
+        return <QuantityTemplatesScreen />;
       case "pricing-notices-recipients":
         return <NoticeRecipientsScreen />;
       case "pricing-notices-holds":
         return <NoticeHoldsScreen />;
       case "pricing-notices-sent":
         return <SentNoticesScreen />;
+      case "pricing-contracts":
+      case "pricing-contracts-list":
+        return <ContractsScreen />;
+      case "pricing-contracts-blocked":
+        return <BlockedOrdersScreen />;
+      case "pricing-contracts-balances":
+        return <DeliveryBalancesScreen />;
+      case "pricing-contracts-rules":
+        return <SelectionRulesScreen />;
+      case "pricing-contracts-settings":
+        return <ContractSettingsScreen />;
       case "pricing-order-well":
         return <OrderWellScreen />;
       case "pricing-hub":
@@ -1256,10 +1304,13 @@ const [archiveVersion, setArchiveVersion] = React.useState<"v1" | "v2">("v1");
               activeSub={subKey}
               onModuleChange={switchModule}
               onLoadingChange={setLoadingModule}
-              onNavigate={(area, sub) => {
-                setNavKey(area);
-                setSubKey(sub ?? firstSubKey(area));
-              }}
+              /* The menu works while a page is open: it closes first. */
+              onNavigate={(area, sub) =>
+                leavePages(() => {
+                  setNavKey(area);
+                  setSubKey(sub ?? firstSubKey(area));
+                })
+              }
             />
           ) : (
           <NavRail
@@ -1300,7 +1351,11 @@ const [archiveVersion, setArchiveVersion] = React.useState<"v1" | "v2">("v1");
       >
         {/* WHILE A MODULE LOADS, its page is shimmering placeholders
             (Pavan, 2026-10-10). */}
-        {loadingModule ? <ModuleSkeleton /> : screen}
+        <PageHostContext.Provider value={pageHostValue}>
+          <div ref={findHost} className="contents" inert={pagesOpen}>
+            {loadingModule ? <ModuleSkeleton /> : screen}
+          </div>
+        </PageHostContext.Provider>
         <GlobalSearch
           open={searchOpen}
           onOpenChange={setSearchOpen}

@@ -8,7 +8,9 @@ import { ALL_STATES, STATE_NAME, TAX_SEED_LIST, type JurisdictionRow, type Tax }
 /* TAX HOLIDAYS (PRD: Tax Holidays, Phase 1 — Yash, 2026-12-15)
    · A holiday suspends one location-based tax for deliveries in part or all
      of the tax's jurisdiction, from a start to an end (start inclusive, end
-     exclusive). Full suspension only.
+     exclusive). No end date = until ended (Yash, 2026-12-21).
+   · RELIEF (Yash, 2026-12-21): not charged, a % off the tax, or a new
+     (lower) rate in the tax's own unit. Times are the tenant's time zone.
    · Status is derived: Scheduled before the start, Active until the end,
      Ended after.
    · Two holidays on one tax may not share a state and county in overlapping
@@ -23,11 +25,23 @@ export interface HolidayRow {
   /** [] = all of that state's counties the tax has. */
   counties: string[];
 }
+export type ReliefMode = "suspend" | "percent" | "rate";
+/** suspend: not charged. percent: value % off. rate: the tax at value (its unit). */
+export interface Relief {
+  mode: ReliefMode;
+  value: number;
+}
+export const NOT_CHARGED: Relief = { mode: "suspend", value: 0 };
+/** NO END DATE — the holiday runs until it is ended. */
+export const OPEN_END = Infinity;
+export const isOpenEnd = (end: number) => !Number.isFinite(end);
+
 export interface TaxHoliday {
   id: string;
   taxId: string;
   name: string;
   reason: string;
+  relief: Relief;
   rows: HolidayRow[];
   start: number;
   end: number;
@@ -70,10 +84,30 @@ const D_ONLY = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric"
 const T_ONLY = new Intl.DateTimeFormat("en-US", { hour: "numeric", minute: "2-digit" });
 export const fmtWhen = (t: number) => DT.format(t);
 export const fmtShortWhen = (t: number) => DT_SHORT.format(t);
-/** "Dec 31, 11:59 PM" — the header badge's until. */
-export const fmtUntil = (t: number) => `${D_ONLY.format(t)}, ${T_ONLY.format(t)}`;
-export const periodText = (h: Pick<TaxHoliday, "start" | "end">) => `${fmtWhen(h.start)} → ${fmtWhen(h.end)}`;
-const shortPeriod = (h: Pick<TaxHoliday, "start" | "end">) => `${fmtShortWhen(h.start)} → ${fmtShortWhen(h.end)}`;
+/** An end, or "No end date". */
+export const fmtEnd = (t: number) => (isOpenEnd(t) ? "No end date" : fmtWhen(t));
+export const fmtShortEnd = (t: number) => (isOpenEnd(t) ? "No end date" : fmtShortWhen(t));
+/** The header badge: "until Dec 31, 11:59 PM", or "no end date". */
+export const fmtUntil = (t: number) => (isOpenEnd(t) ? "no end date" : `until ${D_ONLY.format(t)}, ${T_ONLY.format(t)}`);
+export const periodText = (h: Pick<TaxHoliday, "start" | "end">) => `${fmtWhen(h.start)} → ${fmtEnd(h.end)}`;
+const shortPeriod = (h: Pick<TaxHoliday, "start" | "end">) => `${fmtShortWhen(h.start)} → ${fmtShortEnd(h.end)}`;
+
+/* RELIEF — what is charged in the holiday. */
+/** The tax's rate unit, as its Rate field reads: "%", "$/gal" or "$". */
+export const rateUnit = (t: Pick<Tax, "unit" | "basis">) => (t.unit === "%" ? "%" : t.basis === "quantity" ? "$/gal" : "$");
+const rateWith = (v: number, unit: string) => (unit === "%" ? `${v}%` : unit === "$/gal" ? `$${v}/gal` : `$${v}`);
+/** "Not charged", "50% off", "Rate $0.10/gal". */
+export function reliefText(r: Relief, tax?: Pick<Tax, "unit" | "basis">) {
+  if (r.mode === "suspend") return "Not charged";
+  if (r.mode === "percent") return `${r.value}% off`;
+  return `Rate ${rateWith(r.value, tax ? rateUnit(tax) : "$")}`;
+}
+/** The share of the tax still charged: 0 not charged, 0.5 at 50% off. */
+export function reliefFactor(r: Relief, tax?: Pick<Tax, "rate">) {
+  if (r.mode === "suspend") return 0;
+  if (r.mode === "percent") return Math.max(0, 1 - r.value / 100);
+  return tax && tax.rate > 0 ? Math.min(1, r.value / tax.rate) : 0;
+}
 
 const stateName = (c: string) => (c === ALL_STATES ? "All states" : (STATE_NAME[c] ?? c));
 /** One line per state: "Georgia · All counties", "Ohio · Franklin, Delaware". */
@@ -131,11 +165,12 @@ const at = (days: number, h: number, m: number) => {
   d.setHours(h, m, 0, 0);
   return d.getTime();
 };
-const seedOf = (id: string, taxId: string, name: string, reason: string, rows: HolidayRow[], start: number, end: number, by: string, made: number): TaxHoliday => ({
+const seedOf = (id: string, taxId: string, name: string, reason: string, rows: HolidayRow[], start: number, end: number, by: string, made: number, relief: Relief = NOT_CHARGED): TaxHoliday => ({
   id,
   taxId,
   name,
   reason,
+  relief,
   rows,
   start,
   end,
@@ -147,14 +182,15 @@ const seedOf = (id: string, taxId: string, name: string, reason: string, rows: H
 const SEED: TaxHoliday[] = [
   seedOf("TH-1", "t-tx-state-excise", "Texas fuel tax relief", "TX Governor proclamation 2026-41", [{ state: "TX", counties: [] }], at(-5, 0, 0), at(16, 23, 59), "Priya Nair", at(-9, 14, 20)),
   seedOf("TH-2", "t-tx-state-excise", "Texas summer relief", "TX Governor proclamation 2026-17", [{ state: "TX", counties: ["Harris", "Dallas"] }], at(-40, 0, 0), at(-25, 23, 59), "Marcus Hale", at(-45, 9, 5)),
-  seedOf("TH-3", "t-la-state-excise", "Louisiana storm relief", "LA Executive Order JML 26-118", [{ state: "LA", counties: ["Calcasieu", "Cameron"] }], at(20, 0, 0), at(35, 23, 59), "Yash J", at(-2, 11, 15)),
+  seedOf("TH-3", "t-la-state-excise", "Louisiana storm relief", "LA Executive Order JML 26-118", [{ state: "LA", counties: ["Calcasieu", "Cameron"] }], at(20, 0, 0), at(35, 23, 59), "Yash J", at(-2, 11, 15), { mode: "percent", value: 50 }),
   seedOf("TH-4", "t-federal-excise", "Federal excise suspension", "Public Law 119-204", [{ state: ALL_STATES, counties: [] }], at(-38, 0, 0), at(-32, 23, 59), "Cody McLelland", at(-44, 16, 40)),
-  seedOf("TH-5", "t-federal-excise", "Gulf Coast disaster relief", "FEMA DR-4810", [{ state: "LA", counties: [] }, { state: "MS", counties: [] }], at(40, 0, 0), at(54, 23, 59), "Priya Nair", NOW),
+  seedOf("TH-5", "t-federal-excise", "Gulf Coast disaster relief", "FEMA DR-4810", [{ state: "LA", counties: [] }, { state: "MS", counties: [] }], at(40, 0, 0), OPEN_END, "Priya Nair", NOW),
 ];
 const taxNameOf = (id: string, taxes: Tax[] = TAX_SEED_LIST) => taxes.find((t) => t.id === id)?.name ?? id;
 
-const addText = (h: TaxHoliday) => `Tax holiday added · ${h.name} · ${rowsText(h.rows)} · ${shortPeriod(h)}`;
-const addFeed = (h: TaxHoliday, tax: string) => `Tax holiday "${h.name}" added to ${tax} · ${rowsText(h.rows)} · ${shortPeriod(h)}`;
+const taxOf = (id: string) => TAX_SEED_LIST.find((t) => t.id === id);
+const addText = (h: TaxHoliday) => `Tax holiday added · ${h.name} · ${reliefText(h.relief, taxOf(h.taxId))} · ${rowsText(h.rows)} · ${shortPeriod(h)}`;
+const addFeed = (h: TaxHoliday, tax: string) => `Tax holiday "${h.name}" added to ${tax} · ${reliefText(h.relief, taxOf(h.taxId))} · ${rowsText(h.rows)} · ${shortPeriod(h)}`;
 
 let state: State = {
   list: SEED,
@@ -230,9 +266,11 @@ export function updateHoliday(next: TaxHoliday, tax: string) {
   const diffs: string[] = [];
   if (was.name !== next.name) diffs.push(`Name: ${was.name} → ${next.name}`);
   if (was.reason !== next.reason) diffs.push(`Reason: ${was.reason || "Not set"} → ${next.reason || "Not set"}`);
+  const rt = (h: TaxHoliday) => reliefText(h.relief, taxOf(h.taxId));
+  if (rt(was) !== rt(next)) diffs.push(`Relief: ${rt(was)} → ${rt(next)}`);
   if (rowsText(was.rows) !== rowsText(next.rows)) diffs.push(`Jurisdiction: ${rowsText(was.rows)} → ${rowsText(next.rows)}`);
   if (was.start !== next.start) diffs.push(`Start: ${fmtShortWhen(was.start)} → ${fmtShortWhen(next.start)}`);
-  if (was.end !== next.end) diffs.push(`End: ${fmtShortWhen(was.end)} → ${fmtShortWhen(next.end)}`);
+  if (was.end !== next.end) diffs.push(`End: ${fmtShortEnd(was.end)} → ${fmtShortEnd(next.end)}`);
   if (!diffs.length) return;
   if (isDraft(next.taxId)) return set({ list: state.list.map((h) => (h.id === next.id ? next : h)) });
   const t = stamp();
@@ -253,8 +291,8 @@ export function endHoliday(id: string, tax: string) {
   const t = stamp();
   logged(
     h.taxId,
-    `Tax holiday ended early · ${h.name} · End: ${fmtShortWhen(h.end)} → ${fmtShortWhen(t)}`,
-    `Tax holiday "${h.name}" on ${tax} ended early · End: ${fmtShortWhen(h.end)} → ${fmtShortWhen(t)}`,
+    `Tax holiday ended early · ${h.name} · End: ${fmtShortEnd(h.end)} → ${fmtShortWhen(t)}`,
+    `Tax holiday "${h.name}" on ${tax} ended early · End: ${fmtShortEnd(h.end)} → ${fmtShortWhen(t)}`,
     h.rows,
     { list: state.list.map((x) => (x.id === id ? { ...x, end: t, updatedBy: CURRENT_USER, updatedAt: t } : x)) },
     { start: t, end: h.end },
@@ -308,7 +346,8 @@ function impactOf(e: HolidayEvent, rows: ConfigRow[]): { lines: ImpactLine[]; or
   if (!e.rows.length) return { lines: [], orders: [] };
   const byId = new Map(SHIPTOS.map((s) => [s.id, s]));
   const tax = TAX_SEED_LIST.find((t) => t.id === e.taxId);
-  const delta = tax && tax.unit === "$" ? -tax.rate : 0;
+  const h = state.list.find((x) => x.taxId === e.taxId && e.note.includes(`"${x.name}"`));
+  const delta = tax && tax.unit === "$" ? -tax.rate * (1 - (h ? reliefFactor(h.relief, tax) : 0)) : 0;
   const lines: ImpactLine[] = rows
     .filter((r) => r.configured && byId.get(r.shiptoId) && coversShipto(e.rows, byId.get(r.shiptoId)!))
     .map((r) => ({
@@ -327,7 +366,8 @@ function impactOf(e: HolidayEvent, rows: ConfigRow[]): { lines: ImpactLine[]; or
   /* THE OPEN ORDERS IT REPRICES — those delivered (or planned) inside the
      period, from the act on: a few per hundred prices, as a book reads. */
   const from = e.period ? Math.max(e.period.start, e.at) : e.at;
-  const span = e.period ? Math.max(0, e.period.end - from) : 0;
+  /* NO END DATE — the next month's orders stand for it. */
+  const span = e.period ? Math.max(0, Math.min(e.period.end, from + 30 * DAY) - from) : 0;
   const orders = span
     ? ordersFor(lines, new Map(rows.map((r) => [r.id, r])), e.at, e.id)
         .filter((o, i) => ((i * 2654435761 + o.rowId.length * 97) >>> 0) % 1000 < 8)

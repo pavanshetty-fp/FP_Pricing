@@ -18,6 +18,7 @@ import { RecordSheet } from "../RecordSheet";
 import { RailCard, RailRow, SheetRail, SummaryCard } from "../SheetCards";
 import { fmtWhen, plural } from "./changeLog";
 import { customerOf, productOf, shiptoOf } from "./seed";
+import { basisText } from "./noticeQuantity";
 import {
   EMAIL_STATUS_LABEL,
   PARTS,
@@ -53,6 +54,23 @@ interface Col {
   key: string;
   label: string;
   value: (l: PriceLine) => number;
+  /** The fee or tax part it shows, when it is one. */
+  part?: "fee" | "tax";
+  /** The freight, which a load with no rate leaves to the order. */
+  freight?: boolean;
+}
+
+/* BILLED ON ORDER (Yash, 2026-12-22) — a passed-through fee or tax has no
+   amount until the order: its column says so, and where it would have been
+   folded into the price, a line under Your price does. */
+const ON_ORDER = "Billed on order";
+const QUOTED = "Quoted on order";
+/** What a column says when its amount waits for the order. */
+const waits = (c: Col, l: PriceLine) => (c.part && l.onOrder?.[c.part] ? ON_ORDER : c.freight && l.freightQuoted ? QUOTED : "");
+function onOrderText(tpl: NoticeTemplate, l: PriceLine): string {
+  const parts = (["fee", "tax"] as const).filter((p) => l.onOrder?.[p] && tpl.parts[p] === "include");
+  const billed = !parts.length ? "" : parts.length === 2 ? "Fees and tax billed on order" : parts[0] === "fee" ? "Fees billed on order" : "Tax billed on order";
+  return [billed, l.freightQuoted && tpl.parts.freight === "include" && "Freight quoted on order"].filter(Boolean).join(" · ");
 }
 
 function columnsOf(tpl: NoticeTemplate, lines: PriceLine[]): { price: (l: PriceLine) => number; total: (l: PriceLine) => number; cols: Col[] } {
@@ -67,18 +85,20 @@ function columnsOf(tpl: NoticeTemplate, lines: PriceLine[]): { price: (l: PriceL
   };
   const included = PARTS.filter((p) => tpl.parts[p] === "include");
   const price = (l: PriceLine) => l.base + included.reduce((n, p) => n + partValue[p](l), 0);
-  /* A part set to Don't show is left out of the price the customer sees —
+  /* A part not shown is left out of the price the customer sees —
      a before-tax notice quotes the price without tax. */
   const shown = PARTS.filter((p) => tpl.parts[p] !== "hide");
   const total = (l: PriceLine) => l.base + shown.reduce((n, p) => n + partValue[p](l), 0);
   const cols: Col[] = [];
   for (const p of PARTS) {
     if (tpl.parts[p] !== "separate") continue;
-    if (p === "fee" && tpl.feeColumns === "each") {
+    /* One column per name, unless a line has none to name (passed through). */
+    const waiting = (p === "fee" || p === "tax") && lines.some((l) => l.onOrder?.[p]);
+    if (p === "fee" && tpl.feeColumns === "each" && !waiting) {
       for (const name of [...new Set(lines.flatMap((l) => l.fees.map((f) => f.name)))]) cols.push({ key: `fee:${name}`, label: name, value: (l) => l.fees.find((f) => f.name === name)?.value ?? 0 });
-    } else if (p === "tax" && tpl.taxColumns === "each") {
+    } else if (p === "tax" && tpl.taxColumns === "each" && !waiting) {
       for (const name of [...new Set(lines.flatMap((l) => l.taxes.map((t) => t.name)))]) cols.push({ key: `tax:${name}`, label: name, value: (l) => l.taxes.find((t) => t.name === name)?.value ?? 0 });
-    } else cols.push({ key: p, label: p === "tax" ? "Tax" : p === "fee" ? "Fee" : p === "adders" ? "Adders" : p === "freight" ? "Freight" : "Margin", value: partValue[p] });
+    } else cols.push({ key: p, label: p === "tax" ? "Tax" : p === "fee" ? "Fee" : p === "adders" ? "Adders" : p === "freight" ? "Freight" : "Margin", value: partValue[p], part: p === "fee" || p === "tax" ? p : undefined, freight: p === "freight" });
   }
   return { price, total, cols };
 }
@@ -120,8 +140,6 @@ function Frame({ email, children }: { email: NoticeEmail; children: React.ReactN
 export function EmailView({ email }: { email: NoticeEmail }) {
   const tpl = email.template;
   const dp = tpl.decimals ?? TENANT_DECIMALS;
-  const q = tpl.quantity || 1;
-  const unit = q === 1 ? "/gal" : `/${q} gal`;
   return (
     <Frame email={email}>
       <article className="flex min-w-0 flex-col gap-8 px-7 py-7 text-foreground">
@@ -150,7 +168,7 @@ export function EmailView({ email }: { email: NoticeEmail }) {
                   <thead>
                     <tr className="border-b border-border text-xs uppercase tracking-wide text-muted-foreground">
                       <th className="py-2 pr-3 text-left font-medium">Product</th>
-                      <th className="px-2 py-2 text-right font-medium">Price</th>
+                      <th className="px-2 py-2 text-right font-medium whitespace-nowrap">Base price</th>
                       {cols.map((c) => (
                         <th key={c.key} className="px-2 py-2 text-right font-medium whitespace-nowrap">
                           {c.label}
@@ -162,16 +180,20 @@ export function EmailView({ email }: { email: NoticeEmail }) {
                   <tbody>
                     {s.lines.map((l) => (
                       <tr key={l.rowId} className="border-b border-border last:border-b-0">
-                        <td className="min-w-[140px] py-3 pr-3 font-medium">{productOf(l.productId).name}</td>
-                        <td className="px-2 py-3 text-right whitespace-nowrap">{money(price(l) * q, dp)}</td>
+                        <td className="min-w-[140px] py-3 pr-3">
+                          <span className="block font-medium">{productOf(l.productId).name}</span>
+                          <span className="block text-xs text-muted-foreground">{basisText(l.basis)}</span>
+                        </td>
+                        <td className="px-2 py-3 text-right whitespace-nowrap">{money(price(l), dp)}</td>
                         {cols.map((c) => (
                           <td key={c.key} className="px-2 py-3 text-right whitespace-nowrap text-muted-foreground">
-                            {plus(c.value(l) * q, dp)}
+                            {waits(c, l) || plus(c.value(l), dp)}
                           </td>
                         ))}
                         <td className="py-3 pl-2 text-right whitespace-nowrap">
-                          <span className="text-base font-semibold">{money(total(l) * q, dp)}</span>
-                          <span className="text-xs text-muted-foreground">{unit}</span>
+                          <span className="text-base font-semibold">{money(total(l), dp)}</span>
+                          <span className="text-xs text-muted-foreground">/gal</span>
+                          {onOrderText(tpl, l) && <span className="block text-xs text-muted-foreground">{onOrderText(tpl, l)}</span>}
                         </td>
                       </tr>
                     ))}
@@ -234,12 +256,28 @@ function useLive(emails: NoticeEmail[]): NoticeEmail[] {
 
 export const EmailStatusPill = ({ status }: { status: EmailStatus }) => <Pill kind={STATUS_KIND[status]}>{EMAIL_STATUS_LABEL[status]}</Pill>;
 
+/** ‹ 2 of 54 › — the same arrows on the preview card and the whole email. */
+function EmailArrows({ at, n, onGo }: { at: number; n: number; onGo: (i: number) => void }) {
+  if (n < 2) return null;
+  return (
+    <span className="flex items-center gap-1">
+      <Button variant="ghost" size="icon-sm" aria-label="Previous email" disabled={at === 0} onClick={() => onGo(at - 1)}>
+        <ChevronLeft />
+      </Button>
+      <span className="text-xs whitespace-nowrap tabular-nums text-muted-foreground">{`${at + 1} of ${n}`}</span>
+      <Button variant="ghost" size="icon-sm" aria-label="Next email" disabled={at >= n - 1} onClick={() => onGo(at + 1)}>
+        <ChevronRight />
+      </Button>
+    </span>
+  );
+}
+
 /**
  * THE PREVIEW IN THE RIGHT COLUMN (Yash, 2026-12-15) — the right column is
  * 340px and the email needs more, so it shows the email's head and its first
  * location; the expand opens the whole email in a sheet over this one.
  */
-export function PreviewCard({ emails, onExpand }: { emails: NoticeEmail[]; onExpand: (i: number) => void }) {
+export const PreviewCard = React.memo(function PreviewCard({ emails, onExpand }: { emails: NoticeEmail[]; onExpand: (i: number) => void }) {
   const [i, setI] = React.useState(0);
   const at = Math.min(i, Math.max(0, emails.length - 1));
   const email = emails[at];
@@ -248,17 +286,7 @@ export function PreviewCard({ emails, onExpand }: { emails: NoticeEmail[]; onExp
       title="Preview"
       action={
         <span className="flex items-center gap-1">
-          {emails.length > 1 && (
-            <>
-              <Button variant="ghost" size="icon-sm" aria-label="Previous email" disabled={at === 0} onClick={() => setI(at - 1)}>
-                <ChevronLeft />
-              </Button>
-              <span className="text-xs tabular-nums text-muted-foreground">{`${at + 1} of ${emails.length}`}</span>
-              <Button variant="ghost" size="icon-sm" aria-label="Next email" disabled={at >= emails.length - 1} onClick={() => setI(at + 1)}>
-                <ChevronRight />
-              </Button>
-            </>
-          )}
+          <EmailArrows at={at} n={emails.length} onGo={setI} />
           <Button variant="ghost" size="icon-sm" aria-label="Expand preview" disabled={!email} onClick={() => onExpand(at)}>
             <Maximize2 />
           </Button>
@@ -274,7 +302,7 @@ export function PreviewCard({ emails, onExpand }: { emails: NoticeEmail[]; onExp
       </div>
     </RailCard>
   );
-}
+});
 
 /**
  * The first location, for the 340px right column — each product with every
@@ -283,8 +311,6 @@ export function PreviewCard({ emails, onExpand }: { emails: NoticeEmail[]; onExp
 function CompactEmail({ email }: { email: NoticeEmail }) {
   const tpl = email.template;
   const dp = tpl.decimals ?? TENANT_DECIMALS;
-  const q = tpl.quantity || 1;
-  const unit = q === 1 ? "/gal" : `/${q} gal`;
   const s = email.sections[0];
   if (!s) return null;
   const { price, total, cols } = columnsOf(tpl, s.lines);
@@ -308,12 +334,16 @@ function CompactEmail({ email }: { email: NoticeEmail }) {
         </div>
         {s.lines.map((l) => (
           <dl key={l.rowId} className="flex flex-col border-t border-border pt-2">
-            <dt className="pb-1 text-sm font-medium">{productOf(l.productId).name}</dt>
-            <RailRow variant="line" label="Price" value={money(price(l) * q, dp)} />
+            <dt className="flex flex-col pb-1">
+              <span className="text-sm font-medium">{productOf(l.productId).name}</span>
+              <span className="text-xs text-muted-foreground">{basisText(l.basis)}</span>
+            </dt>
+            <RailRow variant="line" label="Base price" value={money(price(l), dp)} />
             {cols.map((c) => (
-              <RailRow key={c.key} variant="line" label={c.label} value={plus(c.value(l) * q, dp)} />
+              <RailRow key={c.key} variant="line" label={c.label} value={waits(c, l) || plus(c.value(l), dp)} />
             ))}
-            <RailRow variant="total" label="Your price" value={`${money(total(l) * q, dp)}${unit}`} />
+            <RailRow variant="total" label="Your price" value={`${money(total(l), dp)}/gal`} />
+            {onOrderText(tpl, l) && <span className="text-right text-xs text-muted-foreground">{onOrderText(tpl, l)}</span>}
           </dl>
         ))}
         <OrderBlock rep={s.rep} small />
@@ -343,29 +373,13 @@ export function EmailSheet({ emails: given, start, level = 2, onClose }: { email
       showCancel={false}
       headerAside={email.sendId === "preview" ? undefined : <EmailStatusPill status={email.status} />}
       headerSubtitle={<span className="text-sm text-muted-foreground">{email.sendId === "preview" ? "Preview" : [rule?.name, fmtWhen(email.at)].filter(Boolean).join(" · ")}</span>}
-      footerAside={
-        emails.length > 1 ? (
-          <Button variant="outline" disabled={i === 0} onClick={() => setI(i - 1)}>
-            <ChevronLeft />
-            Previous
-          </Button>
-        ) : undefined
-      }
+      headerMenu={<EmailArrows at={i} n={emails.length} onGo={setI} />}
+      noFooter={email.status !== "failed"}
       footerPrimary={
-        <>
-          {emails.length > 1 && (
-            <Button variant="outline" disabled={i >= emails.length - 1} onClick={() => setI(i + 1)}>
-              Next
-              <ChevronRight />
-            </Button>
-          )}
-          {email.status === "failed" && (
-            <Button onClick={() => retry(email)}>
-              <RotateCw />
-              Retry
-            </Button>
-          )}
-        </>
+        <Button onClick={() => retry(email)}>
+          <RotateCw />
+          Retry
+        </Button>
       }
       onSubmit={() => {}}
     >

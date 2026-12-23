@@ -2,7 +2,7 @@ import * as React from "react";
 
 /* DETAIL PAGE VIEW (Pavan, 2026-11-08) — how every record's detail page
    opens, in every module: side sheet (default), modal, or full page. Full
-   page is an overlay on the page, never a new tab. One choice for the whole
+   page takes the content area, the menu staying (2026-12-22), never a new tab. One choice for the whole
    app, kept in the browser. */
 export type SheetPresentation = "sheet" | "modal" | "full";
 

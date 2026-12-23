@@ -155,6 +155,8 @@ export function ExportSheet({
       /* 640 — the tiles three across and the product box; the date and
          filter pickers are popovers now, so they set no width here. */
       width={640}
+      /* A tool over the list, not a page (as Settings). */
+      presentation="sheet"
       open={open}
       onOpenChange={onOpenChange}
       mode="create"

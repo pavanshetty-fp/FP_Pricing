@@ -187,6 +187,8 @@ export interface FuelOrdersViewBarProps {
   onCreateSelect?: (key: string) => void;
   /** CTA label. Defaults to Fuel Orders' own verb. */
   ctaLabel?: string;
+  /** The CTA's icon when it does not create (Print balances). Defaults to Plus. */
+  ctaIcon?: React.ReactNode;
   /** Set = the CTA is dead, and this says why (shown on hover). A dead
    *  control says why rather than vanishing. */
   ctaDisabledReason?: string;
@@ -241,6 +243,7 @@ export function FuelOrdersViewBar({
   onCreateSelect,
   onExport,
   ctaLabel = "Create Order",
+  ctaIcon,
   ctaDisabledReason,
 }: FuelOrdersViewBarProps) {
   const [dialog, setDialog] = React.useState<{
@@ -592,7 +595,7 @@ export function FuelOrdersViewBar({
               disabled={Boolean(ctaDisabledReason)}
               title={ctaDisabledReason}
             >
-              <Plus />
+              {ctaIcon ?? <Plus />}
               {ctaLabel}
             </Button>
           )

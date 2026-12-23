@@ -1,5 +1,5 @@
 import * as React from "react";
-import type { ConfigRow, EntityMap } from "../pricing/changeLog";
+import { marginValue, type ConfigRow, type EntityMap } from "../pricing/changeLog";
 import type { Fee } from "../pricing/fees";
 import type { Tax } from "../pricing/taxes";
 import {
@@ -246,7 +246,11 @@ export function columnFor(
     rateType: row?.rateType ?? "",
     market: row?.market ?? "",
     base: row ? row.base : null,
-    margins: row ? list(row.margins) : [],
+    /* One typed $/gal in Pricing, not a named artifact (Yash, 2026-12-22). */
+    margins:
+      row && marginValue(row.margin)
+        ? [{ id: `mg-${row.id}`, name: "Margin", value: marginValue(row.margin), unit: "perGal", source: "pricing" }]
+        : [],
     taxes: row ? list(row.taxes) : [],
     fees: row ? list(row.fees) : [],
     adders: row ? list(row.adders) : [],
@@ -260,7 +264,7 @@ export function libraryOf(
   kind: "margin" | "tax" | "fee" | "adder",
 ): Item[] {
   return [...ctx.ents.values()]
-    .filter((e) => e.setting === kind && !e.dynamic)
+    .filter((e) => e.setting === kind)
     .map((e) => ({
       id: e.id,
       name: e.name,

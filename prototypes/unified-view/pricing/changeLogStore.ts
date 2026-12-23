@@ -21,6 +21,8 @@ import {
   type Edit,
   type Entity,
   type EntityMap,
+  marginText,
+  marginValue,
 } from "./changeLog";
 import { customerOf, registerVolume, shiptoOf, type ShipTo } from "./seed";
 import { currentTenant, customerIn, useTenant, type TenantId } from "./tenant";
@@ -36,6 +38,14 @@ import { MARKET_POINT, cityOfMarket, rankMarkets, townPoint, type Candidate, typ
   first.
 */
 
+export type MarginFrom = "customer" | "shipto" | "hub";
+export interface MarginSource {
+  from: MarginFrom;
+  /** $/gal by hub; a hub with no entry has none. */
+  hubs: Record<string, string>;
+}
+export const MARGIN_FROM_LABEL: Record<MarginFrom, string> = { customer: "Customer pricing", shipto: "Ship-to pricing", hub: "Hub pricing" };
+
 interface State {
   rows: ConfigRow[];
   /** VENDOR PRICING (Yash, 2026-12-16) — the 3PL records, one per first-party
@@ -47,6 +57,9 @@ interface State {
   /** Customers' own pricing records, set up on Customer pricing before any
    *  ship-to inherits them. */
   customerOwn: Record<string, ConfigRow>;
+  /** Where a customer's margins come from, and its margin per hub, by the
+   *  customer's own-record key (Yash, 2026-12-22). */
+  marginSource: Record<string, MarginSource>;
   /** Pricing setup's own fields, by entity id (status, address, hubs, rate shape). */
   meta: Record<string, SetupMeta>;
   /** A setup record's own activity — what changed besides its price (the
@@ -112,18 +125,7 @@ export interface SetupSnapshot {
 }
 
 /* PRICING SETUP (Yash, 2026-11-17) — what the setup pages keep about a rate
-   type, market or margin beyond its name and value. The dev site's forms. */
-export interface MarginProductRow {
-  category: string;
-  products: string[];
-  kind: "Fixed" | "Volume based";
-  rate: number;
-}
-export interface VolumeTier {
-  from: number;
-  to: number | null;
-  rate: number;
-}
+   type or market beyond its name. The dev site's forms. */
 export interface SetupMeta {
   active: boolean;
   /** Rate type: listed on Today's pricing. */
@@ -133,12 +135,6 @@ export interface SetupMeta {
   /** Market: its location — the nearest-market lookup skips a market without one. */
   point?: Point | null;
   hubs?: string[];
-  /** Margin. */
-  appliesTo?: "all" | "specific";
-  productRows?: MarginProductRow[];
-  rateKind?: "fixed" | "volume";
-  unit?: "$/gal" | "%";
-  tiers?: VolumeTier[];
 }
 
 const SEED = buildSeed();
@@ -153,7 +149,7 @@ const SEED_META = (): Record<string, SetupMeta> => {
   }
   return out;
 };
-let state: State = { rows: SEED.rows, tplRows: seedTplRows(SEED.rows), entities: [...SEED.entities, VENDOR_RATE], changes: SEED.changes, customerOwn: {}, meta: {}, audit: seedAudit(SEED.entities, SEED.changes), feeChanges: [], feeEnts: [], taxChanges: [], shiptoMode: {}, nearestOn: true, locationTaxOn: { all: true, agriland: true, rolfson: true }, marketVia: {}, points: {}, jobs: {}, tick: 0 };
+let state: State = { rows: SEED.rows, tplRows: seedTplRows(SEED.rows), entities: [...SEED.entities, VENDOR_RATE], changes: SEED.changes, customerOwn: {}, marginSource: {}, meta: {}, audit: seedAudit(SEED.entities, SEED.changes), feeChanges: [], feeEnts: [], taxChanges: [], shiptoMode: {}, nearestOn: true, locationTaxOn: { all: true, agriland: true, rolfson: true }, marketVia: {}, points: {}, jobs: {}, tick: 0 };
 const listeners = new Set<() => void>();
 const set = (next: Partial<State>) => {
   state = { ...state, ...next };
@@ -392,7 +388,7 @@ function writeStates(
     };
   });
   /* A reset that moves no price still names its rows, so their history shows it. */
-  if (!edits.length) edits.push({ setting: "margin", operation: "replace", entityIds: [], rowIds: [...proj.next.keys()], reset: meta.resets || undefined });
+  if (!edits.length) edits.push({ setting: "margin", operation: "set", entityIds: [], rowIds: [...proj.next.keys()], reset: meta.resets || undefined });
   const rows = allOf(s).map((r) => proj.next.get(r.id) ?? r);
   const rec: ChangeRecord = {
     id,
@@ -433,7 +429,7 @@ export function resetToCustomer(rowId: string): string | null {
   const row = allOf(s).find((r) => r.id === rowId);
   const rec = row && customerRecordFor(allOf(s), s.customerOwn, row);
   if (!row || !rec) return null;
-  const target: ConfigRow = { ...row, rateType: rec.rateType, market: rec.market, margins: rec.margins, fees: rec.fees, taxes: rec.taxes, adders: rec.adders, vendorMargins: rec.vendorMargins, passThrough: rec.passThrough, applied: "customer", configured: true };
+  const target: ConfigRow = { ...row, rateType: rec.rateType, market: rec.market, margin: rec.margin, fees: rec.fees, taxes: rec.taxes, adders: rec.adders, vendorMargins: rec.vendorMargins, passThrough: rec.passThrough, applied: "customer", configured: true };
   const marketVia = { ...s.marketVia };
   delete marketVia[row.id];
   return writeStates(new Map([[row.id, target]]), { source: "shiptoInline", resets: true, marketVia });
@@ -449,7 +445,7 @@ export function configureTplShiptos(customerId: string): string | null {
   const targets = new Map(
     s.tplRows
       .filter((r) => r.customerId === customerId && !r.configured)
-      .map((r): [string, ConfigRow] => [r.id, { ...r, rateType: rec.rateType, market: rec.market, margins: rec.margins, fees: rec.fees, taxes: rec.taxes, adders: rec.adders, vendorMargins: rec.vendorMargins, passThrough: rec.passThrough, applied: "customer", configured: true }])
+      .map((r): [string, ConfigRow] => [r.id, { ...r, rateType: rec.rateType, market: rec.market, margin: rec.margin, fees: rec.fees, taxes: rec.taxes, adders: rec.adders, vendorMargins: rec.vendorMargins, passThrough: rec.passThrough, applied: "customer", configured: true }])
   );
   if (!targets.size) return null;
   return writeStates(targets, { source: "customer", configures: true, customerId, note: "3PL customer pricing reached its ship-tos" });
@@ -474,11 +470,11 @@ export function rollbackChange(rowIds: string[], changeId: string, source: Sourc
   return writeStates(plan.next, { source, rollbackOf: changeId, customerId });
 }
 
-/** A new margin, fee, tax or adder — made from a pricing sheet's + New, and
+/** A new fee, tax or adder — made from a pricing sheet's + New, and
  *  logged as Pricing setup. */
-export function addEntity(setting: Setting, name: string, value: number, desc?: string): string {
+export function addEntity(setting: Exclude<Setting, "margin">, name: string, value: number, desc?: string): string {
   const s = state;
-  const prefix = { margin: "m", fee: "f", tax: "t", adder: "a", rateType: "r", market: "k" }[setting];
+  const prefix = { fee: "f", tax: "t", adder: "a", rateType: "r", market: "k" }[setting];
   const base = `${prefix}-${name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "")}`;
   let id = base;
   for (let i = 2; s.entities.some((e) => e.id === id); i++) id = `${base}-${i}`;
@@ -502,13 +498,13 @@ export function addEntity(setting: Setting, name: string, value: number, desc?: 
 }
 
 /* A SETUP RECORD'S HISTORY BEFORE THE PROTOTYPE OPENS (Yash, 2026-11-17) —
-   every rate type, market and margin was created by someone, some time ago,
+   every rate type and market was created by someone, some time ago,
    and most were touched since. Deterministic, so a reload tells the same story.
    A record the change log already creates is not created twice. */
 function seedAudit(entities: Entity[], changes: ChangeRecord[]): Record<string, SetupAudit[]> {
   /* Inside, not module constants: the store's state is built from this
      before the module's later lines run. */
-  const SETUP_KINDS = new Set(["rateType", "market", "margin"]);
+  const SETUP_KINDS = new Set(["rateType", "market"]);
   const TEAM = ["Yash J", "Priya Nair", "Cody McLelland", "Valarie Rogers", "Marcus Hale"];
   const out: Record<string, SetupAudit[]> = {};
   const DAYMS = 86_400_000;
@@ -528,12 +524,6 @@ function seedAudit(entities: Entity[], changes: ChangeRecord[]): Record<string, 
     } else if (e.setting === "market") {
       edit("hb", 70 + Math.floor(hs("hb") * 30), `Hubs: ${e.name} hub`);
       if (hs("ad") > 0.5) edit("ad", 15 + Math.floor(hs("ad") * 30), "Market address changed");
-    } else {
-      if (hs("ds") > 0.3) edit("ds", 40 + Math.floor(hs("ds") * 50), "Description changed");
-      if (hs("off") > 0.7) {
-        edit("off", 30 + Math.floor(hs("off") * 10), "Deactivated", "Deactivated");
-        edit("on", 10 + Math.floor(hs("on") * 15), "Activated", "Activated");
-      }
     }
     out[e.id] = list.sort((a, b) => b.at - a.at);
   }
@@ -583,12 +573,11 @@ export function metaOf(e: Entity, meta: Record<string, SetupMeta>): SetupMeta {
     const point = MARKET_POINT[e.name] ?? cityOfMarket(e.name)?.point ?? null;
     return { active, address: point ? `${e.name}, ${MARKET_STATE[e.name] ?? "TX"}, USA` : "", point, hubs: [`${e.name} hub`] };
   }
-  if (e.setting === "margin") return { active, appliesTo: "all", rateKind: "fixed", unit: "$/gal" };
   return { active };
 }
 
-/** Make a rate type, market or margin; logged as Pricing setup. */
-export function createSetup(setting: Setting, name: string, desc: string | undefined, value: number | undefined, meta: SetupMeta): string {
+/** Make a rate type or market; logged as Pricing setup. */
+export function createSetup(setting: Exclude<Setting, "margin">, name: string, desc: string | undefined, value: number | undefined, meta: SetupMeta): string {
   const id = addEntity(setting, name, value ?? 0, desc);
   const s = state;
   const entities = s.entities.map((e) => (e.id === id && value === undefined ? { ...e, value: undefined } : e));
@@ -624,14 +613,14 @@ export function updateSetup(id: string, patch: { name?: string; desc?: string; m
 }
 
 /** A SETUP SHEET'S EDITS, AS ONE CHANGE (Yash, 2026-11-18) — its rate (a
- *  margin, any rate kind) and its own fields (name, description, hubs,
+ *  tax's) and its own fields (name, description, hubs,
  *  address, Today's pricing, status), rewritten as the sheet settles, as
  *  savePricing. Returns the change id, or null when nothing differs. */
 export function saveSetupChange(opts: {
   changeId: string | null;
   id: string;
   fields: { field: SetupField; from: string; to: string }[];
-  value?: { base: number; amount: number; products?: string[] };
+  value?: { base: number; amount: number };
 }): string | null {
   const s = state;
   const ent = s.entities.find((e) => e.id === opts.id)!;
@@ -641,7 +630,7 @@ export function saveSetupChange(opts: {
   const entities = v ? s.entities.map((e) => (e.id === opts.id ? { ...e, value: v.amount } : e)) : s.entities;
   const without = s.changes.filter((c) => c.id !== opts.changeId);
   const edits: Edit[] = [
-    ...(v ? [{ setting: ent.setting, operation: "edit" as const, entityIds: [opts.id], amount: v.amount, rowIds: [], products: v.products }] : []),
+    ...(v ? [{ setting: ent.setting, operation: "edit" as const, entityIds: [opts.id], amount: v.amount, rowIds: [] }] : []),
     ...opts.fields.map((f) => ({ setting: ent.setting, operation: "edit" as const, entityIds: [opts.id], rowIds: [], ...f })),
   ];
   if (!edits.length) {
@@ -711,6 +700,50 @@ export const marketViaOf = (rowId: string): MarketVia | undefined => state.marke
 export const nearestMarketFor = (shiptoId: string): string | null => nearestFrom(shiptoPoint(shiptoId, state), state)[0]?.id ?? null;
 /* Off for the tenant, every customer is on its own market. */
 export const modeOf = (customerId: string, s: Pick<State, "shiptoMode"> = state): ShiptoMode => (state.nearestOn ? s.shiptoMode[customerId] ?? "customer" : "customer");
+
+/**
+ * MARGIN SOURCE AND MARGINS BY HUB (Yash, 2026-12-22) — saved as they are
+ * typed. One open sheet is one change, rewritten as it is edited and dropped
+ * when it ends where it started. `log` is off while the customer has no
+ * pricing yet. Returns the change's id.
+ */
+export function saveMarginSource(customerId: string, channel: Channel, before: MarginSource, after: MarginSource, changeId: string | null, log: boolean): string | null {
+  const s = state;
+  const marginSource = { ...s.marginSource, [ownKeyOf(customerId, channel)]: after };
+  const moved = [...new Set([...Object.keys(before.hubs), ...Object.keys(after.hubs)])].filter((h) => marginValue(before.hubs[h]) !== marginValue(after.hubs[h]));
+  const note = [
+    before.from !== after.from ? `Margin source: ${MARGIN_FROM_LABEL[before.from]} → ${MARGIN_FROM_LABEL[after.from]}` : null,
+    moved.length ? `Margins by hub · ${moved.map((h) => `${h}: ${marginText(before.hubs[h])} → ${marginText(after.hubs[h])}/gal`).join(" · ")}` : null,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+  const without = s.changes.filter((c) => c.id !== changeId);
+  if (!log || !note) {
+    set({ marginSource, changes: without });
+    return null;
+  }
+  const prev = s.changes.find((c) => c.id === changeId);
+  const id = prev?.id ?? nextId(s);
+  const t = prev?.madeAt ?? nowOf(s) + 60_000;
+  const rec: ChangeRecord = {
+    id,
+    title: note,
+    edits: [],
+    source: "customer",
+    by: CURRENT_USER,
+    madeAt: t,
+    effectiveAt: t,
+    status: "applied",
+    noChange: 0,
+    lines: [],
+    orders: [],
+    customerId,
+    note,
+    channel: channel === "3pl" ? "3pl" : undefined,
+  };
+  set({ marginSource, changes: [rec, ...without], tick: prev ? s.tick : s.tick + 1 });
+  return id;
+}
 
 /** THE TENANT SETTING (Yash, 2026-12-03) — logged like every other change. */
 export function setNearestOn(on: boolean): void {
@@ -866,7 +899,7 @@ export function resetToDefault(rowId: string): string | null {
   if (!row || !rec) return null;
   return assignNearest([rowId], {
     force: true,
-    base: (r) => ({ ...r, rateType: rec.rateType, market: rec.market, margins: rec.margins, fees: rec.fees, taxes: rec.taxes, adders: rec.adders, configured: true }),
+    base: (r) => ({ ...r, rateType: rec.rateType, market: rec.market, margin: rec.margin, fees: rec.fees, taxes: rec.taxes, adders: rec.adders, configured: true }),
     note: (_n, first) => `Reset to default · Market: ${first || marketName(s, rec.market)}`,
   });
 }
@@ -916,7 +949,7 @@ export function setShiptoMode(customerId: string, mode: ShiptoMode, market?: str
     return assignNearest(
       empty.map((r) => r.id),
       {
-        base: d ? (r) => (r.configured ? r : { ...r, rateType: d.rateType, margins: d.margins, fees: d.fees, taxes: d.taxes, adders: d.adders, configured: true }) : undefined,
+        base: d ? (r) => (r.configured ? r : { ...r, rateType: d.rateType, margin: d.margin, fees: d.fees, taxes: d.taxes, adders: d.adders, configured: true }) : undefined,
         note: (k, first) => (k === 1 ? `Market assigned: ${first}` : `Nearest market assigned · ${plural(n, "ship-to")}`),
       }
     );
@@ -967,7 +1000,7 @@ export function configureShiptos(customerId: string, nearest: boolean): void {
     return assignNearest(
       now.map((r) => r.id),
       {
-        base: (r) => ({ ...r, rateType: d.rateType, margins: d.margins, fees: d.fees, taxes: d.taxes, adders: d.adders, configured: true }),
+        base: (r) => ({ ...r, rateType: d.rateType, margin: d.margin, fees: d.fees, taxes: d.taxes, adders: d.adders, configured: true }),
         note: () => `Customer pricing inherited · nearest market · ${plural(n, "ship-to")}`,
       }
     );
@@ -1070,7 +1103,7 @@ export function moveExisting(customerId: string): string | null {
   const d = customerDefault(state, customerId);
   if (!d) return null;
   const targets = new Map(
-    mine.map((r) => [r.id, { ...r, rateType: d.rateType, market: d.market, margins: d.margins, fees: d.fees, taxes: d.taxes, adders: d.adders, applied: "customer" as const }])
+    mine.map((r) => [r.id, { ...r, rateType: d.rateType, market: d.market, margin: d.margin, fees: d.fees, taxes: d.taxes, adders: d.adders, applied: "customer" as const }])
   );
   const marketVia = { ...state.marketVia };
   mine.forEach((r) => delete marketVia[r.id]);
@@ -1099,7 +1132,7 @@ export function inheritUnpriced(customerId: string): string | null {
   const targets = new Map(
     mine.map((r) => {
       const keep = !!s.marketVia[r.id] && !!r.market;
-      return [r.id, { ...r, rateType: d.rateType, market: keep ? r.market : d.market, margins: d.margins, fees: d.fees, taxes: d.taxes, adders: d.adders, applied: keep ? ("shipto" as const) : ("customer" as const), configured: true }];
+      return [r.id, { ...r, rateType: d.rateType, market: keep ? r.market : d.market, margin: d.margin, fees: d.fees, taxes: d.taxes, adders: d.adders, applied: keep ? ("shipto" as const) : ("customer" as const), configured: true }];
     })
   );
   const n = new Set(mine.map((r) => r.shiptoId)).size;
@@ -1138,7 +1171,7 @@ export function addShipto(n: NewShipto): { shiptoId: string; changeIds: string[]
     productId: pid,
     rateType: "",
     market: "",
-    margins: [],
+    margin: "",
     fees: [],
     taxes: [],
     adders: [],
@@ -1178,7 +1211,7 @@ export function addShipto(n: NewShipto): { shiptoId: string; changeIds: string[]
       const market = hand ?? (mode === "customer" ? d.market : "");
       /* A market picked by hand on a customer-priced ship-to gives it its own pricing. */
       const applied = hand && mode !== "nearest" ? ("shipto" as const) : r.applied;
-      return [r.id, { ...r, rateType: d.rateType, market, margins: d.margins, fees: d.fees, taxes: d.taxes, adders: d.adders, applied, configured: true }];
+      return [r.id, { ...r, rateType: d.rateType, market, margin: d.margin, fees: d.fees, taxes: d.taxes, adders: d.adders, applied, configured: true }];
     })
   );
   const own = writeStates(targets, { source: "shiptoInline", configures: true, customerId: n.customerId, note: `Ship-to added: ${n.name} · ${MODE_LABEL[mode].toLowerCase()}`, marketVia });
@@ -1224,6 +1257,7 @@ export function useChangeLog() {
     tplRows,
     tenant,
     customerOwn: s.customerOwn,
+    marginSource: s.marginSource,
     entities: s.entities,
     meta: s.meta,
     audit: s.audit,

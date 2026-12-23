@@ -19,6 +19,8 @@ import { ListFilters, type ListFacet } from "./ListFilters";
 import { ExportSheet, type ExportFilterRow } from "./ExportSheet";
 import { ListTable, type ListColumn, type ListSort } from "./ListTable";
 import { useSavedViews } from "./useSavedViews";
+import { BoardV2 } from "./threepl/BoardV2";
+import type { BoardCard, BoardLane } from "./threepl/BrokerBoard";
 
 /*
   THE STANDARD LIST — the Unified View list (Quotes / Orders) as one piece,
@@ -81,6 +83,8 @@ export interface StandardListProps<R, K extends string> {
   searchPlaceholder: string;
   /** Omit both for a list the customer does not create in (Invoices). */
   ctaLabel?: string;
+  /** The CTA's icon when it does not create (Print balances). */
+  ctaIcon?: React.ReactNode;
   onCreate?: () => void;
   /** Above the view row — a page's overview cards (Orders' layout). */
   above?: React.ReactNode;
@@ -109,6 +113,10 @@ export interface StandardListProps<R, K extends string> {
    *  list groups by, the shared `useGrouping` as Order price trace uses it.
    *  Omit for a list with no Group by. */
   groupDims?: GroupDim<R>[];
+  /** A BOARD BY STAGE, beside the table (opt-in; Contracts, Yash 2026-12-21)
+   *  — the shared BoardV2 RecordViews draws, one lane per stage. The table
+   *  stays the default. Omit for a list with no board. */
+  board?: { lanes: { key: string; color: BoardLane["color"] }[]; laneOf: (r: R) => string; card: (r: R) => BoardCard };
 }
 
 export function StandardList<R, K extends string>({
@@ -126,6 +134,7 @@ export function StandardList<R, K extends string>({
   nounOne,
   searchPlaceholder,
   ctaLabel,
+  ctaIcon,
   onCreate,
   above,
   banner,
@@ -140,6 +149,7 @@ export function StandardList<R, K extends string>({
   onSegmentChange,
   afterFilters,
   groupDims,
+  board,
 }: StandardListProps<R, K>) {
   const labelled = columns.filter((c) => c.label);
   const firstKey = labelled[0]?.key ?? "";
@@ -332,8 +342,9 @@ export function StandardList<R, K extends string>({
       <HeadFold collapsed={fold.collapsed}>
       <FuelOrdersViewBar
         {...savedViews}
-        {...displayViewsFor({ board: false, map: false }, view, setView)}
+        {...displayViewsFor({ board: Boolean(board), map: false }, view, setView)}
         ctaLabel={ctaLabel}
+        ctaIcon={ctaIcon}
         onCreateOrder={onCreate}
         onExport={() => setExporting(true)}
         segments={segments}
@@ -448,6 +459,19 @@ export function StandardList<R, K extends string>({
               </Button>
             </EmptyContent>}
           </Empty>
+        ) : board && view === "board" ? (
+          /* THE BOARD — every row that passes the search and filters, in its lane. */
+          <div className="flex min-h-0 flex-1 flex-col">
+            {bar.slot}
+            <BoardV2
+              lanes={board.lanes.map((l) => ({ key: l.key, title: l.key, color: l.color, noTotal: true, cards: sorted.filter((r) => board.laneOf(r) === l.key).map(board.card) }))}
+              lanesInView={4}
+              onOpenCard={(id) => {
+                const r = sorted.find((x) => rowId(x) === id);
+                if (r) onOpen?.(r);
+              }}
+            />
+          </div>
         ) : (
           <ListTable
             topBar={bar.slot}
@@ -504,7 +528,7 @@ export function StandardList<R, K extends string>({
         }}
       />
 
-      <div className="mt-4 shrink-0">
+      {!(board && view === "board") && <div className="mt-4 shrink-0">
         {g.grouped ? (
           <GroupedListFooter
             groupCount={g.groups.groupCount}
@@ -527,7 +551,7 @@ export function StandardList<R, K extends string>({
           }}
         />
         )}
-      </div>
+      </div>}
     </div>
   );
 }

@@ -541,6 +541,7 @@ const log = (ids: string | string[], change: string, action: string, patch: Part
 const shiptoName = (id: string) => SHIPTOS.find((x) => x.id === id)?.name ?? id;
 
 export const useFreight = () => React.useSyncExternalStore(subscribe, () => state);
+export const originByName = (name: string) => state.origins.find((o) => o.name === name);
 export const freightById = (id: string) => state.freights.find((f) => f.id === id);
 /** The tenant's active standard freights, by name — a bulk rule's condition values. */
 export const standardFreightNames = () => state.freights.filter((f) => f.active && f.kind === "standard").map((f) => f.name);

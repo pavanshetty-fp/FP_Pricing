@@ -33,6 +33,7 @@ import { SheetField, SheetSection, SheetSectionNote } from "@/components/side-sh
 import { SelectionTabsMultiSelect } from "./SelectionTabsMultiSelect";
 import { TableCellInput, TableCellMultiSelect, TableCellSelect, TableRequiredLabel, TableRowRemove } from "@/components/form-layout/table-cells";
 import { HangingAdd } from "../HangingAdd";
+import { HangingPick, addPicked } from "./HangingPick";
 import { TwoLineCell, type ListColumn } from "../ListTable";
 import type { ListFacet } from "../ListFilters";
 import { RecordSheet, useDraftSaveState, DraftStatusChip } from "../RecordSheet";
@@ -47,6 +48,7 @@ import { factsOf } from "./pricingConfig";
 import { VENDORS, useHubMap } from "./fees";
 import { HistorySheet, type HistoryItem } from "./HistorySheet";
 import { fitColumns } from "./fitColumns";
+import { CountList, countText } from "./CountList";
 import { CATEGORIES, CUSTOMERS, PRODUCTS, SHIPTOS, shiptoOf, stateOf } from "./seed";
 import { customerIn, inTenant, useTenant } from "./tenant";
 import { ALL_STATES, COUNTIES, STATE_CODES, STATE_NAME, type JurisdictionRow } from "./taxes";
@@ -485,13 +487,11 @@ function OriginList({ onOpen, onHistory }: { onOpen: (id: string | null) => void
     key === "name"
       ? o.name
       : key === "plants"
-        ? o.plants.length <= 2
-          ? o.plants.join(", ")
-          : `${o.plants.slice(0, 2).join(", ")} +${o.plants.length - 2}`
+        ? o.plants.join(", ")
         : key === "lanes"
           ? String(lanesFrom(store.freights, o.name))
           : "";
-  const columns = React.useMemo(() => fitColumns(ORIGIN_COLUMNS, store.origins, (o, k) => [text(o, k)], []), [store.origins]); // eslint-disable-line react-hooks/exhaustive-deps
+  const columns = React.useMemo(() => fitColumns(ORIGIN_COLUMNS, store.origins, (o, k) => [k === "plants" ? countText(o.plants, "location") : text(o, k)], []), [store.origins]); // eslint-disable-line react-hooks/exhaustive-deps
   return (
     <StandardList<OriginGroup, OK>
       rows={store.origins}
@@ -499,7 +499,7 @@ function OriginList({ onOpen, onHistory }: { onOpen: (id: string | null) => void
       rowId={(o) => o.id}
       text={text}
       sortValue={(o, k) => (k === "plants" ? o.plants.length : k === "lanes" ? lanesFrom(store.freights, o.name) : undefined)}
-      renderCell={(o, key) => (key === "plants" ? <TwoLineCell title={text(o, key)} description={o.plants.slice(0, 3).join(", ")} /> : text(o, key))}
+      renderCell={(o, key) => (key === "plants" ? <CountList one="location" title={`${o.name}: terminals and bulk plants`} items={o.plants} /> : text(o, key))}
       rowMenu={(o) => (
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
@@ -1022,7 +1022,7 @@ function RangeDialog({ title, ranges, onClose, onSave }: { title: string; ranges
                   <td className="relative p-0">
                     <NumCell value={r.rate} blank prefix="$" suffix="/gal" placeholder="0.000" label={`Rate, range ${i + 1}`} onChange={(v) => setRows(rows.map((x, k) => (k === i ? { ...x, rate: v ?? 0 } : x)))} />
                   </td>
-                  <td className="p-0 text-center">{rows.length > 1 && <TableRowRemove aria-label={`Remove range ${i + 1}`} onRemove={() => setRows(chain(rows.filter((_, k) => k !== i)))} />}</td>
+                  <td className="relative p-0 text-center">{rows.length > 1 && <TableRowRemove aria-label={`Remove range ${i + 1}`} onRemove={() => setRows(chain(rows.filter((_, k) => k !== i)))} />}</td>
                 </tr>
               ))}
             </tbody>
@@ -1219,7 +1219,6 @@ function ApplyToSection({ d, patch }: { d: Freight; patch: Patch }) {
   const rows = d.jurisdiction.filter((j) => j.state !== ALL_STATES);
   const geo = rows.length ? rows : [{ state: "", counties: [] }];
   const setRow = (i: number, p: Partial<JurisdictionRow>) => patch({ jurisdiction: geo.map((j, k) => (k === i ? { ...j, ...p } : j)) });
-  const [added, setAdded] = React.useState<number | null>(null);
   const on = d.scope === "geo";
   const shown = on ? geo : geo.slice(0, 1);
   return (
@@ -1237,12 +1236,12 @@ function ApplyToSection({ d, patch }: { d: Freight; patch: Patch }) {
       }
       hanging={
         on && (
-          <HangingAdd
+          <HangingPick
             label="Add state"
-            onClick={() => {
-              setAdded(geo.length);
-              patch({ jurisdiction: [...geo, { state: "", counties: [] }] });
-            }}
+            unitLabel="state"
+            options={STATE_CODES.map((c) => STATE_NAME[c])}
+            taken={geo.filter((x) => x.state).map((x) => stateLabel(x.state))}
+            onPick={(names) => patch({ jurisdiction: addPicked(geo, (x) => !x.state, names.map((n) => ({ state: stateCode(n), counties: [] }))) })}
           />
         )
       }
@@ -1326,7 +1325,6 @@ function ApplyToSection({ d, patch }: { d: Freight; patch: Patch }) {
                       unitLabel="state"
                       disabled={!on}
                       options={STATE_CODES.filter((c) => !taken.includes(c)).map((c) => STATE_NAME[c])}
-                      autoFocus={i === added}
                       aria-label={`States, row ${i + 1}`}
                       onChange={(v) => {
                         const codes = v.map(stateCode).filter(Boolean);
@@ -1451,7 +1449,6 @@ function HeaderFee({ d, patch }: { d: Freight; patch: Patch }) {
   const h = d.header;
   const setH = (p: Partial<HeaderFee>) => patch({ header: { ...h, ...p } });
   const setRow = (i: number, p: Partial<HeaderFee["rows"][number]>) => setH({ rows: h.rows.map((r, k) => (k === i ? { ...r, ...p } : r)) });
-  const [added, setAdded] = React.useState<number | null>(null);
   return (
     <ToggleRow
       title="Header fee"
@@ -1515,7 +1512,6 @@ function HeaderFee({ d, patch }: { d: Freight; patch: Patch }) {
                         <td className="relative p-0">
                           {/* ONE VALUE — a row is one category; its product is picked beside it. */}
                           <TableCellSelect
-                            autoFocus={i === added}
                             value={r.category ? catName(r.category) : ""}
                             placeholder="Select category"
                             options={CATEGORIES.map((c) => c.name)}
@@ -1554,12 +1550,16 @@ function HeaderFee({ d, patch }: { d: Freight; patch: Patch }) {
                 </tbody>
               </table>
             </div>
-            <HangingAdd
-              label="Add product"
-              onClick={() => {
-                setAdded(h.rows.length);
-                setH({ rows: [...h.rows, { category: "", product: "", minGal: 0, fee: 0 }] });
-              }}
+            <HangingPick
+              label="Add product category"
+              unitLabel="product category"
+              options={CATEGORIES.map((c) => c.name)}
+              /* Every product of it has a row, or one row takes them all. */
+              taken={CATEGORIES.filter((c) => {
+                const own = h.rows.filter((r) => r.category === c.id).map((r) => r.product);
+                return own.includes("") || (own.length > 0 && PRODUCTS.every((p) => p.categoryId !== c.id || own.includes(p.id)));
+              }).map((c) => c.name)}
+              onPick={(names) => setH({ rows: addPicked(h.rows, (r) => !r.category, names.map((n) => ({ category: CATEGORIES.find((c) => c.name === n)!.id, product: "", minGal: 0, fee: 0 }))) })}
             />
           </div>
         )}
@@ -1658,6 +1658,18 @@ function RateSection({ d, patch, tab, setTab }: { d: Freight; patch: Patch; tab:
     });
     setTab(Math.max(0, Math.min(ti, d.groups.length - 2)));
   };
+  const setMode = (rateMode: RateMode) => {
+    /* A GROUP IS OF ITS MODE — rate groups and gallon ranges never mix;
+       a first one copies the one table's miles and rates. */
+    const kept = rateMode === "one" ? d.groups : d.groups.filter((g) => !!g.gallons === (rateMode === "gallons"));
+    const first =
+      rateMode === "category"
+        ? { name: "Rate group 1", categories: [], bands: d.bands.map((b) => ({ ...b })) }
+        : gallonGroupOf(1000, d.bands);
+    patch({ rateMode, groups: rateMode !== "one" && !kept.length ? [first] : kept });
+    setTab(0);
+    setEditingGal(null);
+  };
   const galTabs = () => (
     <div ref={galRow} className="flex items-center gap-1 border-b border-border px-2">
       <Tabs value={String(ti)} onValueChange={(v) => setTab(Number(v))} className="min-w-0">
@@ -1713,28 +1725,27 @@ function RateSection({ d, patch, tab, setTab }: { d: Freight; patch: Patch; tab:
   return (
     <>
       <SheetSection title="Pricing" id="fr-rates">
-        {/* ALL THREE ON ONE LINE (Yash, 2026-12-17) — short lines under each. */}
-        <OptionCards<RateMode>
+        <OptionCards<"one" | "category">
           id="fr-rate-mode"
           oneLine
-          value={d.rateMode}
+          value={byCategory ? "category" : "one"}
           options={[
             { value: "one", title: "One rate for everything", text: "One table for every category." },
             { value: "category", title: "Different rates by product category", text: "A table per group of categories." },
-            { value: "gallons", title: "Different rates by gallons", text: "A table per gallon range." },
           ]}
-          onChange={(rateMode) => {
-            /* A GROUP IS OF ITS MODE — rate groups and gallon ranges never mix;
-               a first one copies the one table's miles and rates. */
-            const kept = rateMode === "one" ? d.groups : d.groups.filter((g) => !!g.gallons === (rateMode === "gallons"));
-            const first =
-              rateMode === "category"
-                ? { name: "Rate group 1", categories: [], bands: d.bands.map((b) => ({ ...b })) }
-                : gallonGroupOf(1000, d.bands);
-            patch({ rateMode, groups: rateMode !== "one" && !kept.length ? [first] : kept });
-            setTab(0);
-          }}
+          onChange={setMode}
         />
+        {/* BY GALLONS IS A TOGGLE OF THE CHOICE ABOVE (Yash, 2026-12-22) — product
+            category gets its own later. */}
+        {!byCategory && (
+          /* THE PASS-THROUGH'S BOX (Yash, 2026-12-22) — label, the switch hard right (UX-105). */
+          <div className="flex items-center justify-between gap-4 rounded-md border border-fp-outline-1 bg-fp-surface-1a px-4 py-3">
+            <label htmlFor="fr-by-gallons" className="text-sm font-medium">
+              Group rates by gallons
+            </label>
+            <Switch id="fr-by-gallons" checked={byGallons} onCheckedChange={(on) => setMode(on ? "gallons" : "one")} />
+          </div>
+        )}
       </SheetSection>
       <SheetSection
         title="Mileage ranges"

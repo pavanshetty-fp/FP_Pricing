@@ -25,10 +25,12 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { SheetField, SheetSection } from "@/components/side-sheet/parts";
 import { TableCellInput, TableCellMultiSelect, TableCellSelect, TableRowRemove } from "@/components/form-layout/table-cells";
 import { HangingAdd } from "../HangingAdd";
+import { HangingPick, addPicked } from "./HangingPick";
 import { PendingStrip, attend } from "../PendingStrip";
 import { CELL, RecordSheet } from "../RecordSheet";
 import { ActivityCard, RailCard, SheetRail, type TimelineEntry } from "../SheetCards";
-import { NOW, customerOf, fmtWhen, money, plural, productOf, readSetting, shiptoOf, uniq, type ConfigRow, type EntityMap } from "./changeLog";
+import { NOW, customerOf, fmtWhen, money, passes, plural, productOf, readSetting, shiptoOf, uniq, type ConfigRow, type EntityMap } from "./changeLog";
+import { cleanPercent, passText } from "./PassThrough";
 import { CATEGORIES, CUSTOMERS, PRODUCTS, SHIPTOS } from "./seed";
 import { RecordViews, type ViewRow, type ViewTab } from "../masterdata/RecordViews";
 import { FIGURE_STRIP } from "../masterdata/sheetParts";
@@ -67,7 +69,6 @@ import {
   createRule,
   createTemplate,
   defOf,
-  dynMargin,
   lastRun,
   matchRows,
   previewRule,
@@ -80,6 +81,7 @@ import {
   updateTemplate,
   useBulkRules,
   syncSource,
+  type Source,
   valueKind,
   whereMatches,
   whichLabel,
@@ -153,6 +155,7 @@ const CHANGE_ACTION: Record<ChangeRow["action"], string> = {
   set: "Updated",
   adjustAmount: "Updated",
   adjustPercent: "Updated",
+  passThrough: "Updated",
 };
 function WhatChanged({
   changes,
@@ -172,7 +175,7 @@ function WhatChanged({
   if (!ready.length || !rows.length) return null;
   const withValue = (id: string) => {
     const e = ents.get(id);
-    return typeof e?.value === "number" && !e.dynamic ? `${e.name}: ${money(e.value)}` : (e?.name ?? id);
+    return typeof e?.value === "number" ? `${e.name}: ${money(e.value)}` : (e?.name ?? id);
   };
   const text = (c: ChangeRow) => {
     if (c.action === "add" || c.action === "remove" || c.action === "replace") return c.entityIds.map(withValue).join(", ");
@@ -678,7 +681,7 @@ export function BulkRuleSheet({ target, onClose, onOpen }: { target: BulkSheetTa
         configRows={srcRows}
         ents={bulk.entityMap}
       />
-      <ChangeSection changes={d.changes} onChange={(changes) => set("changes", changes)} entities={[...bulk.entities, ...freightChoices]} />
+      <ChangeSection source={d.source} changes={d.changes} onChange={(changes) => set("changes", changes)} entities={[...bulk.entities, ...freightChoices]} />
       <TargetSection
         id={stepId("exclude")}
         tag="Exclude"
@@ -1323,7 +1326,7 @@ function GroupsSection({
                         return (
                           <tr key={i} className={TR}>
                             {/* WHERE, THEN AND BETWEEN CONDITIONS. */}
-                            <td className="px-3 text-xs font-semibold text-muted-foreground">{i === 0 ? "Where" : matchAt(gi) === "any" ? "Or" : "And"}</td>
+                            <td className="px-3 text-xs font-semibold text-muted-foreground">{i === 0 ? "Where" : matchAt(gi) === "any" && c.field !== "source" && !(i === 1 && g[0].field === "source") ? "Or" : "And"}</td>
                             <td className="relative p-0">
                               <TableCellMultiSelect
                                 values={c.field ? [condLabel(c.field)] : []}
@@ -1488,7 +1491,25 @@ function TargetSection({
     );
 
   return (
-    <RecipeSection id={id} tag={tag} rest={rest} last={exclude} hanging={exclude || rows.some((t) => !!t.customerId) ? <HangingAdd label={exclude ? "Add exclusion" : "Add customer"} onClick={add} /> : undefined}>
+    <RecipeSection id={id} tag={tag} rest={rest} last={exclude} hanging={
+        exclude || rows.some((t) => !!t.customerId) ? (
+          <HangingPick
+            label={exclude ? "Add exclusion" : "Add customer"}
+            unitLabel="customer"
+            options={customers}
+            taken={rows.filter((t) => t.customerId).map((t) => customerOf(t.customerId).name)}
+            onPick={(names) =>
+              onChange(
+                addPicked(
+                  rows,
+                  (t) => !t.customerId && !t.shiptoIds.length && !t.productIds.length,
+                  names.map((n) => ({ ...blankTarget(), customerId: customerByName.get(n)! })),
+                ),
+              )
+            }
+          />
+        ) : undefined
+      }>
       <table className="w-full table-fixed border-collapse">
         <colgroup>
           <col className={exclude ? "w-[26%]" : "w-[28%]"} />
@@ -1627,18 +1648,18 @@ function TargetSection({
 /* --------------------------------------------------------------- change -- */
 
 type EntityLite = { id: string; setting: string; name: string; value?: number; desc?: string };
-const ENTITY_SETTING: Record<Exclude<ChangeSetting, "base">, string> = { rateType: "rateType", market: "market", margin: "margin", fee: "fee", tax: "tax", adder: "adder", freight: "freight" };
+const ENTITY_SETTING: Record<Exclude<ChangeSetting, "base" | "margin">, string> = { rateType: "rateType", market: "market", fee: "fee", tax: "tax", adder: "adder", freight: "freight" };
 
 /** THEN CHANGE — one row per change: the setting, what to do to it, the
  *  value; all land together, in one update per price. A list setting takes
  *  Add and Remove side by side — one row each — and an item cannot be both;
  *  Set or Replace says it all and stands alone (Yash, 2026-11-18). Each fee,
- *  tax, margin or adder is picked with its rate and description. */
-function ChangeSection({ changes, onChange, entities }: { changes: ChangeRow[]; onChange: (c: ChangeRow[]) => void; entities: EntityLite[] }) {
+ *  tax or adder is picked with its rate and description. */
+function ChangeSection({ source, changes, onChange, entities }: { source: Source; changes: ChangeRow[]; onChange: (c: ChangeRow[]) => void; entities: EntityLite[] }) {
   const [added, setAdded] = React.useState<number | null>(null);
   const setRow = (i: number, patch: Partial<ChangeRow>) => onChange(changes.map((c, k) => (k === i ? { ...c, ...patch } : c)));
   const byLabel = (l: string) => SETTINGS.find((x) => x.label === l)!.key;
-  const free = (s: ChangeSetting, others: ChangeRow[]) => actionsFor(s, others.filter((o) => o.setting));
+  const free = (s: ChangeSetting, others: ChangeRow[]) => actionsFor(s, others.filter((o) => o.setting), source);
   /* THE ADD SHOWS while some setting can still take a row. */
   const canAdd = changes.some((c) => c.setting) && changes.every((c) => c.setting) && SETTINGS.some((s) => free(s.key, changes).length > 0);
 
@@ -1678,8 +1699,8 @@ function ChangeSection({ changes, onChange, entities }: { changes: ChangeRow[]; 
         <tbody>
           {changes.map((c, i) => {
             const others = changes.filter((_, k) => k !== i);
-            const kind = valueKind(c.setting, c.action);
-            const own = c.setting && c.setting !== "base" ? entities.filter((e) => e.setting === ENTITY_SETTING[c.setting as Exclude<ChangeSetting, "base">]) : [];
+            const kind = valueKind(c.setting);
+            const own = c.setting && c.setting !== "base" && c.setting !== "margin" ? entities.filter((e) => e.setting === ENTITY_SETTING[c.setting as Exclude<ChangeSetting, "base" | "margin">]) : [];
             /* A MARKET IS SET TO ONE MARKET, OR TO NEAREST MARKET — first. */
             const choices = c.setting === "market" ? [{ id: NEAREST_ID, setting: "market", name: NEAREST_MARKET }, ...own] : own;
             /* AN ITEM IS ADDED OR REMOVED, NOT BOTH. */
@@ -1742,7 +1763,7 @@ function ChangeSection({ changes, onChange, entities }: { changes: ChangeRow[]; 
                       aria-label={`Value, change ${i + 1}`}
                       onChange={(name) => setRow(i, { entityIds: [idOf(name)] })}
                     />
-                  ) : kind === "entities" ? (
+                  ) : kind === "entities" && c.action !== "passThrough" ? (
                     <TableCellMultiSelect
                       values={c.entityIds.map(nameOf)}
                       options={offered.map((e) => e.name)}
@@ -1757,9 +1778,9 @@ function ChangeSection({ changes, onChange, entities }: { changes: ChangeRow[]; 
                       numeric
                       value={c.amount}
                       disabled={kind === "none"}
-                      placeholder={kind === "none" ? "" : c.action === "adjustPercent" ? "0.0" : "0.0000"}
+                      placeholder={kind === "none" ? "" : c.action === "passThrough" ? "0" : c.action === "adjustPercent" ? "0.0" : "0.0000"}
                       aria-label={`Value, change ${i + 1}`}
-                      onChange={(v) => setRow(i, { amount: v })}
+                      onChange={(v) => setRow(i, { amount: c.action === "passThrough" ? cleanPercent(v) : v })}
                     />
                   )}
                 </td>
@@ -1799,6 +1820,7 @@ const VERB: Record<ChangeRow["action"], string> = {
   add: "Add",
   remove: "Remove",
   replace: "Replace all with",
+  passThrough: "Pass-through",
 };
 
 /** WHAT CHANGES — each setting a heading of its own (Yash, 2026-11-18), then
@@ -1838,7 +1860,7 @@ function Settings({ changes, ents }: { changes: ChangeRow[]; ents: EntityMap }) 
                     <span className="min-w-0 truncate text-foreground">
                       {c.setting === "freight"
                         ? c.entityIds[0] === NO_FREIGHT ? "No freight" : (freightById(c.entityIds[0])?.name ?? "—")
-                        : c.setting === "rateType" || c.setting === "market"
+                        : c.setting === "rateType" || c.setting === "market" || c.action === "passThrough"
                         ? changeValue(c, ents) || "—"
                         : c.action === "adjustPercent"
                           ? `${Number(c.amount) >= 0 ? "+" : ""}${Number(c.amount)}%`
@@ -2769,9 +2791,9 @@ function Breakdown({ row, ents, lines, priceAfter }: { row: ConfigRow; ents: Ent
   const now: [string, string][] = [
     ["Rate type", row.configured ? ents.get(row.rateType)?.name ?? "—" : "Not set"],
     ["Base price", row.configured ? money(row.base) : "Not set"],
-    ["Margin", row.configured ? money((dynMargin(row) ?? 0) + readSetting(row, "margin", ents).value) : "Not set"],
-    ["Fees", row.configured ? money(readSetting(row, "fee", ents).value) : "—"],
-    ["Taxes", row.configured ? money(readSetting(row, "tax", ents).value) : "—"],
+    ["Margin", row.configured ? money(readSetting(row, "margin", ents).value) : "Not set"],
+    ["Fees", !row.configured ? "—" : passes(row, "fee") ? passText(row.passThrough!.fee) : money(readSetting(row, "fee", ents).value)],
+    ["Taxes", !row.configured ? "—" : passes(row, "tax") ? passText(row.passThrough!.tax) : money(readSetting(row, "tax", ents).value)],
     ["Adders", row.configured ? money(readSetting(row, "adder", ents).value) : "—"],
   ];
   const after = new Map(lines.map((l) => [l.label, l.after]));

@@ -1,6 +1,6 @@
 import * as React from "react";
 import { toast } from "sonner";
-import { Bell, CheckCheck, Copy, Eye, FileText, History, Mail, MoreHorizontal, PauseCircle, Pencil, Power, RotateCw, Send as SendIcon, Trash2, Users } from "lucide-react";
+import { Bell, CheckCheck, Copy, Eye, FileText, Fuel, History, Mail, MoreHorizontal, PauseCircle, Pencil, Power, RotateCw, Send as SendIcon, Trash2, Users } from "lucide-react";
 import { AlertBanner, type BannerAlert } from "@/components/ui/alert-banner";
 import { Button } from "@/components/ui/button";
 import { Combobox } from "@/components/ui/combobox";
@@ -20,12 +20,15 @@ import { TokenMultiSelect } from "../TokenMultiSelect";
 import { NOW, fmtWhen, plural } from "./changeLog";
 import { useChangeLog } from "./changeLogStore";
 import { fitColumns } from "./fitColumns";
+import { CountList, countText } from "./CountList";
 import type { GroupDim } from "@/components/tables-layout";
 import { goPricing } from "./pricingNav";
 import { EmailSheet, EmailStatusPill, SendNowDialog, SendSheet, retry } from "./NoticeParts";
 import { NoticeRuleSheet } from "./NoticeRuleSheet";
 import { NoticeTemplateSheet } from "./NoticeTemplateSheet";
-import { CURRENT_USER, CUSTOMERS, PRODUCTS, customerOf, shiptoOf, shiptosOfCustomer } from "./seed";
+import { QuantityTemplateSheet } from "./NoticeQuantitySheet";
+import { galOf, type QuantityTemplate } from "./noticeQuantity";
+import { CURRENT_USER, CUSTOMERS, PRODUCTS, categoryOf, customerOf, shiptoOf, shiptosOfCustomer } from "./seed";
 import {
   EMAIL_STATUS_LABEL,
   MODE_LABEL,
@@ -212,7 +215,7 @@ export function NoticesDashboardScreen() {
 
 // ----------------------------------------------------------- notice rules --
 
-type RKey = "rule" | "customers" | "shiptos" | "products" | "sends" | "recipients" | "next" | "template" | "status" | "actions";
+type RKey = "rule" | "customers" | "shiptos" | "products" | "sends" | "recipients" | "next" | "quantity" | "template" | "status" | "actions";
 const RULE_COLUMNS: ListColumn<RKey>[] = [
   { key: "rule", label: "Notice rule", width: 240, sortable: true },
   { key: "customers", label: "Customers", width: 200, sortable: true },
@@ -221,7 +224,8 @@ const RULE_COLUMNS: ListColumn<RKey>[] = [
   { key: "sends", label: "Sends", width: 170, sortable: true },
   { key: "recipients", label: "Recipients", width: 130, sortable: true },
   { key: "next", label: "Next send", width: 170, sortable: true },
-  { key: "template", label: "Template", width: 160, sortable: true },
+  { key: "quantity", label: "Quantity template", width: 170, sortable: true },
+  { key: "template", label: "Email template", width: 160, sortable: true },
   { key: "status", label: "Status", width: 110, sortable: true },
   { key: "actions", label: "", width: 44 },
 ];
@@ -271,6 +275,8 @@ export function NoticeRulesScreen() {
       }
       case "template":
         return templateOf(r.templateId).name;
+      case "quantity":
+        return (r.quantityTemplateId && n.quantityTemplates.find((t) => t.id === r.quantityTemplateId)?.name) || `Custom · ${galOf(r.quantity.gallons)}`;
       case "status":
         return r.active ? "Active" : "Inactive";
       default:
@@ -281,7 +287,7 @@ export function NoticeRulesScreen() {
      its days, not the whole schedule on one line (that made it far too wide). */
   const linesOf = (r: NoticeRule, k: RKey) =>
     k === "sends" ? [slotTimes(r.schedule[0]), [daysLabel(r.schedule[0].days), r.schedule.length > 1 && `+${r.schedule.length - 1}`].filter(Boolean).join(" ")] : [text(r, k)];
-  const columns = React.useMemo(() => fitColumns(RULE_COLUMNS, n.rules, linesOf, ["status"]), [n.rules, stats]); // eslint-disable-line react-hooks/exhaustive-deps
+  const columns = React.useMemo(() => fitColumns(RULE_COLUMNS, n.rules, linesOf, ["status"]), [n.rules, n.quantityTemplates, stats]); // eslint-disable-line react-hooks/exhaustive-deps
   const facets: ListFacet[] = (["status", "recipients", "template"] as const).map((key) => ({
     key,
     label: RULE_COLUMNS.find((c) => c.key === key)!.label,
@@ -375,7 +381,7 @@ export function NoticeRulesScreen() {
         facets={facets}
         facetValues={(r, f) => [f === "recipients" ? (missing(r) ? "Missing" : "All set") : text(r, f as RKey)]}
         groupDims={[
-          { key: "template", label: "Template", hides: "template", valuesOf: (r: NoticeRule) => [text(r, "template")] },
+          { key: "template", label: "Email template", hides: "template", valuesOf: (r: NoticeRule) => [text(r, "template")] },
           { key: "status", label: "Status", hides: "status", valuesOf: (r: NoticeRule) => [text(r, "status")] },
           { key: "recipients", label: "Recipients", valuesOf: (r: NoticeRule) => [missing(r) ? "Missing" : "All set"] },
         ]}
@@ -418,7 +424,7 @@ function impactEmails(r: NoticeRule, ctx: ReturnType<typeof useCtx>, n: ReturnTy
 
 // -------------------------------------------------------------- templates --
 
-type TKey = "template" | "margin" | "fee" | "tax" | "freight" | "adders" | "quantity" | "decimals" | "used" | "updated" | "actions";
+type TKey = "template" | "margin" | "fee" | "tax" | "freight" | "adders" | "decimals" | "used" | "updated" | "actions";
 const TEMPLATE_COLUMNS: ListColumn<TKey>[] = [
   { key: "template", label: "Template", width: 200, sortable: true },
   { key: "margin", label: "Margin", width: 140, sortable: true },
@@ -426,7 +432,6 @@ const TEMPLATE_COLUMNS: ListColumn<TKey>[] = [
   { key: "tax", label: "Taxes", width: 140, sortable: true },
   { key: "freight", label: "Freight", width: 140, sortable: true },
   { key: "adders", label: "Adders", width: 140, sortable: true },
-  { key: "quantity", label: "Quantity", width: 90, sortable: true },
   { key: "decimals", label: "Decimals", width: 110, sortable: true },
   { key: "used", label: "Used by", width: 100, sortable: true },
   { key: "updated", label: "Updated", width: 190, sortable: true },
@@ -438,8 +443,8 @@ export function NoticeTemplatesScreen() {
   const [open, setOpen] = React.useState<{ id: string | null } | null>(null);
   const part = (t: NoticeTemplate, p: "margin" | "fee" | "tax" | "freight" | "adders") => {
     const m = t.parts[p];
-    if (m === "separate" && p === "fee") return t.feeColumns === "each" ? "Column per fee" : "One column";
-    if (m === "separate" && p === "tax") return t.taxColumns === "each" ? "Column per tax" : "One column";
+    if (m === "separate" && p === "fee") return t.feeColumns === "each" ? "Show individually" : "Show total";
+    if (m === "separate" && p === "tax") return t.taxColumns === "each" ? "Show individually" : "Show total";
     return MODE_LABEL[m];
   };
   const text = (t: NoticeTemplate, key: TKey): string => {
@@ -452,8 +457,6 @@ export function NoticeTemplatesScreen() {
       case "freight":
       case "adders":
         return part(t, key);
-      case "quantity":
-        return `${t.quantity} gal`;
       case "decimals":
         return t.decimals === null ? `Tenant (${TENANT_DECIMALS})` : String(t.decimals);
       case "used":
@@ -482,7 +485,7 @@ export function NoticeTemplatesScreen() {
               </span>
             );
           const v = text(t, key);
-          return v === "Don't show" || v === "Include in price" ? <span className="text-muted-foreground">{v}</span> : v;
+          return v === MODE_LABEL.hide || v === MODE_LABEL.include ? <span className="text-muted-foreground">{v}</span> : v;
         }}
         rowMenu={(t) => (
           <DropdownMenu>
@@ -498,16 +501,105 @@ export function NoticeTemplatesScreen() {
         facets={[]}
         facetValues={() => []}
         storageKey="pricing-notice-templates"
-        noun="templates"
-        nounOne="template"
-        searchPlaceholder="Search templates…"
-        ctaLabel="Create template"
+        noun="email templates"
+        nounOne="email template"
+        searchPlaceholder="Search email templates…"
+        ctaLabel="Create email template"
         onCreate={() => setOpen({ id: null })}
         onOpen={(t) => setOpen({ id: t.id })}
         openLabel={(t) => `Open ${t.name}`}
         emptyIcon={<FileText />}
       />
       {open && <NoticeTemplateSheet key={open.id ?? "new"} id={open.id} onClose={() => setOpen(null)} />}
+    </>
+  );
+}
+
+// ----------------------------------------------------- quantity templates --
+
+type QKey = "template" | "products" | "quantity" | "terminal" | "used" | "updated" | "actions";
+const QUANTITY_COLUMNS: ListColumn<QKey>[] = [
+  { key: "template", label: "Template", width: 200, sortable: true },
+  { key: "products", label: "Product categories", width: 180, sortable: true },
+  { key: "quantity", label: "Quantity", width: 170, sortable: true },
+  { key: "terminal", label: "Benchmark terminal", width: 200, sortable: true },
+  { key: "used", label: "Used by", width: 100, sortable: true },
+  { key: "updated", label: "Updated", width: 190, sortable: true },
+  { key: "actions", label: "", width: 44 },
+];
+
+/** QUANTITY TEMPLATES (Yash, 2026-12-23) — the load a notice prices, by
+ *  product category: gallons and benchmark terminal. */
+export function QuantityTemplatesScreen() {
+  const n = useNotices();
+  const [open, setOpen] = React.useState<{ id: string | null } | null>(null);
+  const cats = (t: QuantityTemplate) => [...new Set(t.rows.map((r) => categoryOf(r.categoryId).name))];
+  const terminals = (t: QuantityTemplate) => [...new Set(t.rows.map((r) => r.terminal).filter(Boolean))];
+  const text = (t: QuantityTemplate, key: QKey): string => {
+    switch (key) {
+      case "template":
+        return t.name;
+      case "products":
+        return countText(cats(t), "category", "categories");
+      case "quantity": {
+        const g = t.rows.map((r) => r.gallons);
+        const [lo, hi] = [Math.min(...g), Math.max(...g)];
+        return lo === hi ? galOf(lo) : `${lo.toLocaleString()} – ${galOf(hi)}`;
+      }
+      case "terminal":
+        return countText(terminals(t), "terminal");
+      case "used":
+        return plural(n.rules.filter((r) => r.quantityTemplateId === t.id).length, "rule");
+      case "updated":
+        return `${fmtWhen(t.editedAt)} · ${t.editedBy}`;
+      default:
+        return "";
+    }
+  };
+  const columns = React.useMemo(() => fitColumns(QUANTITY_COLUMNS, n.quantityTemplates, (t, k) => [text(t, k)], []), [n.quantityTemplates, n.rules]); // eslint-disable-line react-hooks/exhaustive-deps
+  return (
+    <>
+      <StandardList<QuantityTemplate, QKey>
+        rows={n.quantityTemplates}
+        columns={columns}
+        rowId={(t) => t.id}
+        text={text}
+        sortValue={(t, key) => (key === "updated" ? t.editedAt : key === "quantity" ? Math.min(...t.rows.map((r) => r.gallons)) : undefined)}
+        renderCell={(t, key) =>
+          key === "template" ? (
+            <span className="truncate font-medium">{t.name}</span>
+          ) : key === "products" ? (
+            <CountList items={cats(t)} one="category" many="categories" title="Product categories" />
+          ) : key === "terminal" ? (
+            <CountList items={terminals(t)} one="terminal" title="Benchmark terminals" />
+          ) : (
+            text(t, key)
+          )
+        }
+        rowMenu={(t) => (
+          <DropdownMenu>
+            {menuButton(t.name)}
+            <DropdownMenuContent align="end" className="w-44">
+              <DropdownMenuItem onSelect={() => setOpen({ id: t.id })}>
+                <Pencil />
+                Edit
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+        )}
+        facets={[]}
+        facetValues={() => []}
+        storageKey="pricing-notice-quantity-templates"
+        noun="quantity templates"
+        nounOne="quantity template"
+        searchPlaceholder="Search quantity templates…"
+        ctaLabel="Create quantity template"
+        onCreate={() => setOpen({ id: null })}
+        onOpen={(t) => setOpen({ id: t.id })}
+        openLabel={(t) => `Open ${t.name}`}
+        emptyIcon={<Fuel />}
+      />
+      {open && <QuantityTemplateSheet key={open.id ?? "new"} id={open.id} onClose={() => setOpen(null)} />}
     </>
   );
 }
@@ -749,6 +841,12 @@ export function NoticeHoldsScreen() {
   const name = (id: string) => log.entityMap.get(id)?.name ?? id;
   const scopeText = (h: Hold) =>
     [h.rateTypes.length ? h.rateTypes.map(name).join(", ") : "All rate types", h.markets.length ? h.markets.map(name).join(", ") : "All markets", h.products.length ? h.products.map((p) => PRODUCTS.find((x) => x.id === p)?.name ?? p).join(", ") : "All products"].join(" · ");
+  /* Each part prints its name, or its count when it is several. */
+  const holdParts = (h: Hold) => [
+    { names: h.rateTypes.map(name), one: "rate type", none: "All rate types" },
+    { names: h.markets.map(name), one: "market", none: "All markets" },
+    { names: h.products.map((p) => PRODUCTS.find((x) => x.id === p)?.name ?? p), one: "product", none: "All products" },
+  ];
   const shiptosOf = (h: Hold) => new Set(ctx.rows.filter((r) => r.configured && holdMatches({ ...h, status: "active" }, r)).map((r) => r.shiptoId)).size;
   const text = (h: Hold, key: HKey): string => {
     switch (key) {
@@ -780,7 +878,7 @@ export function NoticeHoldsScreen() {
       { emails: 0, shiptos: 0, prices: 0, held: 0, skipped: 0, noRecipient: 0, changed: 0, lastAt: null }
     );
   };
-  const columns = React.useMemo(() => fitColumns(HOLD_COLUMNS, n.holds, (h, k) => [text(h, k)], ["status"]), [n.holds, sent]); // eslint-disable-line react-hooks/exhaustive-deps
+  const columns = React.useMemo(() => fitColumns(HOLD_COLUMNS, n.holds, (h, k) => [k === "hold" ? holdParts(h).map((p) => countText(p.names, p.one, undefined, p.none)).join(" · ") : text(h, k)], ["status"]), [n.holds, sent]); // eslint-disable-line react-hooks/exhaustive-deps
   return (
     <>
       <StandardList<Hold, HKey>
@@ -791,6 +889,17 @@ export function NoticeHoldsScreen() {
         sortValue={(h, key) => (key === "added" ? h.addedAt : key === "shiptos" ? shiptosOf(h) : key === "held" ? heldToday(sent, h.id) : undefined)}
         renderCell={(h, key) => {
           if (key === "status") return <Pill kind={h.status === "active" ? "caution" : h.status === "approved" ? "success" : "neutral"}>{HOLD_STATUS[h.status]}</Pill>;
+          if (key === "hold")
+            return (
+              <span className="block truncate">
+                {holdParts(h).map((p, i) => (
+                  <React.Fragment key={p.one}>
+                    {i > 0 && " · "}
+                    <CountList one={p.one} none={p.none} title={`Held ${p.one}s`} items={p.names} />
+                  </React.Fragment>
+                ))}
+              </span>
+            );
           const t = text(h, key);
           return <span className="block truncate" title={t}>{t}</span>;
         }}
@@ -962,7 +1071,7 @@ export function SentNoticesScreen() {
         return "";
     }
   };
-  const columns = React.useMemo(() => fitColumns(SENT_COLUMNS, emails.slice(0, 50), (r, k) => [text(r, k)], ["status"]), [emails]); // eslint-disable-line react-hooks/exhaustive-deps
+  const columns = React.useMemo(() => fitColumns(SENT_COLUMNS, emails.slice(0, 50), (r, k) => [k === "to" ? countText(r.e.to, "recipient") : text(r, k)], ["status"]), [emails]); // eslint-disable-line react-hooks/exhaustive-deps
   const facets: ListFacet[] = [
     { key: "day", label: "Day", options: [...new Set(emails.map((r) => dayOf(r.e.at)))] },
     { key: "customer", label: "Customer", options: [...new Set(emails.map((r) => text(r, "customer")))].sort() },
@@ -981,6 +1090,7 @@ export function SentNoticesScreen() {
         sortValue={(r, key) => (key === "sent" ? r.e.at : undefined)}
         renderCell={(r, key) => {
           if (key === "status") return <EmailStatusPill status={r.e.status} />;
+          if (key === "to" && r.e.to.length > 1) return <CountList one="recipient" title="Recipients" items={r.e.to} />;
           const t = text(r, key);
           return t === "—" ? dash : <span className="block truncate" title={t}>{t}</span>;
         }}

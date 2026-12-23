@@ -34,7 +34,7 @@ import {
   TableRequiredLabel,
   TableRowRemove,
 } from "@/components/form-layout/table-cells";
-import { HangingAdd } from "../HangingAdd";
+import { HangingPick, addPicked } from "./HangingPick";
 import { SelectionTabsMultiSelect } from "./SelectionTabsMultiSelect";
 import type { ListColumn } from "../ListTable";
 import type { ListFacet } from "../ListFilters";
@@ -48,7 +48,7 @@ import { HistorySheet, type HistoryItem } from "./HistorySheet";
 import { exemptCustomersOf, reasonText, useExemptions } from "./exemptions";
 import { CertCell, ExemptionSheet } from "./TaxExemptions";
 import { TaxHolidaysSection } from "./TaxHolidays";
-import { adoptDrafts, applyCut, countsOf, cutBy, dropDrafts, fmtUntil, holidayAuditOf, newDraftTaxId, useHolidays } from "./holidays";
+import { adoptDrafts, applyCut, countsOf, cutBy, dropDrafts, fmtUntil, holidayAuditOf, newDraftTaxId, reliefText, useHolidays } from "./holidays";
 import { fitColumns } from "./fitColumns";
 import {
   ALL_STATES,
@@ -392,7 +392,7 @@ function TaxSheet({ id, from, onClose }: { id: string | null; from?: string; onC
         creating ? undefined : (
           <span className="flex items-center gap-1.5">
             {d.active ? <Pill kind="success">Active</Pill> : <Pill>Deactivated</Pill>}
-            {located && hc?.current && <Pill kind="caution">{`On holiday · until ${fmtUntil(hc.current.end)}`}</Pill>}
+            {located && hc?.current && <Pill kind="caution">{["On holiday", hc.current.relief.mode !== "suspend" && reliefText(hc.current.relief, d), fmtUntil(hc.current.end)].filter(Boolean).join(" · ")}</Pill>}
             <DraftStatusChip tone="neutral" label="Draft" saveState={saveState} showStatus={false} />
           </span>
         )
@@ -623,7 +623,6 @@ function JurisdictionSection({ d, patch }: { d: Tax; patch: Patch }) {
   const rows = d.jurisdiction.length ? d.jurisdiction : [{ state: ALL_STATES, counties: [] }];
   const setRow = (i: number, p: Partial<JurisdictionRow>) => patch({ jurisdiction: rows.map((j, k) => (k === i ? { ...j, ...p } : j)) });
   const everywhere = rows.some((j) => j.state === ALL_STATES);
-  const [added, setAdded] = React.useState<number | null>(null);
   /* All states is the whole list — picked, it stands alone. */
   const pick = (i: number, codes: string[]) => {
     if (codes.includes(ALL_STATES)) return patch({ jurisdiction: [{ state: ALL_STATES, counties: [] }] });
@@ -636,13 +635,13 @@ function JurisdictionSection({ d, patch }: { d: Tax; patch: Patch }) {
       id="tax-jurisdiction"
       flush
       hanging={
-        <HangingAdd
+        <HangingPick
           label="Add state"
+          unitLabel="state"
           disabled={everywhere}
-          onClick={() => {
-            setAdded(rows.length);
-            patch({ jurisdiction: [...rows, { state: "", counties: [] }] });
-          }}
+          options={STATE_CODES.map((c) => STATE_NAME[c])}
+          taken={rows.filter((x) => x.state).map((x) => stateLabel(x.state))}
+          onPick={(names) => patch({ jurisdiction: addPicked(rows, (x) => !x.state, names.map((n) => ({ state: stateCode(n), counties: [] }))) })}
         />
       }
     >
@@ -677,7 +676,6 @@ function JurisdictionSection({ d, patch }: { d: Tax; patch: Patch }) {
                     allOption={ALL_ST}
                     placeholder="Select state"
                     unitLabel="state"
-                    autoFocus={i === added}
                     aria-label={`State, row ${i + 1}`}
                     onChange={(v) => {
                       const codes = v.map(stateCode).filter((c) => c && !taken.includes(c));
@@ -719,7 +717,6 @@ function ShiptoSection({ d, patch }: { d: Tax; patch: Patch }) {
   const tenant = useTenant();
   const customers = CUSTOMERS.filter((c) => customerIn(c.id, tenant));
   const setRow = (i: number, p: Partial<ShiptoScopeRow>) => patch({ shiptos: d.shiptos.map((s, k) => (k === i ? { ...s, ...p } : s)) });
-  const [added, setAdded] = React.useState<number | null>(null);
   const ex = d.shiptoMode === "exclude";
   return (
     <SheetSection
@@ -728,12 +725,17 @@ function ShiptoSection({ d, patch }: { d: Tax; patch: Patch }) {
       flush
       action={<ModeChoice id="tax-ship-mode" value={d.shiptoMode} onChange={(shiptoMode) => patch({ shiptoMode })} />}
       hanging={
-        <HangingAdd
+        <HangingPick
           label="Add customer"
-          onClick={() => {
-            setAdded(d.shiptos.length);
-            patch({ shiptos: [...d.shiptos, { customer: "", shiptos: [] }] });
-          }}
+          unitLabel="customer"
+          options={customers.map((c) => c.name)}
+          taken={d.shiptos.filter((s) => s.customer).map((s) => cname(s.customer))}
+          onPick={(names) =>
+            patch({
+              /* An "All customers" row nobody narrowed gives way to the ones picked. */
+              shiptos: addPicked(d.shiptos, (s) => !s.customer && !s.shiptos.length, names.map((n) => ({ customer: customers.find((c) => c.name === n)!.id, shiptos: [] }))),
+            })
+          }
         />
       }
     >
@@ -758,7 +760,6 @@ function ShiptoSection({ d, patch }: { d: Tax; patch: Patch }) {
                 <td className="relative p-0">
                   {/* ONE VALUE — a row is one customer (or all); its ship-tos narrow it. */}
                   <TableCellSelect
-                    autoFocus={i === added}
                     value={s.customer ? cname(s.customer) : ALL_C}
                     options={[ALL_C, ...customers.map((c) => c.name)]}
                     aria-label={`Customer, row ${i + 1}`}
@@ -794,7 +795,6 @@ function ShiptoSection({ d, patch }: { d: Tax; patch: Patch }) {
 
 function ProductSection({ d, patch, includeOnly }: { d: Tax; patch: Patch; includeOnly?: boolean }) {
   const setRow = (i: number, p: Partial<ProductScopeRow>) => patch({ products: d.products.map((s, k) => (k === i ? { ...s, ...p } : s)) });
-  const [added, setAdded] = React.useState<number | null>(null);
   const catName = (id: string) => (id ? CATEGORIES.find((c) => c.id === id)!.name : ALL_G);
   const ex = !includeOnly && d.productMode === "exclude";
   return (
@@ -811,12 +811,14 @@ function ProductSection({ d, patch, includeOnly }: { d: Tax; patch: Patch; inclu
         ) : undefined
       }
       hanging={
-        <HangingAdd
+        <HangingPick
           label="Add category"
-          onClick={() => {
-            setAdded(d.products.length);
-            patch({ products: [...d.products, { category: "", products: [] }] });
-          }}
+          unitLabel="category"
+          options={CATEGORIES.map((c) => c.name)}
+          taken={CATEGORIES.filter((c) => d.products.some((p) => p.category === c.id)).map((c) => c.name)}
+          onPick={(names) =>
+            patch({ products: addPicked(d.products, (p) => !p.category && !p.products.length, names.map((n) => ({ category: CATEGORIES.find((c) => c.name === n)!.id, products: [] }))) })
+          }
         />
       }
     >
@@ -846,7 +848,6 @@ function ProductSection({ d, patch, includeOnly }: { d: Tax; patch: Patch; inclu
                     /* MULTI-PICK IS A CHECKBOX LIST (Yash, 2026-12-10) — the list with
                        its tabs; a category another row holds is not offered. */
                     <SelectionTabsMultiSelect
-                      autoFocus={i === added}
                       values={p.category ? [catName(p.category)] : []}
                       options={CATEGORIES.filter((c) => !d.products.some((x, k) => k !== i && x.category === c.id)).map((c) => c.name)}
                       placeholder="Select category"
@@ -862,7 +863,6 @@ function ProductSection({ d, patch, includeOnly }: { d: Tax; patch: Patch; inclu
                   ) : (
                     /* ONE VALUE — an included row is one category (or all); its products are picked beside it. */
                     <TableCellSelect
-                      autoFocus={i === added}
                       value={catName(p.category)}
                       placeholder="Select category"
                       options={[ALL_G, ...CATEGORIES.map((c) => c.name)]}
@@ -988,20 +988,18 @@ function ComponentSection({ d, patch, taxes }: { d: Tax; patch: Patch; taxes: Ta
   const others = taxes.filter((t) => t.id !== d.id && t.active);
   const tname = (id: string) => taxes.find((t) => t.id === id)?.name ?? id;
   const used = d.components.map((c) => c.component);
-  const [added, setAdded] = React.useState<number | null>(null);
   return (
     <SheetSection
       title="Taxable components"
       id="tax-components"
       flush
       hanging={
-        <HangingAdd
+        <HangingPick
           label="Add component"
-          disabled={d.components.length >= own.length}
-          onClick={() => {
-            setAdded(d.components.length);
-            patch({ components: [...d.components, { component: "", taxes: [] }] });
-          }}
+          unitLabel="component"
+          options={(excise && d.components.length ? own.slice(1) : own).map((o) => COMPONENT_LABEL[o])}
+          taken={own.filter((o) => used.includes(o)).map((o) => COMPONENT_LABEL[o])}
+          onPick={(names) => patch({ components: addPicked(d.components, (c) => !c.component, names.map((l) => ({ component: own.find((o) => COMPONENT_LABEL[o] === l)!, taxes: [] }))) })}
         />
       }
     >
@@ -1026,7 +1024,6 @@ function ComponentSection({ d, patch, taxes }: { d: Tax; patch: Patch; taxes: Ta
               <td className="relative p-0">
                 {/* ONE VALUE — a row is one component; what it takes sits beside it. */}
                 <TableCellSelect
-                  autoFocus={i === added}
                   value={c.component ? COMPONENT_LABEL[c.component] : ""}
                   placeholder="Select component"
                   options={ownOf(i).filter((o) => o === c.component || !used.includes(o)).map((o) => COMPONENT_LABEL[o])}
@@ -1046,7 +1043,7 @@ function ComponentSection({ d, patch, taxes }: { d: Tax; patch: Patch; taxes: Ta
                   />
                 ) : c.component ? (
                   <span className="flex h-11 items-center px-3 text-sm text-muted-foreground">
-                    {c.component === "fees" ? "All applicable fees" : c.component === "margin" ? "All applicable margins" : "Not applicable"}
+                    {c.component === "fees" ? "All applicable fees" : "Not applicable"}
                   </span>
                 ) : (
                   /* ONE VALUE — waits for its component; Other taxes opens it. */

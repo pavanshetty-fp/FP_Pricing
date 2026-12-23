@@ -1,5 +1,6 @@
 import * as React from "react";
 import { Check, Loader2, X } from "lucide-react";
+import { Dialog as SheetPrimitive } from "radix-ui";
 import { StatusChip, type StatusTone } from "@/components/ui/status-chip";
 import type { PillColor } from "@/components/ui/pill";
 import { cn } from "@/lib/utils";
@@ -16,6 +17,7 @@ import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { SheetField } from "@/components/side-sheet/parts";
 import { SteppedFormBody } from "@/components/side-sheet/form-steps";
 import { FormStepsContext } from "@/components/side-sheet/form-steps-context";
+import { PageBreadcrumb, PageHostContext, usePageEntry, usePageExit, usePageStack, wordsOf } from "./pageStack";
 import { PendingStrip, attend, type PendingItem } from "./PendingStrip";
 
 /**
@@ -536,7 +538,16 @@ export function RecordSheet({
   /* FULL WIDTH WHILE THE STEP COLUMN SHOWS (Pavan, 2026-10-05). */
   const docked = React.useContext(DockedSheet) && level === 1;
   const chosen = useSheetPresentation();
-  const presentation: SheetPresentation = docked || level === 2 ? "sheet" : (presentationProp ?? chosen);
+  const { host, trail } = React.useContext(PageHostContext);
+  const wanted = presentationProp ?? chosen;
+  /* A PAGE IN THE CONTENT AREA (Yash, 2026-12-22, approved by Pavan) — on
+     Full page, records and forms at both levels; where the app gives no
+     content area, a first-level sheet keeps the overlay. */
+  const page = !docked && wanted === "full" && host !== null;
+  const presentation: SheetPresentation = page ? "full" : docked || level === 2 ? "sheet" : wanted;
+  const titleRef = React.useRef<HTMLSpanElement>(null);
+  const at = usePageEntry(page && open, level, titleRef, () => onOpenChange(false));
+  const covered = usePageStack().length - 1 > at;
   const fills = size === "full" || navShown || presentation === "full";
   const parentWidth = React.useContext(ParentSheetWidth);
   const own =
@@ -561,11 +572,12 @@ export function RecordSheet({
     footerBanner ??
     (saysWhy && pendingRaised ? <PendingStrip tone="caution" pending={pending} /> : undefined);
   const Root = docked ? DockedRoot : Sheet;
-  const Content = docked ? DockedContent : SheetContent;
+  const Content = docked ? DockedContent : page ? PageContent : SheetContent;
   const Title = docked ? DockedTitle : SheetTitle;
   return (
-    <Root open={open} onOpenChange={onOpenChange}>
+    <Root open={open} onOpenChange={onOpenChange} {...(page && { modal: false })}>
       <Content
+        {...(page && { inert: at >= 0 && covered })}
         side="right"
         showCloseButton={false}
         /* THE GAP IS A VARIABLE, so one set of classes serves both levels. A
@@ -588,7 +600,10 @@ export function RecordSheet({
                   "--fp-page-col": `clamp(756px, calc(${size === "full" ? PAGE_MAX : width}px * var(--fp-scale, 1)), ${PAGE_MAX}px)`,
                   /* Full page pads the column in; the modal IS the column
                      (its width follows the content, Pavan 2026-11-13). */
-                  ...(presentation === "full"
+                  /* IN THE CONTENT AREA THERE IS NO COLUMN (Yash, 2026-12-22):
+                     the data keeps the title's 16px, the cards their width,
+                     and the form takes all that is left. */
+                  ...(presentation === "full" && !page
                     ? { "--fp-page-pad": "max(1rem, calc((100% - var(--fp-page-col)) / 2 + 1rem))" }
                     : {}),
                 }
@@ -608,7 +623,7 @@ export function RecordSheet({
           presentation === "modal" &&
             "inset-auto top-1/2 left-1/2 right-auto w-[min(var(--fp-page-col),calc(100vw-120px))] sm:max-w-[min(var(--fp-page-col),calc(100vw-120px))] h-[calc(100dvh-48px)] -translate-x-1/2 -translate-y-1/2 overflow-hidden rounded-lg border data-[state=open]:fade-in-0 data-[state=open]:zoom-in-95 data-[state=closed]:fade-out-0 data-[state=closed]:zoom-out-95 data-[state=open]:[--tw-enter-translate-x:0] data-[state=closed]:[--tw-exit-translate-x:0]",
           /* FULL PAGE — an overlay over the whole page, not a new tab. */
-          presentation === "full" &&
+          presentation === "full" && !page &&
             "inset-0 h-full w-full max-w-none border-l-0 sm:max-w-none data-[state=open]:fade-in-0 data-[state=closed]:fade-out-0 data-[state=open]:[--tw-enter-translate-x:0] data-[state=closed]:[--tw-exit-translate-x:0]"
         )}
       >
@@ -619,17 +634,34 @@ export function RecordSheet({
         <div
           className={cn(
             "flex justify-between gap-4 border-b",
-            docked ? "h-[53px] shrink-0 items-center border-fp-outline-1 px-4" : "items-start border-border py-4 fp-page-pad"
+            docked
+              ? "h-[53px] shrink-0 items-center border-fp-outline-1 px-4"
+              : page
+                ? /* THE TITLE STANDS WHERE THE LIST'S DOES (Yash, 2026-12-22) — the
+                     content layer's own inset, not the form's column. */
+                  "items-start border-border px-4 pt-2 pb-3"
+                : "items-start border-border py-4 fp-page-pad"
           )}
         >
           <div className={cn("flex min-w-0", docked ? "items-center gap-2.5" : "flex-col gap-1")}>
-            <div className="flex shrink-0 items-center gap-2.5">
-              <Title className={docked ? "text-sm font-normal" : "text-base"}>
-                {creating ? createTitle : editTitle}
-              </Title>
+            <div className={cn("flex items-center gap-2.5", page ? "min-w-0" : "shrink-0")}>
+              {page ? (
+                <PageBreadcrumb at={at}>
+                  <Title className="truncate text-base">
+                    <span ref={titleRef}>{creating ? createTitle : editTitle}</span>
+                  </Title>
+                </PageBreadcrumb>
+              ) : (
+                <Title className={docked ? "text-sm font-normal" : "text-base"}>
+                  {creating ? createTitle : editTitle}
+                </Title>
+              )}
               {headerAside}
             </div>
-            {docked ? headerSubtitle && <div className="min-w-0 truncate">{headerSubtitle}</div> : headerSubtitle}
+            {docked
+              ? headerSubtitle && <div className="min-w-0 truncate">{headerSubtitle}</div>
+              : /* The path already says the list's name. */
+                !(page && trail.some((c) => c.label === wordsOf(headerSubtitle))) && headerSubtitle}
           </div>
           <div className="flex shrink-0 items-center gap-1">
             {headerActions}
@@ -723,6 +755,39 @@ export function RecordSheet({
   );
 }
 
+/**
+ * A FULL PAGE'S BOX — the content layer, covered edge to edge. Not modal: the
+ * top bar and the menu work while it is open, so a press outside it is not a
+ * dismissal. It fades in where it stands; nothing travels across the screen.
+ */
+function PageContent({ className, inert, style, children }: React.ComponentProps<typeof SheetContent>) {
+  const { host } = React.useContext(PageHostContext);
+  const exit = usePageExit();
+  return (
+    <SheetPrimitive.Portal container={host}>
+      <SheetPrimitive.Content
+        ref={exit}
+        data-fp-page=""
+        aria-describedby={undefined}
+        onInteractOutside={(e) => e.preventDefault()}
+        /* Focus lands on the page, not on its first crumb. */
+        onOpenAutoFocus={(e) => {
+          e.preventDefault();
+          (e.currentTarget as HTMLElement).focus();
+        }}
+        inert={inert}
+        style={style}
+        className={cn(
+          className,
+          "absolute inset-0 z-50 flex h-full w-full max-w-none flex-col bg-popover outline-none sm:max-w-none ease-out data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:duration-[120ms] data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:duration-[80ms] motion-reduce:animate-none"
+        )}
+      >
+        {children}
+      </SheetPrimitive.Content>
+    </SheetPrimitive.Portal>
+  );
+}
+
 /* The docked stand-ins for Sheet, SheetContent and SheetTitle — same props,
    rendered in place. */
 function DockedRoot({ open, children }: { open?: boolean; onOpenChange?: (o: boolean) => void; children: React.ReactNode }) {
@@ -785,11 +850,11 @@ function WfLine({ className }: { className?: string }) {
 }
 
 /* THE RECORD'S PAGE, LO-FI — a title, a few fields, a rail of cards. */
-function WfRecord() {
+function WfRecord({ cardsLeft }: { cardsLeft?: boolean }) {
   return (
     <div className="flex h-full flex-col gap-1.5 p-2">
       <WfLine className="w-1/3 bg-muted-foreground/45" />
-      <div className="flex min-h-0 flex-1 gap-1.5">
+      <div className={cn("flex min-h-0 flex-1 gap-1.5", cardsLeft && "flex-row-reverse")}>
         <div className="flex flex-1 flex-col gap-1.5 pt-1">
           <WfLine className="w-3/4" />
           <WfLine className="w-1/2" />
@@ -848,8 +913,9 @@ function PresentationPreview({ value }: { value: SheetPresentation }) {
           </div>
         )}
         {value === "full" && (
-          <div className="fp-wf-full absolute inset-0 bg-popover px-6">
-            <WfRecord />
+          /* IN THE CONTENT AREA, THE MENU STAYS (Yash, 2026-12-22). */
+          <div className="fp-wf-full absolute inset-y-0 right-0 left-1/6 bg-popover px-3">
+            <WfRecord cardsLeft />
             {/* ITS WAY BACK — the close cross, top right (Pavan, 2026-11-13). */}
             <X className="absolute top-1.5 right-1.5 size-3 text-muted-foreground" />
           </div>

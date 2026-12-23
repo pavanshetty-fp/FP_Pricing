@@ -55,6 +55,7 @@ import {
   FIELD_LABEL,
   NOT_SET,
   IS_LIST,
+  marginText,
   type ChangeRecord,
   type Edit,
   type EntityMap,
@@ -677,7 +678,7 @@ function lineParts(l: ImpactLine, ents: EntityMap): LinePart[] {
   const nm = (id: string) => ents.get(id)?.name ?? id;
   const val = (id: string) => {
     const v = ents.get(id)?.value;
-    return typeof v === "number" && !ents.get(id)?.dynamic ? `${nm(id)}: ${money(v)}` : nm(id);
+    return typeof v === "number" ? `${nm(id)}: ${money(v)}` : nm(id);
   };
   if (l.beforeIds.length === 1 && l.afterIds.length === 1 && l.beforeIds[0] === l.afterIds[0] && l.before.includes(" · ")) {
     const [n, was] = l.before.split(" · ");
@@ -737,13 +738,10 @@ function BeforeAfter({ before, after }: { before: string; after: string }) {
 }
 
 function EditChange({ e, lines, ents }: { e: Edit; lines: ImpactLine[]; ents: EntityMap }) {
-  const name = (id: string) => {
-    const ent = ents.get(id);
-    return ent ? (ent.dynamic ? `${ent.name}/gal` : ent.name) : id;
-  };
+  const name = (id: string) => (e.setting === "margin" ? `${marginText(id)}/gal` : (ents.get(id)?.name ?? id));
   const withValue = (id: string) => {
     const v = ents.get(id)?.value;
-    return typeof v === "number" && !ents.get(id)?.dynamic ? `${name(id)}: ${money(v)}` : name(id);
+    return typeof v === "number" ? `${name(id)}: ${money(v)}` : name(id);
   };
   const mine = lines.filter((l) => l.setting === e.setting);
   const off = uniq(mine.flatMap((l) => l.beforeIds.filter((id) => !l.afterIds.includes(id))));

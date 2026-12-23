@@ -13,7 +13,11 @@ import {
   uniq,
   type ConfigRow,
   type EntityMap,
+  marginOf,
+  marginValue,
+  passes,
 } from "./changeLog";
+import { NO_PASS, passText } from "./PassThrough";
 import { marketViaOf, nearestMarketFor, useChangeLog } from "./changeLogStore";
 import { LEVEL_LABEL, shownLevel, assignFreight, freightById, standardFreightNames, isNoFreight, matchesFor, type Place } from "./freight";
 import { factsOf } from "./pricingConfig";
@@ -73,6 +77,8 @@ export function syncSource<D extends RuleDef>(d: D): D {
   return {
     ...d,
     source: next,
+    /* PASS-THROUGH IS 3PL ONLY — a first-party rule's row starts over. */
+    changes: next === "3pl" ? d.changes : d.changes.map((c) => (c.action === "passThrough" ? { ...blankChange(), setting: c.setting, action: "add" as const } : c)),
     groups: d.groups?.map((g) => g.map((c) => (c.field === "source" ? { ...c, values: [label(next)] } : c))),
   };
 }
@@ -120,13 +126,13 @@ export const isNearestRow = (r: ConfigRow) => {
   const run = state.via[r.id];
   return run ? run === "nearest" : marketViaOf(r.id)?.by === "system";
 };
-export type ChangeAction = "set" | "adjustAmount" | "adjustPercent" | "add" | "replace" | "remove";
+export type ChangeAction = "set" | "adjustAmount" | "adjustPercent" | "add" | "replace" | "remove" | "passThrough";
 
 export const SETTINGS: { key: ChangeSetting; label: string; actions: ChangeAction[] }[] = [
   { key: "rateType", label: "Rate type", actions: ["set"] },
   { key: "market", label: "Market", actions: ["set"] },
   { key: "base", label: "Base price", actions: ["set", "adjustAmount", "adjustPercent"] },
-  { key: "margin", label: "Margin", actions: ["set", "add", "replace", "remove"] },
+  { key: "margin", label: "Margin", actions: ["set", "adjustAmount"] },
   { key: "fee", label: "Fees", actions: ["add", "replace", "remove"] },
   { key: "tax", label: "Taxes", actions: ["add", "replace", "remove"] },
   { key: "adder", label: "Adders", actions: ["add", "replace", "remove"] },
@@ -150,31 +156,34 @@ export function actionLabel(s: ChangeSetting, a: ChangeAction) {
       return "Replace with";
     case "remove":
       return "Remove";
+    case "passThrough":
+      return "Pass-through (%)";
   }
 }
 
 /** THE ACTIONS A CHANGE MAY TAKE beside the other rows (Yash, 2026-11-18): a
- *  value — rate type, base price — is changed once; a list — margins, fees,
+ *  value — rate type, base price, margin — is changed once; a list — fees,
  *  taxes, adders — takes Add and Remove together, one row each, but Set or
- *  Replace says it all and stands alone. */
-export function actionsFor(s: ChangeSetting, others: ChangeRow[]): ChangeAction[] {
-  const all = SETTINGS.find((x) => x.key === s)!.actions;
+ *  Replace says it all and stands alone. A 3PL rule can pass the vendor's fees
+ *  or taxes through with a markup (Yash, 2026-12-22), which stands alone too. */
+export function actionsFor(s: ChangeSetting, others: ChangeRow[], source: Source = "first"): ChangeAction[] {
+  const own = SETTINGS.find((x) => x.key === s)!.actions;
+  const all: ChangeAction[] = source === "3pl" && (s === "fee" || s === "tax") ? [...own, "passThrough"] : own;
   /* FREIGHT STANDS ALONE — it is the ship-to's, written at the ship-to;
      a price change is written where the price lives. */
   if (others.some((o) => o.setting && (o.setting === "freight") !== (s === "freight"))) return [];
   const mine = others.filter((o) => o.setting === s);
   if (!mine.length) return all;
-  if (s === "rateType" || s === "market" || s === "base" || s === "freight") return [];
-  if (mine.some((o) => o.action === "set" || o.action === "replace")) return [];
+  if (s === "rateType" || s === "market" || s === "base" || s === "margin" || s === "freight") return [];
+  if (mine.some((o) => o.action === "set" || o.action === "replace" || o.action === "passThrough")) return [];
   return all.filter((a) => (a === "add" || a === "remove") && !mine.some((o) => o.action === a));
 }
 
-/** What the value cell takes for a setting and action. */
-export function valueKind(s: ChangeSetting | "", a: ChangeAction): "none" | "rateType" | "amount" | "entities" {
+/** What the value cell takes for a setting. */
+export function valueKind(s: ChangeSetting | ""): "none" | "rateType" | "amount" | "entities" {
   if (!s) return "none";
   if (s === "rateType" || s === "market" || s === "freight") return "rateType";
-  if (s === "base") return "amount";
-  if (s === "margin" && a === "set") return "amount";
+  if (s === "base" || s === "margin") return "amount";
   return "entities";
 }
 
@@ -188,8 +197,10 @@ export interface ChangeRow {
 
 /** A change is filled when it has what its setting and action need. */
 export function changeReady(c: ChangeRow) {
-  const k = valueKind(c.setting, c.action);
+  const k = valueKind(c.setting);
   if (k === "none") return false;
+  /* No markup bills the vendor's figure as it is. */
+  if (c.action === "passThrough") return true;
   if (k === "rateType" || k === "entities") return c.entityIds.length > 0;
   return Number.isFinite(num(c.amount));
 }
@@ -247,6 +258,11 @@ export type CondField =
   | "source"
   | "freight";
 export const COND_FIELDS: { key: CondField; label: string; one?: boolean }[] = [
+  /* THE PRICING SOURCE IS A CONDITION (Yash, 2026-11-19) — and since
+     2026-12-17 one of two, First party or 3PL, never both: a rule runs on
+     one channel's records. Left out, a rule reaches first party. First in
+     the list, as it leads a new rule (Yash, 2026-12-22). */
+  { key: "source", label: "Pricing source", one: true },
   /* REGION TAKES SEVERAL IN VERSION 2 (Yash, 2026-11-18). */
   /* THE ORDER PEOPLE ASK IN (Yash, 2026-11-19): region, customer, ship-to,
      rate type, market, product, then the rest. */
@@ -261,10 +277,6 @@ export const COND_FIELDS: { key: CondField; label: string; one?: boolean }[] = [
   { key: "configurations", label: "Configuration", one: true },
   /* APPLIED PRICING, IN SIGHT (Yash, 2026-11-20) — Ship-to · Customer · Hub. */
   { key: "applied", label: "Applied pricing" },
-  /* THE PRICING SOURCE IS A CONDITION (Yash, 2026-11-19) — and since
-     2026-12-17 one of two, First party or 3PL, never both: a rule runs on
-     one channel's records. Left out, a rule reaches first party. */
-  { key: "source", label: "Pricing source", one: true },
   /* NO BUSINESS LINE OR LOS (Yash, 2026-11-23) — out of the flow. */
   /* MORE OF WHAT A PRICE CARRIES (Yash, 2026-11-18: "more conditions"). */
   { key: "category", label: "Product category" },
@@ -398,19 +410,21 @@ export const blankDef = (): RuleDef => ({
   changes: [blankChange()],
   exclude: [],
 });
-/* A NEW RULE STARTS WITH CUSTOMER AND SHIP-TO (Yash, 2026-11-23) — both at
-   All, to change or remove; a combination added later starts empty. */
+/* A NEW RULE STARTS WITH PRICING SOURCE, CUSTOMER AND SHIP-TO (Yash,
+   2026-11-23; the source since 2026-12-22) — First party, then both at All, to
+   change or remove; a combination added later starts empty. */
 export const blankDefV2 = (): RuleDef => ({
   ...blankDef(),
   conditions: [blankCondition()],
-  groups: [[{ field: "customer", values: [ALL_VALUES] }, { field: "shipto", values: [ALL_VALUES] }]],
+  groups: [[{ field: "source", values: ["First party"] }, { field: "customer", values: [ALL_VALUES] }, { field: "shipto", values: [ALL_VALUES] }]],
   matches: ["all"],
 });
 /** A version 1 definition read as version 2 conditions — a v1 template
  *  loaded into a v2 rule keeps what it says. */
 export function toConditions(d: RuleDef): Condition[] {
   if (d.conditions) return d.conditions;
-  const out: Condition[] = [];
+  /* THE SOURCE LEADS (Yash, 2026-12-22), as on a new rule. */
+  const out: Condition[] = [{ field: "source", values: [d.source === "3pl" ? "3PL" : "First party"] }];
   /* EVERY CONDITION ROW, MERGED — version 2 takes several values per condition. */
   const all = <K extends "businessLines" | "los" | "markets">(k: K) => uniq(d.where.flatMap((w) => w[k]));
   const regions = uniq(d.where.map((w) => w.region).filter(Boolean));
@@ -424,7 +438,7 @@ export function toConditions(d: RuleDef): Condition[] {
   if (products.length) out.push({ field: "product", values: products });
   const which = d.targets.find((t) => t.which !== "configured")?.which;
   if (which) out.push({ field: "configurations", values: [which] });
-  return out.length ? out : [blankCondition()];
+  return out;
 }
 export const defOf = (r: RuleDef): RuleDef => ({
   name: r.name,
@@ -459,7 +473,9 @@ const asksWhich = (g: Condition[]) => g.some((c) => c.field === "configurations"
 export const groupHits = (g: Condition[], r: ConfigRow, ents: EntityMap, match: "all" | "any" = "all") => {
   if (!(asksWhich(g) || r.configured)) return false;
   if (match === "all") return g.every((c) => conditionHits(c, r, ents));
-  const asked = g.filter((c) => c.field && c.values.length);
+  /* THE SOURCE ALWAYS HOLDS — the rule runs on one channel, so "any" is asked
+     of the other conditions; else every record would match by its source. */
+  const asked = g.filter((c) => c.field && c.field !== "source" && c.values.length);
   return asked.length === 0 || asked.some((c) => conditionHits(c, r, ents));
 };
 /* WHERE A CHANGE IS WRITTEN (Yash, 2026-11-20) — the hierarchy. A
@@ -533,17 +549,10 @@ export function matchRows(def: RuleDef, rows: ConfigRow[], ents: EntityMap): Con
 const num = (s: string) => (s.trim() === "" ? NaN : Number(s));
 const round4 = (n: number) => Math.round(n * 10000) / 10000;
 
-/* A MARGIN SET BY A RULE is a typed value, not one of the setup's margins:
-   kept on the row as "rule:0.22", read straight into the price. */
-const DYN = "rule:";
-export const dynMargin = (r: ConfigRow) => {
-  const d = r.margins.find((m) => m.startsWith(DYN));
-  return d === undefined ? null : Number(d.slice(DYN.length));
-};
-/** The row's price, $/gal, with a rule's typed margin. */
-export const priceOf = (r: ConfigRow, ents: EntityMap) => effectivePrice(r, ents) + (dynMargin(r) ?? 0);
+/** The row's price, $/gal. */
+export const priceOf = effectivePrice;
 
-const LIST_KEY = { margin: "margins", fee: "fees", tax: "taxes", adder: "adders" } as const;
+const LIST_KEY = { fee: "fees", tax: "taxes", adder: "adders" } as const;
 
 /* ------------------------------------------------------------- freight -- */
 
@@ -553,7 +562,7 @@ const LIST_KEY = { margin: "margins", fee: "fees", tax: "taxes", adder: "adders"
 export const freightCondValues = () => ["Not configured", "No freight", "Contract", ...standardFreightNames()];
 export const NO_FREIGHT = "none";
 /** A PRICE'S PLACE — its own market (and that market's hub), the ship-to's state and county. */
-const placeOfConfig = (r: ConfigRow, ents: EntityMap): Place => {
+export const placeOfConfig = (r: ConfigRow, ents: EntityMap): Place => {
   const market = ents.get(r.market)?.name ?? "";
   const st = SHIPTOS.find((x) => x.id === r.shiptoId);
   return { shiptoId: r.shiptoId, customerId: r.customerId, hub: `${market || "Houston"} hub`, market, state: st ? stateOf(st) : "", county: factsOf(r, ents).county };
@@ -584,9 +593,13 @@ function applyChange(r: ConfigRow, c: ChangeRow): ConfigRow {
     if (c.action === "adjustAmount") return { ...r, base: round4(r.base + a) };
     return { ...r, base: round4(r.base * (1 + a / 100)) };
   }
+  if (s === "margin") return { ...r, margin: marginOf(c.action === "set" ? num(c.amount) : marginValue(r.margin) + num(c.amount)) };
+  if (s !== "adder" && c.action === "passThrough")
+    return r.channel === "3pl" ? { ...r, passThrough: { ...NO_PASS, ...r.passThrough, [s]: { on: true, value: c.amount } } } : r;
+  /* PASSED THROUGH, a record takes no fees (or taxes) of ours. */
+  if (s !== "adder" && passes(r, s)) return r;
   const key = LIST_KEY[s];
   const ids = r[key];
-  if (s === "margin" && c.action === "set") return { ...r, margins: [`${DYN}${num(c.amount)}`] };
   if (c.action === "add") return { ...r, [key]: uniq([...ids, ...c.entityIds]) };
   if (c.action === "replace") return { ...r, [key]: [...c.entityIds] };
   return { ...r, [key]: ids.filter((id) => !c.entityIds.includes(id)) };
@@ -603,11 +616,10 @@ export function settingText(s: ChangeSetting, r: ConfigRow, ents: EntityMap): st
       return ents.get(r.market)?.name ?? "—";
     case "base":
       return money(r.base);
-    case "margin": {
-      const dyn = dynMargin(r);
-      return money((dyn ?? 0) + readSetting(r, "margin", ents).value);
-    }
+    case "margin":
+      return money(marginValue(r.margin));
     default: {
+      if (s !== "adder" && passes(r, s)) return passText(r.passThrough![s]);
       const v = readSetting(r, s, ents);
       /* THE TOTAL ONLY — which ones are in the row's breakdown. */
       return v.ids.length ? money(v.value) : "None";
@@ -671,6 +683,7 @@ export function previewRow(def: RuleDef, r: ConfigRow, ents: EntityMap, adjusted
   let next: ConfigRow = { ...r, configured: true };
   for (const c of changes) next = applyChange(next, c);
   if (next.base < 0) return { ...base, outcome: "skipped", reason: "Base price would fall below zero" };
+  if (marginValue(next.margin) < 0) return { ...base, outcome: "skipped", reason: "Margin would fall below zero" };
   const lines = uniq(changes.map((c) => c.setting as ChangeSetting)).map((s) => ({
     label: settingLabel(s),
     before: settingText(s, r, ents),
@@ -683,7 +696,8 @@ export function previewRow(def: RuleDef, r: ConfigRow, ents: EntityMap, adjusted
     if (l) l.after = `${l.after} (nearest market)`;
   }
   const same = lines.every((l) => l.before === l.after.replace(" (nearest market)", "")) && priceAfter === price && (!market || toNearest === isNearestRow(r));
-  if (same) return { ...base, outcome: "unchanged", reason: "Already at this price", lines };
+  const passed = changes.some((c) => (c.setting === "fee" || c.setting === "tax") && c.action !== "passThrough" && passes(next, c.setting));
+  if (same) return { ...base, outcome: "unchanged", reason: passed ? "Pass-through is on" : "Already at this price", lines };
   /* A CUSTOMER-LEVEL MARKET: Nearest market gives each ship-to its own
      market (Ship-to pricing, as the pricing sheet does); one market is the
      customer's, inherited. */
@@ -846,7 +860,7 @@ export function previewRule(def: RuleDef, rows: ConfigRow[], ents: EntityMap, ad
     shiptos: uniq(updated.map((p) => p.row.shiptoId)),
     products: uniq(updated.map((p) => p.row.productId)),
     /* SET-UP PRICES A SET, REPLACE OR REMOVE OVERWRITES — said with the review. */
-    overwrites: updated.filter((p) => p.row.configured && def.changes.some((c) => changeReady(c) && (c.action === "set" || c.action === "replace" || c.action === "remove"))).length,
+    overwrites: updated.filter((p) => p.row.configured && def.changes.some((c) => changeReady(c) && (c.action === "set" || c.action === "replace" || c.action === "remove" || c.action === "passThrough"))).length,
   };
 }
 
@@ -1085,7 +1099,7 @@ function volumeRows(): ConfigRow[] {
   const shiptos: ShipTo[] = [];
   const rows: ConfigRow[] = [];
   const share = {
-    margins: [["m-standard-rack-margin"], ["m-standard-rack-margin", "m-freight-recovery-margin"]],
+    margins: ["0.15", "0.18"],
     fees: [["f-environmental-fee"], ["f-environmental-fee", "f-delivery-fee"]],
     taxes: ["t-federal-excise", "t-tx-state-excise"],
     rates: ["r-opis-rack-avg", "r-opis-rack-low", "r-opis-rack-high", "r-contract-rack"],
@@ -1113,7 +1127,7 @@ function volumeRows(): ConfigRow[] {
           rateType: configured ? share.rates[Math.floor(hash(`vr${rid}`) * 4)] : "",
           /* AN UNPRICED ROW KEEPS ITS MARKET — one without reads as Houston. */
           market,
-          margins: configured ? share.margins[hash(`vm${sid}`) > 0.8 ? 1 : 0] : [],
+          margin: configured ? share.margins[hash(`vm${sid}`) > 0.8 ? 1 : 0] : "",
           fees: configured ? share.fees[hash(`vf${rid}`) > 0.55 ? 1 : 0] : [],
           taxes: configured ? share.taxes : [],
           adders: [],
@@ -1148,7 +1162,7 @@ const TPL: RuleDef[] = [
     name: "Missing diesel base",
     where: [{ ...blankWhere(), region: "Upper Texas Coast", markets: ["Houston"] }],
     targets: [{ ...blankTarget(), productIds: DIESEL, which: "unconfigured" }],
-    changes: [ch("rateType", "set", ["r-opis-rack-avg"]), ch("base", "set", "2.85"), ch("margin", "add", ["m-standard-rack-margin"])],
+    changes: [ch("rateType", "set", ["r-opis-rack-avg"]), ch("base", "set", "2.85"), ch("margin", "set", "0.15")],
   }),
   def({ name: "Contractor margin", targets: cust("onsite", "bayou"), changes: [ch("margin", "set", "0.22")] }),
   def({ name: "Propane delivery fee", targets: [{ ...blankTarget(), productIds: ["lpg"] }], changes: [ch("fee", "add", ["f-delivery-fee"])] }),
@@ -1250,7 +1264,7 @@ export function changeText(c: ChangeRow, ents: EntityMap) {
   /* A LIST CHANGE LEADS WITH ITS VERB — "Add Delivery Fee", "Fees: replace
      with …" — a value change with its setting: "Margin $0.2200". */
   if (c.action === "add" || c.action === "remove") return v.charAt(0).toUpperCase() + v.slice(1);
-  if (c.action === "replace") return `${settingLabel(c.setting)}: ${v}`;
+  if (c.action === "replace" || c.action === "passThrough") return `${settingLabel(c.setting)}: ${v}`;
   return `${settingLabel(c.setting)} ${v}`;
 }
 
@@ -1272,6 +1286,8 @@ export function changeValue(c: ChangeRow, ents: EntityMap) {
       return `replace with ${list}`;
     case "remove":
       return `remove ${list}`;
+    case "passThrough":
+      return passText({ on: true, value: c.amount });
   }
 }
 

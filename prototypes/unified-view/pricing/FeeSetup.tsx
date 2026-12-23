@@ -43,6 +43,7 @@ import {
 } from "@/components/form-layout/table-cells";
 import { cn } from "@/lib/utils";
 import { HangingAdd } from "../HangingAdd";
+import { HangingPick, addPicked } from "./HangingPick";
 import type { ListColumn } from "../ListTable";
 import type { ListFacet } from "../ListFilters";
 import {
@@ -1068,7 +1069,6 @@ function ScopeSection({
   const whatMode: ProductRow["mode"] = d.products.every((p) => p.mode === "exclude") ? "exclude" : "include";
   const whoEx = whoMode === "exclude";
   const whatEx = whatMode === "exclude";
-  const [added, setAdded] = React.useState<{ at: "who" | "what"; i: number } | null>(null);
   return (
     <>
       <SheetSection
@@ -1084,17 +1084,21 @@ function ScopeSection({
           />
         }
         hanging={
-          <HangingAdd
+          <HangingPick
             label="Add customer"
-            onClick={() => {
-              setAdded({ at: "who", i: d.scope.length });
+            unitLabel="customer"
+            options={customers.map((c) => c.name)}
+            taken={d.scope.filter((s) => s.customer).map((s) => cname(s.customer))}
+            onPick={(names) =>
               patch({
-                scope: [
-                  ...d.scope,
-                  { mode: whoMode, customer: "", hubs: [], shiptos: [] },
-                ],
-              });
-            }}
+                /* An "All customers" row nobody narrowed gives way to the ones picked. */
+                scope: addPicked(
+                  d.scope,
+                  (s) => !s.customer && !s.hubs.length && !s.shiptos.length,
+                  names.map((n) => ({ mode: whoMode, customer: customers.find((c) => c.name === n)!.id, hubs: [], shiptos: [] })),
+                ),
+              })
+            }
           />
         }
       >
@@ -1126,7 +1130,6 @@ function ScopeSection({
                   <td className="relative p-0">
                     {/* ONE VALUE — a row is one customer (or all); its hubs and ship-tos narrow it. */}
                     <TableCellSelect
-                      autoFocus={added?.at === "who" && added.i === i}
                       value={s.customer ? cname(s.customer) : ALL_C}
                       options={[ALL_C, ...customers.map((c) => c.name)]}
                       aria-label={`Customer, row ${i + 1}`}
@@ -1209,17 +1212,20 @@ function ScopeSection({
           />
         }
         hanging={
-          <HangingAdd
+          <HangingPick
             label="Add category"
-            onClick={() => {
-              setAdded({ at: "what", i: d.products.length });
+            unitLabel="category"
+            options={CATEGORIES.map((c) => c.name)}
+            taken={CATEGORIES.filter((c) => d.products.some((p) => p.category === c.id)).map((c) => c.name)}
+            onPick={(names) =>
               patch({
-                products: [
-                  ...d.products,
-                  { mode: whatMode, category: "", products: [] },
-                ],
-              });
-            }}
+                products: addPicked(
+                  d.products,
+                  (p) => !p.category && !p.products.length,
+                  names.map((n) => ({ mode: whatMode, category: CATEGORIES.find((c) => c.name === n)!.id, products: [] })),
+                ),
+              })
+            }
           />
         }
       >
@@ -1246,7 +1252,6 @@ function ScopeSection({
                   <td className="relative p-0">
                     {/* ONE VALUE — a row is one category (or all); its products are picked beside it. */}
                     <TableCellSelect
-                      autoFocus={added?.at === "what" && added.i === i}
                       value={
                         p.category
                           ? CATEGORIES.find((c) => c.id === p.category)!.name

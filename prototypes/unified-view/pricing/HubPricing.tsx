@@ -5,7 +5,7 @@ import { Pill } from "@/components/ui/pill";
 import { SheetField, SheetSection } from "@/components/side-sheet/parts";
 import { TableCellMultiSelect, TableCellSelect, TableRowRemove } from "@/components/form-layout/table-cells";
 import { TERM_ICONS } from "@/components/ui/term-icons";
-import { HangingAdd } from "../HangingAdd";
+import { HangingPick, addPicked } from "./HangingPick";
 import type { ListColumn } from "../ListTable";
 import { RecordSheet, useDraftSaveState, DraftStatusChip } from "../RecordSheet";
 import { ActivityCard, RailRow, SheetRail, SummaryCard, type TimelineEntry } from "../SheetCards";
@@ -199,7 +199,6 @@ function HubSheet({ hub, shiptos, onClose }: { hub: HubPricing; shiptos: string[
   const [configured, setConfigured] = React.useState(hub.configured);
   const saveState = useDraftSaveState(d);
   /* THE ROW JUST ADDED takes focus (DS ui §10f "Rows"). */
-  const [added, setAdded] = React.useState<number | null>(null);
   const names = (setting: "rateType" | "market") => [...ents.values()].filter((e) => e.setting === setting);
   const idOf = (setting: "rateType" | "market", n: string) => names(setting).find((e) => e.name === n)?.id ?? "";
   const nameOf = (id: string) => ents.get(id)?.name ?? "";
@@ -282,12 +281,17 @@ function HubSheet({ hub, shiptos, onClose }: { hub: HubPricing; shiptos: string[
             title="Product scope"
             flush
             hanging={
-              <HangingAdd
-                label="Add products"
-                onClick={() => {
-                  setAdded(d.scope.length);
-                  setD((x) => ({ ...x, scope: [...x.scope, { category: "", products: [] }] }));
-                }}
+              <HangingPick
+                label="Add product category"
+                unitLabel="product category"
+                options={CATEGORIES.map((c) => c.name)}
+                taken={CATEGORIES.filter((c) => d.scope.some((r) => r.category === c.id)).map((c) => c.name)}
+                onPick={(names) =>
+                  setD((x) => ({
+                    ...x,
+                    scope: addPicked(x.scope, (r) => !r.category && !r.products.length, names.map((n) => ({ category: CATEGORIES.find((c) => c.name === n)!.id, products: [] }))),
+                  }))
+                }
               />
             }
           >
@@ -321,7 +325,6 @@ function HubSheet({ hub, shiptos, onClose }: { hub: HubPricing; shiptos: string[
                         <TableCellSelect
                           value={r.category ? CATEGORIES.find((c) => c.id === r.category)!.name : ALL_G}
                           options={[ALL_G, ...CATEGORIES.map((c) => c.name)]}
-                          autoFocus={added === i}
                           aria-label={`Product category, row ${i + 1}`}
                           onChange={(n) => setRow(i, { category: n === ALL_G ? "" : CATEGORIES.find((c) => c.name === n)!.id, products: [] })}
                         />

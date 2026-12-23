@@ -33,6 +33,7 @@ import { SheetField, SheetSection, SheetSectionNote } from "@/components/side-sh
 import { SelectionTabsMultiSelect } from "./SelectionTabsMultiSelect";
 import { TableCellInput, TableCellMultiSelect, TableCellSelect, TableRequiredLabel, TableRowRemove } from "@/components/form-layout/table-cells";
 import { HangingAdd } from "../HangingAdd";
+import { HangingPick, addPicked } from "./HangingPick";
 import { TwoLineCell, type ListColumn } from "../ListTable";
 import type { ListFacet } from "../ListFilters";
 import { RecordSheet, useDraftSaveState, DraftStatusChip } from "../RecordSheet";
@@ -1218,7 +1219,6 @@ function ApplyToSection({ d, patch }: { d: Freight; patch: Patch }) {
   const rows = d.jurisdiction.filter((j) => j.state !== ALL_STATES);
   const geo = rows.length ? rows : [{ state: "", counties: [] }];
   const setRow = (i: number, p: Partial<JurisdictionRow>) => patch({ jurisdiction: geo.map((j, k) => (k === i ? { ...j, ...p } : j)) });
-  const [added, setAdded] = React.useState<number | null>(null);
   const on = d.scope === "geo";
   const shown = on ? geo : geo.slice(0, 1);
   return (
@@ -1236,12 +1236,12 @@ function ApplyToSection({ d, patch }: { d: Freight; patch: Patch }) {
       }
       hanging={
         on && (
-          <HangingAdd
+          <HangingPick
             label="Add state"
-            onClick={() => {
-              setAdded(geo.length);
-              patch({ jurisdiction: [...geo, { state: "", counties: [] }] });
-            }}
+            unitLabel="state"
+            options={STATE_CODES.map((c) => STATE_NAME[c])}
+            taken={geo.filter((x) => x.state).map((x) => stateLabel(x.state))}
+            onPick={(names) => patch({ jurisdiction: addPicked(geo, (x) => !x.state, names.map((n) => ({ state: stateCode(n), counties: [] }))) })}
           />
         )
       }
@@ -1325,7 +1325,6 @@ function ApplyToSection({ d, patch }: { d: Freight; patch: Patch }) {
                       unitLabel="state"
                       disabled={!on}
                       options={STATE_CODES.filter((c) => !taken.includes(c)).map((c) => STATE_NAME[c])}
-                      autoFocus={i === added}
                       aria-label={`States, row ${i + 1}`}
                       onChange={(v) => {
                         const codes = v.map(stateCode).filter(Boolean);
@@ -1450,7 +1449,6 @@ function HeaderFee({ d, patch }: { d: Freight; patch: Patch }) {
   const h = d.header;
   const setH = (p: Partial<HeaderFee>) => patch({ header: { ...h, ...p } });
   const setRow = (i: number, p: Partial<HeaderFee["rows"][number]>) => setH({ rows: h.rows.map((r, k) => (k === i ? { ...r, ...p } : r)) });
-  const [added, setAdded] = React.useState<number | null>(null);
   return (
     <ToggleRow
       title="Header fee"
@@ -1514,7 +1512,6 @@ function HeaderFee({ d, patch }: { d: Freight; patch: Patch }) {
                         <td className="relative p-0">
                           {/* ONE VALUE — a row is one category; its product is picked beside it. */}
                           <TableCellSelect
-                            autoFocus={i === added}
                             value={r.category ? catName(r.category) : ""}
                             placeholder="Select category"
                             options={CATEGORIES.map((c) => c.name)}
@@ -1553,12 +1550,16 @@ function HeaderFee({ d, patch }: { d: Freight; patch: Patch }) {
                 </tbody>
               </table>
             </div>
-            <HangingAdd
-              label="Add product"
-              onClick={() => {
-                setAdded(h.rows.length);
-                setH({ rows: [...h.rows, { category: "", product: "", minGal: 0, fee: 0 }] });
-              }}
+            <HangingPick
+              label="Add product category"
+              unitLabel="product category"
+              options={CATEGORIES.map((c) => c.name)}
+              /* Every product of it has a row, or one row takes them all. */
+              taken={CATEGORIES.filter((c) => {
+                const own = h.rows.filter((r) => r.category === c.id).map((r) => r.product);
+                return own.includes("") || (own.length > 0 && PRODUCTS.every((p) => p.categoryId !== c.id || own.includes(p.id)));
+              }).map((c) => c.name)}
+              onPick={(names) => setH({ rows: addPicked(h.rows, (r) => !r.category, names.map((n) => ({ category: CATEGORIES.find((c) => c.name === n)!.id, product: "", minGal: 0, fee: 0 }))) })}
             />
           </div>
         )}

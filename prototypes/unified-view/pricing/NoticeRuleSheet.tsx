@@ -13,28 +13,37 @@ import { TablePagination } from "@/components/tables-layout/TablePagination";
 import { SheetField, SheetSection } from "@/components/side-sheet/parts";
 import { TableCellSelect, TableRequiredLabel, TableRowRemove } from "@/components/form-layout/table-cells";
 import { HangingAdd } from "../HangingAdd";
+import { HangingPick, addPicked } from "./HangingPick";
 import { ListFilters, type ListFacet } from "../ListFilters";
 import { ListTable, type ListColumn, type ListSort } from "../ListTable";
 import { useViewBar } from "../ListToolbar";
 import { RecordSheet, useDraftSaveState, DraftStatusChip } from "../RecordSheet";
 import { ActivityCard, SheetRail, type TimelineEntry } from "../SheetCards";
-import { TokenMultiSelect } from "../TokenMultiSelect";
 import { NOW, plural } from "./changeLog";
 import { useChangeLog } from "./changeLogStore";
 import { timeLabel } from "./fees";
 import { EmailSheet, PreviewCard, SendNowDialog } from "./NoticeParts";
-import { DaysCell, TimesCell, presetOf } from "./ScheduleCells";
+import { DaysCell, HolidaysField, TimesCell, presetOf } from "./ScheduleCells";
+import { RuleQuantity } from "./NoticeQuantitySheet";
+import { galOf, rowFor } from "./noticeQuantity";
 import { TemplateFields, draftOf, type TemplateDraft } from "./NoticeTemplateSheet";
 import { CATEGORIES, CURRENT_USER, CUSTOMERS, PRODUCTS, customerOf, shiptoOf, shiptosOfCustomer, type Contact } from "./seed";
 import {
   ALL_DAYS,
+  BLANK_QUANTITY,
   WEEKDAYS,
   daysLabel,
   createRule,
   createTemplate,
+  datedTemplateName,
   emailsOf,
+  freeTemplateName,
   impactOf,
+  noticesNow,
+  pricedProducts,
+  quantityTemplateOf,
   repOf,
+  ruleOf,
   runRule,
   scopeShiptos,
   NOTICE_SOURCES,
@@ -62,11 +71,13 @@ import {
     including new ones, or a pick), product categories, products, and the
     sales reps and recipients the emails carry, each opened in a sheet over
     the rule.
-  · When to send — send times (ship-to local) beside the days and the
-    holidays it does not send on.
-  · Template — picked, with its fields under it (the mock). A change to a
-    template other rules use saves as a new template for this rule, so the
-    others do not change; a template only this rule uses changes in place.
+  · When to send — the days and their send times (ship-to local); then the
+    holidays left out.
+  · Quantity — a quantity template, read here and edited on its own page, or
+    Custom: one quantity and benchmark terminal for the rule.
+  · Email template — picked, with its fields under it (the mock), or Custom to
+    start fresh. Editing a picked template turns it into this rule's own
+    dated copy, named beside the picker; the library's never changes here.
 
   THE PREVIEW sits in the right column — the email's head and first
   location, every column the template shows; the expand opens the whole
@@ -82,6 +93,8 @@ type Draft = Omit<NoticeRule, "id" | "code" | "createdAt" | "audit">;
 
 const ALL_SHIPTOS = "All ship-tos, including new ones";
 const ALL_PRODUCTS = "All products";
+const ALL_CATEGORIES = "All product categories";
+const CUSTOM = "Custom";
 const HOLIDAYS = ["New Year's Day", "Martin Luther King Jr. Day", "Presidents' Day", "Memorial Day", "Juneteenth", "Independence Day", "Labor Day", "Columbus Day", "Veterans Day", "Thanksgiving Day", "Christmas Day"];
 const REPS: Contact[] = [...new Map(CUSTOMERS.map((c) => [c.salesperson.name, c.salesperson])).values()];
 const MARCUS: Contact = { name: "Marcus Boudreaux", email: "marcus.boudreaux@gulfstatesfuel.com", phone: "(337) 555-0151" };
@@ -95,7 +108,15 @@ const blank = (templateId: string): Draft => ({
   schedule: [{ days: WEEKDAYS, times: ["06:00"] }],
   holidays: ["Thanksgiving Day", "Christmas Day"],
   templateId,
+  quantityTemplateId: null,
+  quantity: BLANK_QUANTITY,
 });
+
+/** "1,000 gal from Pasadena terminal" */
+const loadText = (d: Draft) => `${galOf(d.quantity.gallons)}${d.quantity.terminal ? ` from ${d.quantity.terminal}` : ""}`;
+/** "Tank wagon loads", or a rule's own "Custom, 1,000 gal from Pasadena terminal". */
+const quantityText = (d: Draft) =>
+  (d.quantityTemplateId && quantityTemplateOf(d.quantityTemplateId)?.name) || `Custom, ${loadText(d)}`;
 
 /** What an edit changed, as the rule's history says it. */
 function diffOf(a: Draft, b: Draft): string[] {
@@ -103,8 +124,10 @@ function diffOf(a: Draft, b: Draft): string[] {
   if (a.name !== b.name) out.push(`Name: ${a.name} → ${b.name}`);
   if (JSON.stringify(a.scope) !== JSON.stringify(b.scope)) out.push("Scope changed");
   if (JSON.stringify(a.schedule) !== JSON.stringify(b.schedule)) out.push(`Schedule: ${b.schedule.map((x) => `${daysLabel(x.days)} ${x.times.map(timeLabel).join(", ")}`).join("; ")}`);
-  if (a.holidays.join() !== b.holidays.join()) out.push(`Holidays: ${b.holidays.length}`);
-  if (a.templateId !== b.templateId) out.push(`Template: ${templateOf(b.templateId).name}`);
+  if (a.holidays.join() !== b.holidays.join()) out.push(`Exclude holidays: ${b.holidays.join(", ") || "None"}`);
+  if (quantityText(a) !== quantityText(b)) out.push(`Quantity template: ${quantityText(b)}`);
+  if (b.quantityTemplateId && JSON.stringify(a.quantity) !== JSON.stringify(b.quantity)) out.push(`Other product categories: ${loadText(b)}`);
+  if (a.templateId !== b.templateId) out.push(`Email template: ${templateOf(b.templateId).name}`);
   return out;
 }
 
@@ -130,54 +153,82 @@ export function NoticeRuleSheet({ id, from, onClose, onOpen }: { id: string | nu
   /* FIRST PARTY AND 3PL — each scope row reads its own source's rows. */
   const ctx = React.useMemo(() => ({ rows: [...log.rows, ...log.tplRows], ents: log.entityMap }), [log.rows, log.tplRows, log.entityMap]);
 
-  /** Where the template's edits go: in place when only this rule uses it,
-   *  else a new template for this rule. Returns the id to keep. */
-  const keepTemplate = (): string => {
-    const stored = templateOf(d.templateId);
-    if (JSON.stringify(tpl) === JSON.stringify(draftOf(stored))) return d.templateId;
-    const others = n.rules.some((r) => r.templateId === d.templateId && r.id !== id);
-    if (!others) {
-      updateTemplate({ ...tpl, id: stored.id, editedAt: NOW, editedBy: CURRENT_USER }, CURRENT_USER);
-      return d.templateId;
-    }
-    /* THE COPY IS NAMED BY ITS DATE (Yash, 2026-12-15): "Standard · Dec 15, 2026";
-       a copy of a copy keeps the first name, and a second copy that day gets (2). */
-    const base = stored.name.replace(/ · [A-Z][a-z]{2} \d{1,2}, \d{4}( \(\d+\))?$/, "");
-    const stem = `${base} · ${new Date(NOW).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" })}`;
-    const names = new Set(n.templates.map((t) => t.name));
-    let name = stem;
-    for (let k = 2; names.has(name); k++) name = `${stem} (${k})`;
-    const made = createTemplate({ ...tpl, isDefault: false, name }, CURRENT_USER);
-    setTpl(draftOf(made));
-    toast.message(`Saved as a new template: ${made.name}`);
-    return made.id;
+  /* CUSTOM (Yash, 2026-12-23) — the rule's own template: started fresh, or a
+     dated copy the moment a library template is edited here. `pending` until
+     it is first saved; after that it is a template only this rule uses. */
+  const [pending, setPending] = React.useState(false);
+  const ownTemplate = (): boolean => !!templateOf(d.templateId).custom && !noticesNow().rules.some((r) => r.templateId === d.templateId && r.id !== id);
+  const isCustom = pending || ownTemplate();
+  const editTemplate = (f: (x: TemplateDraft) => TemplateDraft) => {
+    const next = f(tpl);
+    if (JSON.stringify(next) === JSON.stringify(tpl)) return;
+    if (isCustom) return setTpl(next);
+    setPending(true);
+    setTpl({ ...next, isDefault: false, custom: true, name: datedTemplateName(tpl.name) });
   };
 
+  /** Saves the rule's own template and returns the id to keep; a library
+   *  template is never changed from here. */
+  const keepTemplate = (): string => {
+    if (pending) {
+      const made = createTemplate({ ...tpl, name: freeTemplateName(tpl.name.trim() || datedTemplateName(CUSTOM)) }, CURRENT_USER);
+      setPending(false);
+      return made.id;
+    }
+    const stored = templateOf(d.templateId);
+    if (ownTemplate() && JSON.stringify(tpl) !== JSON.stringify(draftOf(stored)))
+      updateTemplate({ ...tpl, name: tpl.name.trim() ? freeTemplateName(tpl.name, stored.id) : stored.name, id: stored.id, editedAt: NOW, editedBy: CURRENT_USER }, CURRENT_USER);
+    return d.templateId;
+  };
+
+  /* CLOSING KEEPS THE LAST EDIT — one made inside the 600ms is saved on the way out. */
+  const unsaved = React.useRef<(() => void) | null>(null);
+  React.useEffect(() => () => unsaved.current?.(), []);
   React.useEffect(() => {
-    if (creating || !rule) return;
-    const t = window.setTimeout(() => {
-      if (!d.name.trim()) return;
+    if (creating) return;
+    const save = () => {
+      unsaved.current = null;
+      const live = ruleOf(id!);
+      if (!live || !d.name.trim()) return;
       const templateId = keepTemplate();
-      const next = { ...d, templateId };
-      if (templateId !== d.templateId) setD(next);
-      const changes = diffOf(start, next);
-      if (!changes.length && JSON.stringify(next) === JSON.stringify(start)) return;
-      updateRule({ ...rule, ...next, name: d.name.trim() }, changes, session.current, CURRENT_USER);
-    }, 600);
+      /* Active is the header menu's, not the draft's. */
+      const next = { ...d, templateId, active: live.active, name: d.name.trim() };
+      if (templateId !== d.templateId) setD((x) => ({ ...x, templateId }));
+      const merged = { ...live, ...next };
+      if (JSON.stringify(merged) === JSON.stringify(live)) return;
+      updateRule(merged, diffOf(start, next), session.current, CURRENT_USER);
+    };
+    unsaved.current = save;
+    const t = window.setTimeout(save, 600);
     return () => window.clearTimeout(t);
   }, [d, tpl]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const scope = d.scope.filter((s) => s.customerId);
+  /* THE PREVIEW FOLLOWS, NEVER HOLDS UP TYPING — priced again only when what
+     it prices changes, after the field has shown the edit. */
+  const live = React.useMemo(
+    () => ({ scope: d.scope.filter((s) => s.customerId), quantityTemplateId: d.quantityTemplateId, quantity: d.quantity, templateId: d.templateId, tpl }),
+    [d.scope, d.quantityTemplateId, d.quantity, d.templateId, tpl],
+  );
+  const shown = React.useDeferredValue(live);
+  const run = React.useMemo(
+    () => (shown.scope.length ? runRule(shown, ctx.rows, log.entityMap, n.holds, NOW) : null),
+    [shown.scope, shown.quantityTemplateId, shown.quantity, ctx.rows, log.entityMap, n.holds, n.quantityTemplates], // eslint-disable-line react-hooks/exhaustive-deps
+  );
   const emails = React.useMemo(() => {
-    if (!scope.length) return [];
-    const draftRule = { ...d, scope, id: id ?? "draft", code: "", createdAt: NOW, audit: [] } as NoticeRule;
-    const run = runRule(draftRule, ctx.rows, log.entityMap, n.holds, NOW);
-    const template: NoticeTemplate = { ...tpl, id: d.templateId, editedAt: NOW, editedBy: CURRENT_USER };
+    if (!run) return [];
+    const draftRule = { ...d, scope: shown.scope, id: id ?? "draft", code: "", createdAt: NOW, audit: [] } as NoticeRule;
+    const template: NoticeTemplate = { ...shown.tpl, id: shown.templateId, editedAt: NOW, editedBy: CURRENT_USER };
     return emailsOf(draftRule, run, { recipients: n.recipients, template, overrides: n.reps, sendId: "preview", t: NOW }).filter((e) => e.status !== "noRecipient");
-  }, [d, tpl, ctx.rows, log.entityMap, n.holds, n.recipients, n.reps]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [run, shown, n.recipients, n.reps]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const products = React.useMemo(() => pricedProducts({ scope }, ctx.rows), [d.scope, ctx.rows]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  /* Products the picked template has no row for take the rule's own quantity. */
+  const picked = d.quantityTemplateId ? quantityTemplateOf(d.quantityTemplateId) : undefined;
+  const needsOwn = !!picked && products.some((p) => !rowFor(picked.rows, p));
 
   const [expanded, setExpanded] = React.useState<number | null>(null);
-  const [added, setAdded] = React.useState<number | null>(null);
   const [repsFor, setRepsFor] = React.useState<ScopeRow | null>(null);
   const [recipsFor, setRecipsFor] = React.useState<ScopeRow | null>(null);
   const [impact, setImpact] = React.useState<Impact | null>(null);
@@ -187,6 +238,8 @@ export function NoticeRuleSheet({ id, from, onClose, onOpen }: { id: string | nu
     !scope.length && { key: "scope", label: "Add a customer", target: "rule-scope" },
     d.schedule.some((x) => !x.days.length) && { key: "days", label: "Pick the days", target: "rule-when" },
     d.schedule.some((x) => !x.times.length) && { key: "times", label: "Add a send time", target: "rule-when" },
+    !d.quantity.gallons && (!d.quantityTemplateId || needsOwn) && { key: "quantity", label: "Enter a quantity", target: "rule-quantity" },
+    isCustom && !tpl.name.trim() && { key: "template", label: "Enter a template name", target: "rule-template" },
   ].filter(Boolean) as { key: string; label: string; target: string }[];
 
   const create = () => {
@@ -208,9 +261,18 @@ export function NoticeRuleSheet({ id, from, onClose, onOpen }: { id: string | nu
       const rows = x.scope.map((s, j) => (j === i ? { ...s, customerId: mine, shiptoIds: s.customerId === mine ? s.shiptoIds : null } : s));
       return { ...x, scope: [...rows, ...extra.map((customerId) => ({ ...BLANK_ROW, customerId }))] };
     });
-  const pickTemplate = (templateId: string) => {
-    setD((x) => ({ ...x, templateId }));
-    setTpl(draftOf(templateOf(templateId)));
+  const pickTemplate = (name: string) => {
+    if (name === CUSTOM) {
+      if (isCustom) return;
+      setPending(true);
+      setTpl({ ...draftOf(undefined), custom: true, name: datedTemplateName(CUSTOM) });
+      return;
+    }
+    const t = n.templates.find((x) => x.name === name);
+    if (!t) return;
+    setPending(false);
+    setD((x) => ({ ...x, templateId: t.id }));
+    setTpl(draftOf(t));
   };
   const [addedSlot, setAddedSlot] = React.useState<number | null>(null);
   const setSlot = (i: number, patch: Partial<SendSlot>) => setD((x) => ({ ...x, schedule: x.schedule.map((v, j) => (j === i ? { ...v, ...patch } : v)) }));
@@ -284,12 +346,17 @@ export function NoticeRuleSheet({ id, from, onClose, onOpen }: { id: string | nu
             id="rule-scope"
             flush
             hanging={
-              <HangingAdd
+              <HangingPick
                 label="Add customer"
-                onClick={() => {
-                  setAdded(d.scope.length);
-                  setD((x) => ({ ...x, scope: [...x.scope, BLANK_ROW] }));
-                }}
+                unitLabel="customer"
+                options={tenantCustomers.map((c) => c.name)}
+                taken={scope.map((s) => customerOf(s.customerId).name)}
+                onPick={(names) =>
+                  setD((x) => ({
+                    ...x,
+                    scope: addPicked(x.scope, (s) => !s.customerId, names.map((nm) => ({ ...BLANK_ROW, customerId: tenantCustomers.find((c) => c.name === nm)!.id }))),
+                  }))
+                }
               />
             }
           >
@@ -344,7 +411,6 @@ export function NoticeRuleSheet({ id, from, onClose, onOpen }: { id: string | nu
                     <tr key={i} className="group/row h-11 [&>td]:border-b [&>td]:border-border [&:last-child>td]:border-b-0">
                       <td className="sticky left-0 z-10 border-r border-border bg-popover p-0">
                         <SelectionTabsMultiSelect
-                          autoFocus={added === i}
                           values={s.customerId ? [customerOf(s.customerId).name] : []}
                           options={tenantCustomers.map((c) => c.name)}
                           unavailable={taken}
@@ -377,10 +443,11 @@ export function NoticeRuleSheet({ id, from, onClose, onOpen }: { id: string | nu
                       </td>
                       <td className="relative p-0">
                         <SelectionTabsMultiSelect
-                          values={cats.map((c) => c.name)}
+                          values={cats.length ? cats.map((c) => c.name) : [ALL_CATEGORIES]}
                           options={CATEGORIES.map((c) => c.name)}
-                          unitLabel="category"
-                          placeholder="All categories"
+                          allOption={ALL_CATEGORIES}
+                          unitLabel="product category"
+                          placeholder="Select product categories"
                           aria-label={`Product categories, row ${i + 1}`}
                           onChange={(v) => setScope(i, { categoryIds: CATEGORIES.filter((c) => v.includes(c.name)).map((c) => c.id), productIds: null })}
                         />
@@ -480,27 +547,37 @@ export function NoticeRuleSheet({ id, from, onClose, onOpen }: { id: string | nu
             </table>
           </SheetSection>
 
-          <SheetSection title="Holidays">
-            <SheetField label="Don't send on">
-              <TokenMultiSelect options={HOLIDAYS} value={d.holidays} onChange={(holidays) => setD((x) => ({ ...x, holidays }))} addLabel="Add holidays" searchPlaceholder="Search holidays…" />
-            </SheetField>
+          <SheetSection title="Exclude holidays">
+            <HolidaysField options={HOLIDAYS} value={d.holidays} onChange={(holidays) => setD((x) => ({ ...x, holidays }))} />
           </SheetSection>
 
-          <SheetSection title="Template">
-            <SheetField label="Template">
-              <Combobox
-                className="w-full"
-                value={templateOf(d.templateId).name}
-                options={n.templates.map((t) => t.name)}
-                onValueChange={(name) => {
-                  const t = n.templates.find((x) => x.name === name);
-                  if (t) pickTemplate(t.id);
-                }}
-                aria-label="Template"
-              />
-            </SheetField>
+          <RuleQuantity templateId={d.quantityTemplateId} quantity={d.quantity} products={products} onChange={(patch) => setD((x) => ({ ...x, ...patch }))} />
+
+          <SheetSection title="Email template" id="rule-template">
+            <div className="grid grid-cols-2 gap-x-6 gap-y-5">
+              <SheetField label="Template">
+                <Combobox
+                  className="w-full"
+                  value={isCustom ? CUSTOM : templateOf(d.templateId).name}
+                  options={[CUSTOM, ...n.templates.filter((t) => !isCustom || pending || t.id !== d.templateId).map((t) => t.name)]}
+                  onValueChange={pickTemplate}
+                  aria-label="Email template"
+                />
+              </SheetField>
+              {isCustom && (
+                <SheetField label="Template name" required>
+                  <Input
+                    value={tpl.name}
+                    onChange={(e) => setTpl((x) => ({ ...x, name: e.target.value }))}
+                    onBlur={() => tpl.name.trim() && setTpl((x) => ({ ...x, name: freeTemplateName(x.name, pending ? undefined : d.templateId) }))}
+                    placeholder="Enter template name"
+                    aria-label="Template name"
+                  />
+                </SheetField>
+              )}
+            </div>
           </SheetSection>
-          <TemplateFields d={tpl} setD={(f) => setTpl(f)} idPrefix="rule" />
+          <TemplateFields d={tpl} setD={editTemplate} idPrefix="rule" />
         </div>
         <SheetRail>
           <PreviewCard emails={emails} onExpand={setExpanded} />

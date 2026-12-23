@@ -562,7 +562,7 @@ const LIST_KEY = { fee: "fees", tax: "taxes", adder: "adders" } as const;
 export const freightCondValues = () => ["Not configured", "No freight", "Contract", ...standardFreightNames()];
 export const NO_FREIGHT = "none";
 /** A PRICE'S PLACE — its own market (and that market's hub), the ship-to's state and county. */
-const placeOfConfig = (r: ConfigRow, ents: EntityMap): Place => {
+export const placeOfConfig = (r: ConfigRow, ents: EntityMap): Place => {
   const market = ents.get(r.market)?.name ?? "";
   const st = SHIPTOS.find((x) => x.id === r.shiptoId);
   return { shiptoId: r.shiptoId, customerId: r.customerId, hub: `${market || "Houston"} hub`, market, state: st ? stateOf(st) : "", county: factsOf(r, ents).county };

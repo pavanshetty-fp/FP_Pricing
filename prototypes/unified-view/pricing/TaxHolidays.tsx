@@ -27,6 +27,7 @@ import { cn } from "@/lib/utils";
 import { SheetField, SheetSection } from "@/components/side-sheet/parts";
 import { TableRequiredLabel, TableRowRemove } from "@/components/form-layout/table-cells";
 import { HangingAdd } from "../HangingAdd";
+import { HangingPick, addPicked } from "./HangingPick";
 import { SelectionTabsMultiSelect } from "./SelectionTabsMultiSelect";
 import { NOW } from "./changeLog";
 import { ALL_STATES, COUNTIES, STATE_CODES, STATE_NAME, type Tax } from "./taxes";
@@ -321,7 +322,6 @@ function HolidayDialog({ tax, holiday, onClose }: { tax: Tax; holiday: TaxHolida
   /* RELIEF (Yash, 2026-12-21) — not charged, a percent off, or a new rate. */
   const [mode, setMode] = React.useState<ReliefMode>(holiday?.relief.mode ?? "suspend");
   const [amount, setAmount] = React.useState(holiday && holiday.relief.mode !== "suspend" ? String(holiday.relief.value) : "");
-  const [added, setAdded] = React.useState<number | null>(null);
   const [askPast, setAskPast] = React.useState(false);
 
   const start = join(startDay, startTime);
@@ -475,7 +475,6 @@ function HolidayDialog({ tax, holiday, onClose }: { tax: Tax; holiday: TaxHolida
                                   allOption={opts.includes(ALL_ST) ? ALL_ST : undefined}
                                   placeholder="Select state"
                                   unitLabel="state"
-                                  autoFocus={i === added}
                                   aria-label={`State, row ${i + 1}`}
                                   onChange={(v) => {
                                     const codes = v.map(stateCodeOf).filter((c) => c && !taken.includes(c));
@@ -526,13 +525,12 @@ function HolidayDialog({ tax, holiday, onClose }: { tax: Tax; holiday: TaxHolida
                 </table>
               </div>
               {canAdd && (
-                <HangingAdd
+                <HangingPick
                   label="Add state"
-                  className="self-start"
-                  onClick={() => {
-                    setAdded(rows.length);
-                    setRows((xs) => [...xs, { state: "", counties: null }]);
-                  }}
+                  unitLabel="state"
+                  options={allow.states.map((s) => STATE_NAME[s] ?? s)}
+                  taken={rows.filter((x) => x.state).map((x) => stateName(x.state))}
+                  onPick={(names) => setRows((xs) => addPicked(xs, (x) => !x.state, names.map((n) => ({ state: stateCodeOf(n), counties: [] }))))}
                 />
               )}
             </div>

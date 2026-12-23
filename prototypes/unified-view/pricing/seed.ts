@@ -312,7 +312,21 @@ export const customerOf = (id: string) => VOLUME_CUSTOMERS.get(id) ?? CUSTOMER_B
 export const shiptoOf = (id: string) => VOLUME_SHIPTOS.get(id) ?? SHIPTO_BY_ID(id)!;
 export const productOf = (id: string) => PRODUCT_BY_ID(id)!;
 export const categoryOf = (id: string) => CATEGORIES.find((c) => c.id === id)!;
-export const shiptosOfCustomer = (customerId: string) => SHIPTOS.filter((s) => s.customerId === customerId);
+/* KEPT PER CUSTOMER — asked for on every row and render; rebuilt when a ship-to is added. */
+let byCustomer = new Map<string, (typeof SHIPTOS)[number][]>();
+let countedAt = -1;
+export const shiptosOfCustomer = (customerId: string) => {
+  if (countedAt !== SHIPTOS.length) {
+    byCustomer = new Map();
+    for (const s of SHIPTOS) {
+      const own = byCustomer.get(s.customerId);
+      if (own) own.push(s);
+      else byCustomer.set(s.customerId, [s]);
+    }
+    countedAt = SHIPTOS.length;
+  }
+  return [...(byCustomer.get(customerId) ?? [])];
+};
 /** ShipTo names repeat inside a customer, so a picker's option key carries the
  *  address; the list shows the name with the address on a line under it. */
 export const shiptoKey = (s: ShipTo) => `${s.name} — ${s.address}`;

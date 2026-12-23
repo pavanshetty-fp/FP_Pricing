@@ -17,7 +17,7 @@ import { Checkbox } from "@/components/ui/checkbox";
     dropdown-tab style; the list hugs its options, up to 400px, then scrolls. They
     show only once something is ticked; it always opens on All.
   · WHAT IS PICKED SITS ON TOP of All as it opens (Yash, 2026-12-22), under
-    "Select all shown"; each group keeps the list's own order.
+    the bulk row; each group keeps the list's own order.
   · A TAB'S ROWS ARE FIXED WHILE IT IS OPEN: unticking on Selected leaves the
     row in place until the tab changes; the counts move at once.
   · SELECT ALL SHOWN acts on the tab and the search together.
@@ -65,6 +65,11 @@ export interface SelectionTabsMultiSelectProps {
   /** A wider list, for options with a second line and a value. */
   wide?: boolean;
   emptyText?: string;
+  /** The field that opens the list, when it isn't the cell — chips in a box
+   *  (a notice rule's holidays, 2026-12-23). */
+  trigger?: React.ReactElement;
+  /** Takes the cursor once a pick is applied and the list has closed. */
+  focusAfter?: () => void;
 }
 
 
@@ -78,6 +83,12 @@ function summarise(values: string[], options: string[], allOption: string | unde
   if (options.length && values.length === options.length) return { lead: `All ${options.length} ${plural(unit)}`, more: 0 };
   return { lead: values.slice(0, 2).join(", "), more: Math.max(0, values.length - 2) };
 }
+
+/** THE LIST IS BUILT ONLY WHILE IT IS OPEN (2026-12-23) — a closed cell used to
+ *  make every one of its rows on each keystroke in the sheet. */
+export const WhileOpen = ({ children }: { children: () => React.ReactElement }) => children();
+/** Rows drawn at a time; scrolling near the end draws the next ones. */
+const PAGE = 60;
 
 const LIST_HEIGHT = "h-auto max-h-[calc(400px*var(--fp-scale))]";
 
@@ -101,6 +112,8 @@ export function SelectionTabsMultiSelect({
   display,
   wide,
   emptyText = "No options.",
+  trigger,
+  focusAfter,
 }: SelectionTabsMultiSelectProps) {
   const nameOf = (o: string) => about?.[o]?.label ?? o;
   const named = values.map(nameOf);
@@ -153,12 +166,14 @@ export function SelectionTabsMultiSelect({
   const [tab, setTab] = React.useState<Tab>("all");
   const [view, setView] = React.useState<string[] | null>(null);
   const [q, setQ] = React.useState("");
+  const [drawn, setDrawn] = React.useState(PAGE);
   /* HUGS ITS OPTIONS, up to 400px (Yash, 2026-12-22) — a short list leaves no
      empty space; it keeps the height it opened at as tabs and search change. */
   const cmdRef = React.useRef<HTMLDivElement>(null);
   const [minH, setMinH] = React.useState<number | undefined>(undefined);
   const hold = () => setMinH(cmdRef.current?.offsetHeight);
   const toAmount = React.useRef(false);
+  const applied = React.useRef(false);
 
   const allPicked = (d: string[]) => !!allOption && d.includes(allOption);
   /* "ALL …" STANDS ALONE — ticked, it is the only tick; the rows stay clear. */
@@ -170,6 +185,7 @@ export function SelectionTabsMultiSelect({
     setTab(t);
     setView(freeze(t, d));
     setQ("");
+    setDrawn(PAGE);
   };
 
   const selN = allPicked(draft) ? free.length : free.filter((o) => draft.includes(o)).length;
@@ -186,12 +202,13 @@ export function SelectionTabsMultiSelect({
   const shown = listed.filter((o) => !taken.has(o));
   const shownTaken = listed.filter((o) => taken.has(o));
   const allShownOn = shown.length > 0 && shown.every((o) => isOn(draft, o));
-  const withAllRow = !!allOption && !q && (cur === "all" || (cur === "sel" && allPicked(draft)));
-  /* SELECT / UNSELECT ALL SHOWN is the list's first row wherever "All …" is not. */
+  const withAllRow = !!allOption && !q && (cur === "all" || (cur === "sel" ? allPicked(draft) : shown.length > 0));
+  /* THE BULK ROW is the list's first row wherever "All …" is not. */
   const bulkRow = !single && !withAllRow && shown.length > 0;
-  /* THE BULK ROW READS LIKE "ALL …" (Yash, 2026-12-10). Selected: "Unselect all
-     shown", an action, never ticked. All and Unselected: "Select all shown" —
-     with every shown row picked it is the only tick; the rows stay clear. */
+  /* THE BULK ROW READS LIKE "ALL …" (Yash, 2026-12-10). It names what
+     it picks (Yash, 2026-12-23): "All products", and "All products shown" while
+     a search narrows the list. Selected: "Unselect all products", an action,
+     never ticked. All and Unselected: with every shown row picked it is the only tick; the rows stay clear. */
   const bulkOff = cur === "sel";
   const bulkOn = bulkRow && !bulkOff && allShownOn;
   const looksOn = (o: string) => !bulkOn && isOn(draft, o);
@@ -201,6 +218,7 @@ export function SelectionTabsMultiSelect({
     setOpen(false);
   };
   const apply = () => {
+    applied.current = draft.length > 0;
     /* Nothing ticked over a custom value leaves it as it is. */
     if (!(custom?.on && !draft.length)) onChange(allPicked(draft) ? [allOption!] : free.filter((o) => draft.includes(o)));
     setOpen(false);
@@ -209,7 +227,7 @@ export function SelectionTabsMultiSelect({
     if (single) return pickOne([opt]);
     setDraft((d) => {
       if (opt === allOption) return d.includes(opt) ? [] : [opt];
-      /* A single tick replaces "Select all shown" — it becomes the one picked of those shown. */
+      /* A single tick replaces the bulk row — it becomes the one picked of those shown. */
       if (bulkOn) return [...d.filter((v) => !shown.includes(v)), opt];
       /* A single tick replaces "All …". */
       const from = allPicked(d) ? [] : d;
@@ -240,7 +258,7 @@ export function SelectionTabsMultiSelect({
       }}
     >
       <PopoverTrigger asChild disabled={disabled}>
-        <button
+        {trigger ?? <button
           type="button"
           aria-label={ariaLabel}
           autoFocus={autoFocus}
@@ -256,18 +274,25 @@ export function SelectionTabsMultiSelect({
           </span>
           {end && <span className="ml-auto shrink-0 text-sm tabular-nums text-muted-foreground">{end}</span>}
           <ChevronDown className="size-4 shrink-0 text-muted-foreground" />
-        </button>
+        </button>}
       </PopoverTrigger>
       <PopoverContent
         align="start"
         className={cn("p-0", wide ? "w-96" : "w-80")}
         onCloseAutoFocus={(e) => {
           /* Custom value hands the cursor to its amount, not back to the field. */
+          if (applied.current && focusAfter) {
+            applied.current = false;
+            e.preventDefault();
+            focusAfter();
+            return;
+          }
           if (!toAmount.current) return;
           toAmount.current = false;
           e.preventDefault();
         }}
       >
+        <WhileOpen>{() => (<>
         <Command
           ref={cmdRef}
           style={{ minHeight: minH }}
@@ -281,6 +306,7 @@ export function SelectionTabsMultiSelect({
             onValueChange={(v) => {
               hold();
               setQ(v);
+              setDrawn(PAGE);
             }}
           />
           {!single && (
@@ -306,7 +332,13 @@ export function SelectionTabsMultiSelect({
             ))}
           </div>
           )}
-          <CommandList className="max-h-none min-h-0 flex-1 p-1">
+          <CommandList
+            className="max-h-none min-h-0 flex-1 p-1"
+            onScroll={(e) => {
+              const el = e.currentTarget;
+              if (drawn < listed.length && el.scrollTop + el.clientHeight > el.scrollHeight - 400) setDrawn((n) => n + PAGE);
+            }}
+          >
             {listed.length === 0 && !withAllRow ? (
               /* An empty list names its cause (IX-68). */
               <p className="py-6 text-center text-sm text-muted-foreground">
@@ -338,10 +370,10 @@ export function SelectionTabsMultiSelect({
                     className={cn(bulkOn && "bg-muted/50")}
                     icon={<Checkbox checked={bulkOn} className="pointer-events-none" tabIndex={-1} />}
                   >
-                    <span className="flex-1 truncate">{bulkOff ? "Unselect all shown" : "Select all shown"}</span>
+                    <span className="flex-1 truncate">{`${bulkOff ? "Unselect all" : "All"} ${plural(unitLabel)}${q ? " shown" : ""}`}</span>
                   </CommandItem>
                 )}
-                {shown.map((opt) => (
+                {shown.slice(0, drawn).map((opt) => (
                   <CommandItem
                     key={opt}
                     value={opt}
@@ -356,7 +388,7 @@ export function SelectionTabsMultiSelect({
                     {text(opt)}
                   </CommandItem>
                 ))}
-                {shownTaken.map((opt) => (
+                {shownTaken.slice(0, Math.max(0, drawn - shown.length)).map((opt) => (
                   <CommandItem
                     key={opt}
                     value={opt}
@@ -401,6 +433,7 @@ export function SelectionTabsMultiSelect({
           </Button>
         </div>
         )}
+        </>)}</WhileOpen>
       </PopoverContent>
     </Popover>
   );

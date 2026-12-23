@@ -12,6 +12,7 @@ import { Input } from "@/components/ui/input";
 import { SheetField, SheetSection, SheetSectionInset } from "@/components/side-sheet/parts";
 import { TableCellInput, TableCellSelect, TableRowRemove } from "@/components/form-layout/table-cells";
 import { HangingAdd } from "../HangingAdd";
+import { HangingPick, addPicked } from "./HangingPick";
 import type { ListColumn } from "../ListTable";
 import { CELL, RecordSheet } from "../RecordSheet";
 import { ActivityCard, SheetRail } from "../SheetCards";
@@ -442,7 +443,6 @@ const fitsRule = (conds: Cond[], match: "all" | "any") => (id: string) => {
  */
 function PreferredContracts({ rows, onRows, options, oneCustomer }: { rows: string[]; onRows: (next: string[]) => void; options: Contract[]; /** The rule is for one customer: its name isn't repeated. */ oneCustomer: boolean }) {
   const s = useContracts();
-  const [addedRow, setAddedRow] = React.useState<number | null>(null);
   const picked = rows.map((x) => (x ? contractById(x) : null)).filter((x): x is Contract => !!x);
   const { rowProps, grip } = useReorder(picked, (c) => c.id, (next) => onRows([...next.map((c) => c.id), ...rows.filter((x) => !x)]));
   /* WHAT HELPS YOU CHOOSE (Yash, 2026-12-22) — where it stands, until when, at what price. */
@@ -461,12 +461,14 @@ function PreferredContracts({ rows, onRows, options, oneCustomer }: { rows: stri
       hanging={
         /* Gone once every contract that fits is in the table. */
         rows.length < options.length ? (
-          <HangingAdd
+          <HangingPick
             label="Add contract"
-            onClick={() => {
-              setAddedRow(rows.length);
-              onRows([...rows, ""]);
-            }}
+            unitLabel="contract"
+            wide
+            options={options.map((x) => x.id)}
+            taken={rows.filter(Boolean)}
+            about={about}
+            onPick={(ids) => onRows(addPicked(rows, (x) => !x, ids))}
           />
         ) : undefined
       }
@@ -502,7 +504,6 @@ function PreferredContracts({ rows, onRows, options, oneCustomer }: { rows: stri
                 <td className="p-0 text-center">{c && grip(c.id, c.code)}</td>
                 <td className="relative p-0">
                   <SelectionTabsMultiSelect
-                    autoFocus={addedRow === i}
                     display={c?.code ?? ""}
                     wide
                     values={rows.filter(Boolean)}

@@ -1,11 +1,12 @@
 import * as React from "react";
-import { Check, ChevronDown, Plus } from "lucide-react";
+import { Check, ChevronDown, Plus, X } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList, CommandSeparator } from "@/components/ui/command";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
+import { SelectionTabsMultiSelect, WhileOpen } from "./SelectionTabsMultiSelect";
 import { TIMES, timeLabel } from "./fees";
 import { DAY_PRESETS, WEEKDAY_NAME, WEEK_ORDER, daysLabel } from "./notices";
 
@@ -197,6 +198,7 @@ export function TimesCell({ times, "aria-label": ariaLabel, onChange }: { times:
         <Trigger label={times.length ? [...times].sort().map(timeLabel).join(", ") : "Select times"} empty={!times.length} aria-label={ariaLabel} title={times.map(timeLabel).join(", ") || undefined} />
       </PopoverTrigger>
       <PopoverContent align="start" className="w-64 p-0">
+        <WhileOpen>{() => (<>
         <Command>
           <CommandInput placeholder="Search…" />
           <CommandList>
@@ -248,7 +250,53 @@ export function TimesCell({ times, "aria-label": ariaLabel, onChange }: { times:
             Apply
           </Button>
         </div>
+        </>)}</WhileOpen>
       </PopoverContent>
     </Popover>
+  );
+}
+
+/** THE HOLIDAYS LEFT OUT (Yash, 2026-12-23) — chips in the shared token box,
+ *  picked from the same tabbed multi-select as the rule's Scope. */
+export function HolidaysField({ options, value, onChange }: { options: string[]; value: string[]; onChange: (next: string[]) => void }) {
+  return (
+    <SelectionTabsMultiSelect
+      values={value}
+      options={options}
+      unitLabel="holiday"
+      onChange={onChange}
+      trigger={
+        <button
+          type="button"
+          aria-label="Exclude holidays"
+          className={cn(
+            "flex min-h-11 w-full flex-wrap items-center gap-2 rounded-md border border-input bg-transparent px-2 py-2 text-left outline-none transition-colors hover:border-fp-outline-2 focus-visible:ring-2 focus-visible:ring-ring/50 data-[state=open]:border-ring",
+            !value.length && "justify-center",
+          )}
+        >
+          {value.map((h) => (
+            <span key={h} className="inline-flex items-center gap-1.5 rounded-md border border-border bg-fp-surface-1b py-1 pr-1 pl-2 text-sm">
+              {h}
+              <span
+                role="button"
+                tabIndex={-1}
+                aria-label={`Remove ${h}`}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onChange(value.filter((x) => x !== h));
+                }}
+                className="flex size-4 items-center justify-center rounded-sm text-muted-foreground hover:text-foreground"
+              >
+                <X className="size-3.5" />
+              </span>
+            </span>
+          ))}
+          <span className="inline-flex items-center gap-1 text-sm text-muted-foreground">
+            <Plus className="size-4" />
+            Add holidays
+          </span>
+        </button>
+      }
+    />
   );
 }

@@ -74,7 +74,7 @@ import { BulkRulesScreen, BulkTemplatesScreen } from "./pricing/BulkRulesScreen"
 import { MarketSetupScreen, RateTypeSetupScreen } from "./pricing/SetupScreens";
 import { ContractsScreen } from "./pricing/ContractScreens";
 import { BlockedOrdersScreen, ContractSettingsScreen, DeliveryBalancesScreen, SelectionRulesScreen } from "./pricing/ContractPages";
-import { NoticeHoldsScreen, NoticeRecipientsScreen, NoticeRulesScreen, NoticeTemplatesScreen, NoticesDashboardScreen, SentNoticesScreen } from "./pricing/NoticeScreens";
+import { NoticeHoldsScreen, NoticeRecipientsScreen, NoticeRulesScreen, NoticeTemplatesScreen, NoticesDashboardScreen, QuantityTemplatesScreen, SentNoticesScreen } from "./pricing/NoticeScreens";
 import { FeeSetupScreen } from "./pricing/FeeSetup";
 import { TaxSetupScreen } from "./pricing/TaxSetup";
 import { TaxExemptionsScreen } from "./pricing/TaxExemptions";
@@ -306,7 +306,8 @@ const SUB_NAV: Record<string, NavGroup[]> = {
       items: [
         { key: "pricing-notices-dashboard", label: "Dashboard", icon: <LayoutDashboard /> },
         { key: "pricing-notices-rules", label: "Notice rules", icon: <Bell /> },
-        { key: "pricing-notices-templates", label: "Templates", icon: <FileText /> },
+        { key: "pricing-notices-templates", label: "Email templates", icon: <FileText /> },
+        { key: "pricing-notices-quantity", label: "Quantity templates", icon: <Fuel /> },
         { key: "pricing-notices-recipients", label: "Recipients", icon: <Users /> },
         { key: "pricing-notices-sent", label: "Sent notices", icon: <Mail /> },
         { key: "pricing-notices-holds", label: "Holds", icon: <PauseCircle /> },
@@ -1107,6 +1108,8 @@ const [archiveVersion, setArchiveVersion] = React.useState<"v1" | "v2">("v1");
         return <NoticeRulesScreen />;
       case "pricing-notices-templates":
         return <NoticeTemplatesScreen />;
+      case "pricing-notices-quantity":
+        return <QuantityTemplatesScreen />;
       case "pricing-notices-recipients":
         return <NoticeRecipientsScreen />;
       case "pricing-notices-holds":

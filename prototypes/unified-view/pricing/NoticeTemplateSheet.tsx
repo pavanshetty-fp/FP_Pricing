@@ -5,37 +5,33 @@ import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
 import { Popover, PopoverAnchor, PopoverContent } from "@/components/ui/popover";
-import { InputGroup, InputGroupAddon, InputGroupInput, InputGroupText } from "@/components/ui/input-group";
-import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Textarea } from "@/components/ui/textarea";
 import { Combobox } from "@/components/ui/combobox";
-import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { SheetField, SheetSection } from "@/components/side-sheet/parts";
 import { RecordSheet, useDraftSaveState, DraftStatusChip } from "../RecordSheet";
 import { RailCard, SheetRail } from "../SheetCards";
 import { NOW } from "./changeLog";
 import { useChangeLog } from "./changeLogStore";
 import { EmailSheet, PreviewCard } from "./NoticeParts";
+import { PriceParts } from "./NoticePriceParts";
 import { CURRENT_USER } from "./seed";
 import {
-  MODE_LABEL,
-  PARTS,
-  PART_LABEL,
   SUBJECT_VARS,
   TENANT_DECIMALS,
   createTemplate,
   emailsOf,
+  freeTemplateName,
   runRule,
+  templateOf,
   updateTemplate,
   useNotices,
   type NoticeTemplate,
-  type PartMode,
 } from "./notices";
 
 /*
-  PRICE NOTICES › TEMPLATE (Yash, 2026-12-15). How a notice shows the
+  PRICE NOTICES › EMAIL TEMPLATE (Yash, 2026-12-15). How a notice shows the
   engine's price — never what the price is. Each part shown separately, in
-  the price, or not shown; fees and taxes one column or one each; quantity,
+  the price, or not shown; fees and taxes one column or one each;
   decimals, subject, logo and disclaimers.
 
   THE SAME FIELDS IN TWO PLACES — here, and under the template a notice rule
@@ -50,7 +46,6 @@ const BLANK: TemplateDraft = {
   parts: { margin: "separate", fee: "separate", tax: "separate", freight: "separate", adders: "separate" },
   feeColumns: "one",
   taxColumns: "one",
-  quantity: 1,
   decimals: null,
   subject: "Today's pricing for {Customer}",
   logo: "fleetpanda-fuels-logo.png",
@@ -59,7 +54,6 @@ const BLANK: TemplateDraft = {
 };
 
 const DECIMALS = [`Tenant setting (${TENANT_DECIMALS})`, "2", "3", "4", "5"];
-const MODES: PartMode[] = ["separate", "include", "hide"];
 
 export const draftOf = (t: NoticeTemplate | undefined): TemplateDraft => {
   if (!t) return BLANK;
@@ -67,9 +61,8 @@ export const draftOf = (t: NoticeTemplate | undefined): TemplateDraft => {
   return rest;
 };
 
-/** Price parts, columns and the email's parts — a template's fields. */
+/** Price artifacts and the email's parts — a template's fields. */
 export function TemplateFields({ d, setD, idPrefix }: { d: TemplateDraft; setD: (f: (x: TemplateDraft) => TemplateDraft) => void; idPrefix: string }) {
-  const setPart = (p: (typeof PARTS)[number], m: PartMode) => setD((x) => ({ ...x, parts: { ...x.parts, [p]: m } }));
   const file = React.useRef<HTMLInputElement>(null);
   /* THE LOGO OPENS THE FILE PICKER — the image is kept on the template and
      drawn in the email. */
@@ -82,75 +75,10 @@ export function TemplateFields({ d, setD, idPrefix }: { d: TemplateDraft; setD: 
   };
   return (
     <>
-      <SheetSection title="Price parts" flush>
-        <table className="w-full table-fixed border-collapse text-sm">
-          <thead>
-            <tr className="border-b border-border bg-fp-table-header">
-              <th className="px-3 py-2.5 text-left font-medium">Part</th>
-              {MODES.map((m) => (
-                <th key={m} className="px-3 py-2.5 text-center font-medium">
-                  {MODE_LABEL[m]}
-                </th>
-              ))}
-            </tr>
-          </thead>
-          <tbody>
-            {PARTS.map((p) => (
-              <tr key={p} className="h-11 border-b border-border last:border-b-0">
-                <td className="px-3">{PART_LABEL[p]}</td>
-                {MODES.map((m) => (
-                  <td key={m} className="px-3 text-center">
-                    <RadioGroup value={d.parts[p]} onValueChange={(v) => setPart(p, v as PartMode)} className="inline-flex">
-                      <RadioGroupItem value={m} aria-label={`${PART_LABEL[p]}: ${MODE_LABEL[m]}`} />
-                    </RadioGroup>
-                  </td>
-                ))}
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </SheetSection>
+      <PriceParts d={d} setD={setD} />
 
-      <SheetSection title="Columns">
+      <SheetSection title="Decimals">
         <div className="grid grid-cols-2 gap-x-6 gap-y-5">
-          <SheetField label="Fee columns">
-            <Segments
-              value={d.feeColumns}
-              options={[
-                ["one", "One column"],
-                ["each", "Column per fee"],
-              ]}
-              onChange={(feeColumns) => setD((x) => ({ ...x, feeColumns }))}
-              disabled={d.parts.fee !== "separate"}
-              label="Fee columns"
-            />
-          </SheetField>
-          <SheetField label="Tax columns">
-            <Segments
-              value={d.taxColumns}
-              options={[
-                ["one", "One column"],
-                ["each", "Column per tax"],
-              ]}
-              onChange={(taxColumns) => setD((x) => ({ ...x, taxColumns }))}
-              disabled={d.parts.tax !== "separate"}
-              label="Tax columns"
-            />
-          </SheetField>
-          <SheetField label="Quantity">
-            <InputGroup>
-              <InputGroupInput
-                type="number"
-                min={1}
-                value={String(d.quantity)}
-                onChange={(e) => setD((x) => ({ ...x, quantity: Math.max(1, Number(e.target.value) || 1) }))}
-                aria-label="Quantity in gallons"
-              />
-              <InputGroupAddon align="inline-end">
-                <InputGroupText>gal</InputGroupText>
-              </InputGroupAddon>
-            </InputGroup>
-          </SheetField>
           <SheetField label="Decimal places">
             <Combobox
               className="w-full"
@@ -255,34 +183,43 @@ export function NoticeTemplateSheet({
   const n = useNotices();
   const log = useChangeLog();
   const creating = id === null;
-  const [start] = React.useState<TemplateDraft>(() => draftOf(n.templates.find((x) => x.id === id)));
-  const [d, setD] = React.useState<TemplateDraft>(start);
+  const [d, setD] = React.useState<TemplateDraft>(() => draftOf(n.templates.find((x) => x.id === id)));
   const saveState = useDraftSaveState(d, !creating);
   const [expanded, setExpanded] = React.useState<number | null>(null);
 
+  /* CLOSING KEEPS THE LAST EDIT — one made inside the 600ms is saved on the way out. */
+  const unsaved = React.useRef<(() => void) | null>(null);
+  React.useEffect(() => () => unsaved.current?.(), []);
   React.useEffect(() => {
     if (creating) return;
-    const t = window.setTimeout(() => {
-      if (!d.name.trim() || JSON.stringify(d) === JSON.stringify(start)) return;
-      updateTemplate({ ...d, name: d.name.trim(), id: id!, editedAt: NOW, editedBy: CURRENT_USER }, CURRENT_USER);
-    }, 600);
+    const save = () => {
+      unsaved.current = null;
+      const next = { ...d, name: d.name.trim() && freeTemplateName(d.name, id!) };
+      /* Against what is stored, not what it opened with — an edit put back is saved too. */
+      if (!next.name || JSON.stringify(next) === JSON.stringify(draftOf(templateOf(id!)))) return;
+      updateTemplate({ ...next, id: id!, editedAt: NOW, editedBy: CURRENT_USER }, CURRENT_USER);
+    };
+    unsaved.current = save;
+    const t = window.setTimeout(save, 600);
     return () => window.clearTimeout(t);
   }, [d]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const usedBy = n.rules.filter((r) => r.templateId === id);
   /* THE PREVIEW — the first rule on this template, else the first rule. */
   const sample = usedBy[0] ?? n.rules[0];
+  /* The preview follows an edit; it never holds up typing. */
+  const shown = React.useDeferredValue(d);
+  const run = React.useMemo(() => (sample ? runRule(sample, log.rows, log.entityMap, n.holds, NOW) : null), [sample, log.rows, log.entityMap, n.holds]);
   const emails = React.useMemo(() => {
-    if (!sample) return [];
-    const run = runRule(sample, log.rows, log.entityMap, n.holds, NOW);
-    const tpl: NoticeTemplate = { ...d, id: id ?? "draft", editedAt: NOW, editedBy: CURRENT_USER };
+    if (!sample || !run) return [];
+    const tpl: NoticeTemplate = { ...shown, id: id ?? "draft", editedAt: NOW, editedBy: CURRENT_USER };
     return emailsOf(sample, run, { recipients: n.recipients, template: tpl, overrides: n.reps, sendId: "preview", t: NOW }).filter((e) => e.status !== "noRecipient");
-  }, [d, sample, log.rows, log.entityMap, n.holds, n.recipients, n.reps, id]);
+  }, [shown, sample, run, n.recipients, n.reps, id]);
 
   const missing = [!d.name.trim() && { key: "name", label: "Enter a name", target: "tpl-details" }].filter(Boolean) as { key: string; label: string; target: string }[];
   const create = () => {
     if (missing.length) return;
-    const t = createTemplate({ ...d, name: d.name.trim() }, CURRENT_USER);
+    const t = createTemplate({ ...d, name: freeTemplateName(d.name) }, CURRENT_USER);
     toast.success(`${t.name} created`);
     onCreated?.(t.id);
     onClose();
@@ -295,9 +232,9 @@ export function NoticeTemplateSheet({
       onOpenChange={(v) => !v && onClose()}
       mode={creating ? "create" : "edit"}
       fit={{ tables: [[200, 150, 150, 150]], rail: true }}
-      createTitle="Create template"
-      editTitle={d.name || "Template"}
-      createAction="Create template"
+      createTitle="Create email template"
+      editTitle={d.name || "Email template"}
+      createAction="Create email template"
       editAction=""
       showCancel={false}
       noFooter={!creating}
@@ -337,19 +274,6 @@ export function NoticeTemplateSheet({
       </div>
       {expanded !== null && <EmailSheet emails={emails} start={expanded} level={2} onClose={() => setExpanded(null)} />}
     </RecordSheet>
-  );
-}
-
-/** Two or three choices side by side — the shared segmented toggle. */
-function Segments<T extends string>({ value, options, onChange, disabled, label }: { value: T; options: [T, string][]; onChange: (v: T) => void; disabled?: boolean; label: string }) {
-  return (
-    <ToggleGroup type="single" variant="outline" size="sm" value={value} onValueChange={(v) => v && onChange(v as T)} disabled={disabled} aria-label={label} className="w-fit">
-      {options.map(([v, text]) => (
-        <ToggleGroupItem key={v} value={v} className="px-3 text-sm font-normal data-[state=on]:font-medium">
-          {text}
-        </ToggleGroupItem>
-      ))}
-    </ToggleGroup>
   );
 }
 

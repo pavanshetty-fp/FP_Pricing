@@ -25,6 +25,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { SheetField, SheetSection } from "@/components/side-sheet/parts";
 import { TableCellInput, TableCellMultiSelect, TableCellSelect, TableRowRemove } from "@/components/form-layout/table-cells";
 import { HangingAdd } from "../HangingAdd";
+import { HangingPick, addPicked } from "./HangingPick";
 import { PendingStrip, attend } from "../PendingStrip";
 import { CELL, RecordSheet } from "../RecordSheet";
 import { ActivityCard, RailCard, SheetRail, type TimelineEntry } from "../SheetCards";
@@ -1490,7 +1491,25 @@ function TargetSection({
     );
 
   return (
-    <RecipeSection id={id} tag={tag} rest={rest} last={exclude} hanging={exclude || rows.some((t) => !!t.customerId) ? <HangingAdd label={exclude ? "Add exclusion" : "Add customer"} onClick={add} /> : undefined}>
+    <RecipeSection id={id} tag={tag} rest={rest} last={exclude} hanging={
+        exclude || rows.some((t) => !!t.customerId) ? (
+          <HangingPick
+            label={exclude ? "Add exclusion" : "Add customer"}
+            unitLabel="customer"
+            options={customers}
+            taken={rows.filter((t) => t.customerId).map((t) => customerOf(t.customerId).name)}
+            onPick={(names) =>
+              onChange(
+                addPicked(
+                  rows,
+                  (t) => !t.customerId && !t.shiptoIds.length && !t.productIds.length,
+                  names.map((n) => ({ ...blankTarget(), customerId: customerByName.get(n)! })),
+                ),
+              )
+            }
+          />
+        ) : undefined
+      }>
       <table className="w-full table-fixed border-collapse">
         <colgroup>
           <col className={exclude ? "w-[26%]" : "w-[28%]"} />

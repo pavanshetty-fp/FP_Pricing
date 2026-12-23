@@ -1,5 +1,6 @@
 import * as React from "react";
 import { DAY, NOW, passes, readSetting, type ConfigRow, type EntityMap } from "./changeLog";
+import { ASSUMED_GALLONS, basisFrom, loadCosts, type Basis, type QuantityRow, type QuantityTemplate } from "./noticeQuantity";
 import { VENDOR_RATE_ID } from "./vendorPricing";
 import { customerIn, useTenant } from "./tenant";
 import { CATEGORIES, CUSTOMERS, PRODUCTS, SHIPTOS, customerOf, productOf, shiptoOf, shiptosOfCustomer, type Contact } from "./seed";
@@ -26,9 +27,11 @@ import { CATEGORIES, CUSTOMERS, PRODUCTS, SHIPTOS, customerOf, productOf, shipto
   · base price not updated today — only yesterday's price is there.
   An email whose every line is left out is not sent.
 
-  SAMPLE: freight is a per-gallon estimate drawn per ship-to × product until
-  the freight engine hands Pricing a per-gallon figure; which lines miss
-  their base price is drawn per day.
+  FREIGHT AND FEES ARE FOR A LOAD (Yash, 2026-12-23) — the rule's quantity
+  template (or its own quantity) says how many gallons, from which benchmark
+  terminal; see noticeQuantity.ts. The base price never depends on it.
+
+  SAMPLE: which lines miss their base price is drawn per day.
 */
 
 // ------------------------------------------------------------------ types --
@@ -36,19 +39,20 @@ import { CATEGORIES, CUSTOMERS, PRODUCTS, SHIPTOS, customerOf, productOf, shipto
 export type Part = "margin" | "fee" | "tax" | "freight" | "adders";
 export const PARTS: Part[] = ["margin", "fee", "tax", "freight", "adders"];
 export const PART_LABEL: Record<Part, string> = { margin: "Margin", fee: "Fee", tax: "Taxes", freight: "Freight", adders: "Adders" };
-/** Show separately (its own column) · Include in price (folded into Price) · Don't show. */
+/** Include in base price (folded into Price) · Show separately (its own
+ *  column) · Not shown (not charged in what the email quotes). */
 export type PartMode = "separate" | "include" | "hide";
-export const MODE_LABEL: Record<PartMode, string> = { separate: "Show separately", include: "Include in price", hide: "Don't show" };
+export const MODE_LABEL: Record<PartMode, string> = { include: "Include in base price", separate: "Show separately", hide: "Not shown" };
 
 export interface NoticeTemplate {
   id: string;
   name: string;
   isDefault?: boolean;
+  /** Made inside a notice rule — that rule edits it in place. */
+  custom?: boolean;
   parts: Record<Part, PartMode>;
   feeColumns: "one" | "each";
   taxColumns: "one" | "each";
-  /** Gallons the price is quoted for. */
-  quantity: number;
   /** Decimal places; null = the tenant's setting. */
   decimals: number | null;
   subject: string;
@@ -130,6 +134,10 @@ export interface NoticeRule {
   schedule: SendSlot[];
   holidays: string[];
   templateId: string;
+  /** null = Custom: one quantity and terminal, below, for every product. */
+  quantityTemplateId: string | null;
+  /** With a template: what a product it has no row for is priced at. */
+  quantity: Basis;
   createdAt: number;
   audit: Audit[];
 }
@@ -172,8 +180,12 @@ export interface PriceLine {
   /** PASSED THROUGH — the vendor's figure, known only on the order. */
   onOrder?: { fee: boolean; tax: boolean };
   freight: number;
+  /** No rate for this load — put in on the order. */
+  freightQuoted?: boolean;
   adders: number;
   total: number;
+  /** The load it is priced for. */
+  basis: Basis;
 }
 
 export type SkipReason = "noPricing" | "noBase" | "vendor" | "stale";
@@ -311,25 +323,39 @@ function missingBase(r: ConfigRow, t: number): SkipReason | null {
 
 /** The line as the Pricing engine prices it at `t`. Today is the
  *  configuration's own base; an earlier day carries that day's move. */
-export function priceLine(r: ConfigRow, ents: EntityMap, t: number): PriceLine {
+export function priceLine(r: ConfigRow, ents: EntityMap, t: number, basis: Basis): PriceLine {
   const today = dayKey(t) === dayKey(NOW);
   const base = today ? r.base : r.base + Math.round((hash(`bm${r.id}${dayKey(t)}`) - 0.5) * 600) / 10000;
   const margin = readSetting(r, "margin", ents).value - r.discount;
   const onOrder = { fee: passes(r, "fee"), tax: passes(r, "tax") };
-  const fees = (onOrder.fee ? [] : r.fees).map((id) => ({ name: ents.get(id)?.name ?? id, value: ents.get(id)?.value ?? 0 }));
+  const load = loadCosts(r, ents, basis, t);
+  /* ONE CHARGE PER FEE — a fee already in the configured price is not billed
+     again for the load. */
+  const own = r.fees.map((id) => ({ name: ents.get(id)?.name ?? id, value: ents.get(id)?.value ?? 0 }));
+  const named = new Set(own.map((f) => f.name.toLowerCase()));
+  const fees = onOrder.fee ? [] : [...own, ...load.fees.filter((f) => !named.has(f.name.toLowerCase()))];
   const taxes = (onOrder.tax ? [] : r.taxes).map((id) => ({ name: ents.get(id)?.name ?? id, value: ents.get(id)?.value ?? 0 }));
   const adders = readSetting(r, "adder", ents).value;
-  const freight = Math.round((0.03 + hash(`fr${r.id}`) * 0.12) * 10000) / 10000;
+  const freight = load.freight;
   const total = base + margin + fees.reduce((n, f) => n + f.value, 0) + taxes.reduce((n, x) => n + x.value, 0) + adders + freight;
-  return { rowId: r.id, shiptoId: r.shiptoId, productId: r.productId, base, margin, fees, taxes, onOrder: onOrder.fee || onOrder.tax ? onOrder : undefined, freight, adders, total };
+  return { rowId: r.id, shiptoId: r.shiptoId, productId: r.productId, base, margin, fees, taxes, onOrder: onOrder.fee || onOrder.tax ? onOrder : undefined, freight, freightQuoted: load.quoted || undefined, adders, total, basis };
 }
+
+type Quantity = Pick<NoticeRule, "quantityTemplateId" | "quantity">;
+/** The load a rule prices a product at. */
+export const basisOf = (rule: Quantity, productId: string): Basis => {
+  const tpl = rule.quantityTemplateId ? quantityTemplateOf(rule.quantityTemplateId) : undefined;
+  return tpl ? basisFrom(tpl, productId, rule.quantity) : { gallons: rule.quantity.gallons || ASSUMED_GALLONS, terminal: rule.quantity.terminal };
+};
+/** The products a rule prices — the configured ones in its scope. */
+export const pricedProducts = (rule: Pick<NoticeRule, "scope">, rows: ConfigRow[]) => [...new Set(rowsOf(rule, rows).filter((r) => r.configured).map((r) => r.productId))];
 
 export interface RunResult {
   lines: PriceLine[];
   leftOut: LeftOut[];
 }
 
-export function runRule(rule: Pick<NoticeRule, "scope">, rows: ConfigRow[], ents: EntityMap, holds: Hold[], t: number): RunResult {
+export function runRule(rule: Pick<NoticeRule, "scope"> & Quantity, rows: ConfigRow[], ents: EntityMap, holds: Hold[], t: number): RunResult {
   const lines: PriceLine[] = [];
   const leftOut: LeftOut[] = [];
   for (const r of rowsOf(rule, rows)) {
@@ -352,7 +378,7 @@ export function runRule(rule: Pick<NoticeRule, "scope">, rows: ConfigRow[], ents
       leftOut.push({ ...base, reason: miss });
       continue;
     }
-    lines.push(priceLine(r, ents, t));
+    lines.push(priceLine(r, ents, t, basisOf(rule, r.productId)));
   }
   return { lines, leftOut };
 }
@@ -441,7 +467,6 @@ const TEMPLATES: NoticeTemplate[] = [
     parts: { margin: "separate", fee: "separate", tax: "separate", freight: "separate", adders: "separate" },
     feeColumns: "one",
     taxColumns: "one",
-    quantity: 1,
     decimals: null,
     subject: "Today's pricing for {Customer}",
     logo: "fleetpanda-fuels-logo.png",
@@ -456,7 +481,6 @@ const TEMPLATES: NoticeTemplate[] = [
     parts: { margin: "include", fee: "include", tax: "include", freight: "include", adders: "include" },
     feeColumns: "one",
     taxColumns: "one",
-    quantity: 1,
     decimals: null,
     subject: "Your price today — {Customer}",
     logo: "fleetpanda-fuels-logo.png",
@@ -470,7 +494,6 @@ const TEMPLATES: NoticeTemplate[] = [
     parts: { margin: "include", fee: "include", tax: "separate", freight: "separate", adders: "include" },
     feeColumns: "one",
     taxColumns: "each",
-    quantity: 1,
     decimals: 5,
     subject: "Today's pricing for {Customer}",
     logo: "fleetpanda-fuels-logo.png",
@@ -484,7 +507,6 @@ const TEMPLATES: NoticeTemplate[] = [
     parts: { margin: "include", fee: "include", tax: "hide", freight: "hide", adders: "include" },
     feeColumns: "one",
     taxColumns: "one",
-    quantity: 1,
     decimals: null,
     subject: "Today's pricing for {Customer}",
     logo: "fleetpanda-fuels-logo.png",
@@ -494,7 +516,47 @@ const TEMPLATES: NoticeTemplate[] = [
   },
 ];
 
+/* QUANTITY TEMPLATES — the load each product is priced for. */
+const qrow = (category: string, gallons: number, terminal: string, productIds: string[] | null = null): QuantityRow => ({ categoryId: cat(category), productIds, gallons, terminal });
+const QUANTITY_TEMPLATES: QuantityTemplate[] = [
+  {
+    id: "qt-tank-wagon",
+    name: "Tank wagon loads",
+    rows: [qrow("Diesel", 1000, "Pasadena terminal"), qrow("Gasoline", 5000, "Pasadena terminal")],
+    editedAt: NOW - 12 * DAY,
+    editedBy: "Yash J",
+  },
+  {
+    id: "qt-mixed",
+    name: "Mixed loads",
+    rows: [qrow("Diesel", 2500, "Port Fourchon terminal"), qrow("Gasoline", 5000, "", ["u87", "u87e"]), qrow("Gasoline", 2500, "Houma terminal", ["p91", "p93"])],
+    editedAt: NOW - 20 * DAY,
+    editedBy: "Anna L",
+  },
+  {
+    id: "qt-transport",
+    name: "Transport loads",
+    rows: [qrow("Diesel", 7500, "Odessa terminal")],
+    editedAt: NOW - 31 * DAY,
+    editedBy: "Abby M",
+  },
+];
+/** Each seeded rule's quantity: a template, or its own. */
+const QUANTITY_OF: Record<string, Pick<NoticeRule, "quantityTemplateId"> & Partial<Pick<NoticeRule, "quantity">>> = {
+  "pn-1001": { quantityTemplateId: "qt-mixed" },
+  "pn-1002": { quantityTemplateId: "qt-transport" },
+  "pn-1004": { quantityTemplateId: "qt-tank-wagon" },
+  "pn-1005": { quantityTemplateId: "qt-tank-wagon" },
+  "pn-1006": { quantityTemplateId: null, quantity: { gallons: 2500, terminal: "Natchez terminal" } },
+  "pn-1008": { quantityTemplateId: "qt-mixed", quantity: { gallons: 1000, terminal: "Houma terminal" } },
+  "pn-1009": { quantityTemplateId: null, quantity: { gallons: 5000, terminal: "" } },
+  "pn-1010": { quantityTemplateId: null, quantity: { gallons: 1000, terminal: "Morgan City terminal" } },
+};
+
 const audit0 = (at: number, by: string): Audit[] => [{ at, by, changes: ["Created"] }];
+
+/** A rule's own quantity before anyone sets it. */
+export const BLANK_QUANTITY: Basis = { gallons: ASSUMED_GALLONS, terminal: "" };
 
 const RULES: NoticeRule[] = ([
   { id: "pn-1001", code: "PN-1001", name: "OnSite daily diesel", scope: [all("onsite", [cat("Diesel")])], schedule: [{ days: WEEKDAYS, times: [T(18)] }], templateId: "tpl-standard" },
@@ -505,7 +567,7 @@ const RULES: NoticeRule[] = ([
   { id: "pn-1008", code: "PN-1008", name: "Bayou all products", scope: [all("bayou")], schedule: [{ days: WEEKDAYS, times: [T(8, 30)] }], templateId: "tpl-standard" },
   { id: "pn-1009", code: "PN-1009", name: "Lone Star gasoline", scope: [all("lonestar", [cat("Gasoline")])], schedule: [{ days: WEEKDAYS, times: [T(6, 30), T(14)] }, { days: [6], times: [T(8)] }], templateId: "tpl-before-tax" },
   { id: "pn-1010", code: "PN-1010", name: "Marine & coastal", scope: [all("pelican"), all("coastal")], schedule: [{ days: WEEKDAYS, times: [T(9, 45)] }], templateId: "tpl-standard" },
-] as (Pick<NoticeRule, "id" | "code" | "name" | "scope" | "schedule" | "templateId">)[]).map((r, i): NoticeRule => ({ ...r, active: true, holidays: ["Christmas Day", "Thanksgiving Day"], createdAt: NOW - (90 - i * 6) * DAY, audit: audit0(NOW - (90 - i * 6) * DAY, i % 2 ? "Anna L" : "Yash J") }));
+] as (Pick<NoticeRule, "id" | "code" | "name" | "scope" | "schedule" | "templateId">)[]).map((r, i): NoticeRule => ({ ...r, quantity: BLANK_QUANTITY, ...QUANTITY_OF[r.id], active: true, holidays: ["Christmas Day", "Thanksgiving Day"], createdAt: NOW - (90 - i * 6) * DAY, audit: audit0(NOW - (90 - i * 6) * DAY, i % 2 ? "Anna L" : "Yash J") }));
 
 const FIRST = ["Nora", "Marcus", "Kim", "Monica", "Tasha", "Trent", "Hank", "Luis", "Avery", "Glen", "Rosa", "Rhett", "Dana", "Leon", "Carla", "Wade", "Jesse", "Abby"];
 const LAST = ["Nunez", "Tran", "Landry", "Pruitt", "Garza", "Castillo", "Guidry", "Keller", "Fontenot", "Ortiz", "Moss", "Broussard", "Holloway", "Boudreaux"];
@@ -578,6 +640,7 @@ function seedSends(rules: NoticeRule[]): Send[] {
 interface State {
   rules: NoticeRule[];
   templates: NoticeTemplate[];
+  quantityTemplates: QuantityTemplate[];
   recipients: Recipient[];
   holds: Hold[];
   sends: Send[];
@@ -589,6 +652,7 @@ interface State {
 let state: State = {
   rules: RULES,
   templates: TEMPLATES,
+  quantityTemplates: QUANTITY_TEMPLATES,
   recipients: seedRecipients(),
   holds: HOLDS,
   sends: seedSends(RULES),
@@ -629,6 +693,7 @@ export function useNotices(): State {
 export const noticesNow = () => state;
 
 export const templateOf = (id: string) => state.templates.find((t) => t.id === id) ?? state.templates[0];
+export const quantityTemplateOf = (id: string) => state.quantityTemplates.find((t) => t.id === id);
 export const ruleOf = (id: string) => state.rules.find((r) => r.id === id);
 
 let seq = 0;
@@ -647,11 +712,15 @@ export function updateRule(rule: NoticeRule, changes: string[], session: string,
   const prev = state.rules.find((x) => x.id === rule.id);
   if (!prev) return;
   const last = prev.audit[prev.audit.length - 1] as Audit & { session?: string };
+  const sameSession = !!last?.session && last.session === session;
   const audit = changes.length
-    ? last?.session === session
+    ? sameSession
       ? [...prev.audit.slice(0, -1), { ...last, at: Date.now(), changes }]
       : [...prev.audit, { at: Date.now(), by, changes, session } as Audit]
-    : prev.audit;
+    : /* Everything put back — the session's entry goes with it. */
+      sameSession
+      ? prev.audit.slice(0, -1)
+      : prev.audit;
   /* Future sends follow the rule's times and days. */
   const sends = [...state.sends.filter((s) => s.ruleId !== rule.id || s.at <= NOW || s.trigger !== "scheduled"), ...seedSends([rule]).filter((s) => s.at > NOW)].sort((a, b) => a.at - b.at);
   set({ rules: state.rules.map((x) => (x.id === rule.id ? { ...rule, audit } : x)), sends });
@@ -663,6 +732,20 @@ export function setRuleActive(id: string, active: boolean, by: string) {
   updateRule({ ...r, active }, [active ? "Activated" : "Deactivated"], uid("s"), by);
 }
 
+/** A template name no other template of its kind has — a clash gets (2), (3)… */
+export function freeTemplateName(name: string, exceptId?: string, among: { id: string; name: string }[] = state.templates): string {
+  const taken = new Set(among.filter((t) => t.id !== exceptId).map((t) => t.name.toLowerCase()));
+  const stem = name.trim();
+  let out = stem;
+  for (let k = 2; taken.has(out.toLowerCase()); k++) out = `${stem} (${k})`;
+  return out;
+}
+/** "Standard · Dec 15, 2026" — a copy of a copy keeps the first name. */
+export function datedTemplateName(base: string): string {
+  const stem = base.replace(/ · [A-Z][a-z]{2} \d{1,2}, \d{4}( \(\d+\))?$/, "");
+  return freeTemplateName(`${stem} · ${new Date(NOW).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" })}`);
+}
+
 export function createTemplate(t: Omit<NoticeTemplate, "id" | "editedAt" | "editedBy">, by: string): NoticeTemplate {
   const tpl = { ...t, id: uid("tpl"), editedAt: Date.now(), editedBy: by };
   set({ templates: [...state.templates, tpl] });
@@ -670,6 +753,15 @@ export function createTemplate(t: Omit<NoticeTemplate, "id" | "editedAt" | "edit
 }
 export function updateTemplate(t: NoticeTemplate, by: string) {
   set({ templates: state.templates.map((x) => (x.id === t.id ? { ...t, editedAt: Date.now(), editedBy: by } : x)) });
+}
+
+export function createQuantityTemplate(t: Pick<QuantityTemplate, "name" | "rows">, by: string): QuantityTemplate {
+  const tpl = { ...t, name: freeTemplateName(t.name, undefined, state.quantityTemplates), id: uid("qt"), editedAt: Date.now(), editedBy: by };
+  set({ quantityTemplates: [...state.quantityTemplates, tpl] });
+  return tpl;
+}
+export function updateQuantityTemplate(id: string, t: Pick<QuantityTemplate, "name" | "rows">, by: string) {
+  set({ quantityTemplates: state.quantityTemplates.map((x) => (x.id === id ? { ...x, ...t, name: freeTemplateName(t.name, id, state.quantityTemplates), editedAt: Date.now(), editedBy: by } : x)) });
 }
 
 export function saveRecipient(r: Omit<Recipient, "id"> & { id?: string }): Recipient {

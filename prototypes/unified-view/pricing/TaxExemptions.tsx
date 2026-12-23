@@ -7,7 +7,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { SheetField, SheetSection } from "@/components/side-sheet/parts";
 import { TableCellCombobox, TableCellInput, TableRequiredLabel, TableRowRemove } from "@/components/form-layout/table-cells";
-import { HangingAdd } from "../HangingAdd";
+import { HangingPick, addPicked } from "./HangingPick";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -311,7 +311,6 @@ export function ExemptionTable({
   disabled?: boolean;
   title?: string;
 }) {
-  const [added, setAdded] = React.useState<number | null>(null);
   const setRow = (i: number, p: Partial<ExemptionDraft>) => setRows(rows.map((r, k) => (k === i ? { ...r, ...p } : r)));
   const byName = (n: string) => offered.find((t) => t.name === n);
   const left = offered.filter((t) => !rows.some((r) => r.taxId === t.id));
@@ -335,13 +334,13 @@ export function ExemptionTable({
       id="ex-taxes"
       flush
       hanging={
-        <HangingAdd
+        <HangingPick
           label="Add tax"
-          disabled={disabled || !left.length || rows.some((r) => !r.taxId)}
-          onClick={() => {
-            setAdded(rows.length);
-            setRows([...rows, { taxId: "", reason: "", other: "", cert: "" }]);
-          }}
+          unitLabel="tax"
+          disabled={disabled}
+          options={offered.map((x) => x.name)}
+          taken={rows.filter((r) => r.taxId).map((r) => offered.find((x) => x.id === r.taxId)?.name ?? "")}
+          onPick={(names) => setRows(addPicked(rows, (r) => !r.taxId, names.map((n) => ({ taxId: byName(n)!.id, reason: "", other: "", cert: "" }))))}
         />
       }
     >
@@ -383,7 +382,6 @@ export function ExemptionTable({
                       placeholder="Select taxes"
                       unitLabel="tax"
                       disabled={disabled}
-                      autoFocus={i === added}
                       aria-label={`Tax, row ${i + 1}`}
                       onChange={(names) => {
                         const ids = names.map((n) => byName(n)?.id).filter(Boolean) as string[];
@@ -515,7 +513,6 @@ function CustomerTaxTable({ customerId, bare }: { customerId: string; bare?: boo
   const applicable = useApplicable(customerId);
   const total = shiptosOfCustomer(customerId).length;
   const [editing, setEditing] = React.useState<Tax | null>(null);
-  const [adding, setAdding] = React.useState(false);
   /* WHAT CAN BE ADDED — the tenant's location-based excise not listed yet. */
   const addable = store.taxes.filter(
     (t) =>
@@ -528,7 +525,14 @@ function CustomerTaxTable({ customerId, bare }: { customerId: string; bare?: boo
   return (
     <TaxFrame
       bare={bare}
-      hanging={<HangingAdd label="Add tax" disabled={adding || !addable.length} onClick={() => setAdding(true)} />}
+      hanging={
+        <HangingPick
+          label="Add tax"
+          unitLabel="tax"
+          options={addable.map((x) => x.name)}
+          onPick={(names) => addTaxes(customerId, names.map((n) => addable.find((x) => x.name === n)!.id), taxName)}
+        />
+      }
     >
       <table className="w-full table-fixed border-collapse">
         <colgroup>
@@ -610,31 +614,6 @@ function CustomerTaxTable({ customerId, bare }: { customerId: string; bare?: boo
               </tr>
             );
           })}
-          {adding && (
-            <tr className={TR}>
-              <td className="relative p-0">
-                {/* SEVERAL TAXES MAKE ROWS — each picked tax its own row. */}
-                <SelectionTabsMultiSelect
-                  values={[]}
-                  options={addable.map((x) => x.name)}
-                  placeholder="Select taxes"
-                  unitLabel="tax"
-                  autoFocus
-                  aria-label="Tax, new row"
-                  onChange={(names) => {
-                    const ids = names.map((n) => addable.find((x) => x.name === n)?.id).filter(Boolean) as string[];
-                    if (!ids.length) return;
-                    addTaxes(customerId, ids, taxName);
-                    setAdding(false);
-                  }}
-                />
-              </td>
-              <td colSpan={4} />
-              <td className={BIN_TD}>
-                <TableRowRemove aria-label="Remove tax, new row" onRemove={() => setAdding(false)} />
-              </td>
-            </tr>
-          )}
         </tbody>
       </table>
       {editing && <ExemptDialog customerId={customerId} tax={editing} onClose={() => setEditing(null)} />}

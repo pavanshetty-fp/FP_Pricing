@@ -625,10 +625,10 @@ export function OrderDetailsSheet({ order: o, onClose, level }: { order: PricedO
             <table className="w-full table-fixed border-collapse text-sm">
               <colgroup>
                 <col />
-                <col style={{ width: 110 }} />
-                <col style={{ width: 204 }} />
+                <col style={{ width: 96 }} />
+                <col style={{ width: 196 }} />
                 <col style={{ width: 120 }} />
-                <col style={{ width: 112 }} />
+                <col style={{ width: 88 }} />
               </colgroup>
               <thead>
                 <tr className="border-b border-border bg-fp-table-header">
@@ -854,7 +854,7 @@ export function OrderDetailsSheet({ order: o, onClose, level }: { order: PricedO
                                   one order; the line stays, with what is charged. */}
                               {x.cut && <Pill kind={x.cut.kind === "dropped" ? "caution" : "info"} className="shrink-0">{x.cut.kind === "dropped" ? "Dropped" : "Reduced"}</Pill>}
                             </span>
-                            <span className="truncate text-xs text-muted-foreground">
+                            <span className="text-xs text-muted-foreground">
                               {x.state === "applied" ? "Applied on review" : x.why}
                               {x.cut && ` · ${x.cut.text}`}
                             </span>

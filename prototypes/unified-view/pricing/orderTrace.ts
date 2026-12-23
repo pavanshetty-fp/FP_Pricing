@@ -178,7 +178,7 @@ export function buildOrders(
   for (const r of rows) if (r.configured) byShipto.set(r.shiptoId, [...(byShipto.get(r.shiptoId) ?? []), r]);
   /* A PRODUCT'S PRICE PER GALLON — base, margin, adders and taxes as set. */
   /* A LIVE CONTRACT PRICES THE FUEL FIRST — its price replaces the base. */
-  const contractAt = (r: ConfigRow, t: number) => (r.channel === "3pl" ? null : contractPricing(r.customerId, r.shiptoId, r.productId, t));
+  const contractAt = (r: ConfigRow, t: number) => contractPricing(r.customerId, r.shiptoId, r.productId, t);
   const partsOfRow = (r: ConfigRow, g: number, t: number) => {
     const rt = ents.get(r.rateType)?.name ?? "Base";
     const mk = ents.get(r.market)?.name ?? "";

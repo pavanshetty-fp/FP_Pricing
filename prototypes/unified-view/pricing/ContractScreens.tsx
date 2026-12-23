@@ -73,6 +73,7 @@ import {
   contractById,
   deleteContract,
   fmtDay,
+  lastPosted,
   pendingOf,
   reconOf,
   restoreContract,
@@ -88,7 +89,7 @@ import {
   type TermKey,
   type Usage,
 } from "./contracts";
-import { AckSheet, ContractFormSheet, DocumentSheet, OrderSheet, PaymentSheet, SimulateSheet, UpdateSheet, gal, money2, money4, type Opened } from "./ContractForms";
+import { AckSheet, ContractFormSheet, DocumentSheet, OrderSheet, PaymentSheet, ReleaseDialog, SimulateSheet, UpdateSheet, gal, money2, money4, type Opened } from "./ContractForms";
 
 /*
   CONTRACT MANAGEMENT — THE PAGES (Yash, 2026-12-21). A rail item with its
@@ -184,6 +185,7 @@ export function ContractSheets({ open, setOpen }: { open: Opened | null; setOpen
       {top?.sheet === "order" && (top.simulate ? <SimulateSheet key={`simulate:${top.id}`} id={top.id} level={level} onClose={close} /> : <OrderSheet key={`order:${top.id}`} id={top.id} level={level} onClose={close} />)}
             {top?.sheet === "payment" && <PaymentSheet id={top.id} level={level} onClose={close} />}
       {top?.sheet === "document" && <DocumentSheet id={top.id} level={level} onClose={close} />}
+      {top?.sheet === "release" && <ReleaseDialog key={`release:${top.id}`} id={top.id} onClose={close} />}
       {top?.sheet === "ack" && <AckSheet id={top.id} level={level} onClose={close} />}
     </>
   );
@@ -694,7 +696,9 @@ const codeOf = (id: string) => contractById(id)?.code ?? id;
 /** Where the rest of a split line went, or where it came from. */
 const splitText = (e: LedgerEntry) =>
   e.kind === "overage"
-    ? "At overage price"
+    ? e.overagePrice === "standard"
+      ? "At standard price"
+      : "At overage price"
     : e.to === e.contractId
       ? "Rest as overage"
       : e.to
@@ -820,20 +824,23 @@ function ContractSheet({ id, tab, picked, onClose, onAct }: { id: string; tab?: 
           </DropdownMenuContent>
         </DropdownMenu>
       }
-      /* TWO ACTS OUTSIDE (Yash, 2026-12-22, confirmed with the PM; bends UX-76's
-         "one only", to raise with Pavan): Additional volume contract leads;
-         Create order joins it while the contract is active. An ended contract
-         can take neither, so it has no footer. */
-      noFooter={x.status === "expired" || x.status === "terminated"}
-      footerPrimary={
-        <>
+      /* THE TWO ACTS ON TOP, beside ··· (Yash, 2026-12-24, from the PM; UX-76
+         puts one primary in the footer, to raise with Pavan), both outline: neither
+         leads. Create order shows only while the contract is active. An
+         ended contract can take neither. */
+      noFooter
+      headerActions={
+        x.status !== "expired" &&
+        x.status !== "terminated" && (
+        <span className="mr-1 flex items-center gap-2">
           {x.status === "active" && (
-            <Button variant="outline" onClick={() => onAct({ sheet: "order", id: c.id })}>
+            <Button variant="outline" size="sm" onClick={() => onAct({ sheet: "order", id: c.id })}>
               Create order
             </Button>
           )}
-          <Button onClick={() => onAct({ sheet: "form", kind: "volume", fromId: c.id })}>Additional volume contract</Button>
-        </>
+          <Button variant="outline" size="sm" onClick={() => onAct({ sheet: "form", kind: "volume", fromId: c.id })}>Additional volume contract</Button>
+        </span>
+        )
       }
       onSubmit={() => {}}
     >
@@ -877,7 +884,10 @@ function ContractSheet({ id, tab, picked, onClose, onAct }: { id: string; tab?: 
               {c.basis === "index" && (
                 <>
                   <RailRow label="Benchmark" value={c.benchmark} />
-                  <RailRow label="Today's benchmark" value={c.split ? "By product" : `${money4(benchmarkRate(c.benchmark, c.productIds[0], NOW))}/gal`} />
+                  <RailRow
+                    label={!c.split && lastPosted(c.benchmark, c.productIds[0]) ? "Last posted benchmark" : "Today's benchmark"}
+                    value={c.split ? "By product" : [`${money4(benchmarkRate(c.benchmark, c.productIds[0], NOW))}/gal`, lastPosted(c.benchmark, c.productIds[0]) && fmtDay(lastPosted(c.benchmark, c.productIds[0])!)].filter(Boolean).join(" · ")}
+                  />
                   <RailRow label="Index adjustment" value={c.split ? "By product" : `${money4(c.adjustment)}/gal`} />
                   <RailRow label="Price comparison" value={comparisonLabel(c.comparison, c.benchmark)} />
                 </>
@@ -1022,7 +1032,7 @@ function contractTabs(c: Contract, s: ReturnType<typeof useContracts>, onAct: (o
   for (const e of mine) {
     /* The opening balance is gallons from before FleetPanda, not an order. */
     if (e.line.id.startsWith("open-")) continue;
-    const o = byLine.get(e.line.id) ?? { id: e.line.id, line: e.line, delivered: 0, reserved: 0, status: "", reason: "Contract checks clear" };
+    const o = byLine.get(e.line.id) ?? { id: e.line.id, line: e.line, delivered: 0, reserved: 0, status: "", reason: "—" };
     if (e.kind === "delivered") o.delivered += e.gallons;
     else if (e.kind === "reserved") o.reserved += e.gallons;
     o.status = e.line.status === "delivered" ? "Delivered" : "Reserved";
@@ -1039,7 +1049,7 @@ function contractTabs(c: Contract, s: ReturnType<typeof useContracts>, onAct: (o
     one: "order",
     columns: [
       { key: "order", label: "Order", width: 120, sortable: true },
-      { key: "status", label: "Allocation status", width: 140, sortable: true },
+      { key: "status", label: "Allocation status", width: orders.some((o) => o.line.creditHold && o.status !== "Delivered") ? 200 : 140, sortable: true },
       { key: "fulfillment", label: "Fulfillment", width: 140, sortable: true },
       { key: "carrier", label: "Driver / carrier", width: 180, sortable: true },
       { key: "product", label: "Product", width: 170, sortable: true },
@@ -1051,7 +1061,7 @@ function contractTabs(c: Contract, s: ReturnType<typeof useContracts>, onAct: (o
       { key: "reserved", label: "Reserved (gal)", width: 120, sortable: true },
       { key: "delivered", label: "Delivered (gal)", width: 120, sortable: true },
       { key: "bol", label: "BOL number", width: 130, sortable: true },
-      { key: "reason", label: "Blocked reason", width: 190, sortable: true },
+      { key: "reason", label: "Blocked reason", width: orders.some((o) => o.status === "Blocked") ? 290 : 150, sortable: true },
       { key: "documents", label: "Documents", width: 130 },
     ],
     rows: orders.map(
@@ -1070,7 +1080,7 @@ function contractTabs(c: Contract, s: ReturnType<typeof useContracts>, onAct: (o
           reserved: o.reserved ? gal(o.reserved) : "—",
           delivered: o.delivered ? gal(o.delivered) : "—",
           bol: o.line.bol ?? "Awaiting pickup",
-          status: o.status,
+          status: o.line.creditHold && o.status !== "Delivered" ? `${o.status} · Credit hold` : o.status,
           reason: o.reason,
           documents: o.line.bol ? "1 document" : "—",
         },
@@ -1086,7 +1096,23 @@ function contractTabs(c: Contract, s: ReturnType<typeof useContracts>, onAct: (o
     ],
     noOpen: true,
     renderCell: (r, key) => {
-      if (key === "status") return <Pill kind={r.status === "Blocked" ? "critical" : r.status === "Reserved" ? "info" : "success"}>{r.status}</Pill>;
+      if (key === "status")
+        return (
+          <span className="flex items-center gap-1">
+            <Pill kind={r.status === "Blocked" ? "critical" : r.status === "Reserved" ? "info" : "success"}>{r.status}</Pill>
+            {/* On credit hold an order keeps its gallons. */}
+            {byLine.get(r.id)!.line.creditHold && r.status !== "Delivered" && <Pill kind="caution">Credit hold</Pill>}
+          </span>
+        );
+      if (key === "reason" && r.status === "Blocked")
+        return (
+          <span className="flex items-center justify-between gap-2">
+            <span className="truncate">{r.text.reason}</span>
+            <Button variant="outline" size="xs" onClick={() => onAct({ sheet: "release", id: r.id })}>
+              Release order
+            </Button>
+          </span>
+        );
       if (key === "documents") {
         const o = byLine.get(r.id)!;
         return o.line.bol ? <DocumentsCell owner={o.line.orderId} files={[{ name: `BOL ${o.line.bol}.pdf`, kind: "BOL" }]} /> : dash;

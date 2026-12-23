@@ -12,9 +12,8 @@ when the sample data changes, so pick live examples on the day using the cues be
 
 - Open the link and sign in. It lands on **Pricing › Change log › Activity feed**.
 - Use light mode, at 1280px wide or more.
-- **Open records as full pages:** on Activity feed press the **Settings gear** → **Information page view** →
-  **Full page**. Your browser remembers it, and every change and order trace then opens full page.
-  (FPDS's default is a side sheet; the choice is per browser, IX-92.)
+- **Records open as full pages** by default. If yours doesn't, open the account menu → **Settings** →
+  **Information page view** → **Full page**.
 - Close any sheet that's open. Leave the sidebar expanded.
 
 ## 1. The problem (1 min, no clicking)

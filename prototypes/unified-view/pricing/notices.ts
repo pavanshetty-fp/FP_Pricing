@@ -28,8 +28,8 @@ import { CATEGORIES, CUSTOMERS, PRODUCTS, SHIPTOS, customerOf, productOf, shipto
   An email whose every line is left out is not sent.
 
   FREIGHT AND FEES ARE FOR A LOAD (Yash, 2026-12-23) — the rule's quantity
-  template (or its own quantity) says how many gallons, from which benchmark
-  terminal; see noticeQuantity.ts. The base price never depends on it.
+  template (or its own quantity) says how many gallons; see
+  noticeQuantity.ts. The base price never depends on it.
 
   SAMPLE: which lines miss their base price is drawn per day.
 */
@@ -134,7 +134,7 @@ export interface NoticeRule {
   schedule: SendSlot[];
   holidays: string[];
   templateId: string;
-  /** null = Custom: one quantity and terminal, below, for every product. */
+  /** null = Custom: one quantity, below, for every product. */
   quantityTemplateId: string | null;
   /** With a template: what a product it has no row for is priced at. */
   quantity: Basis;
@@ -345,7 +345,7 @@ type Quantity = Pick<NoticeRule, "quantityTemplateId" | "quantity">;
 /** The load a rule prices a product at. */
 export const basisOf = (rule: Quantity, productId: string): Basis => {
   const tpl = rule.quantityTemplateId ? quantityTemplateOf(rule.quantityTemplateId) : undefined;
-  return tpl ? basisFrom(tpl, productId, rule.quantity) : { gallons: rule.quantity.gallons || ASSUMED_GALLONS, terminal: rule.quantity.terminal };
+  return tpl ? basisFrom(tpl, productId, rule.quantity) : { gallons: rule.quantity.gallons || ASSUMED_GALLONS };
 };
 /** The products a rule prices — the configured ones in its scope. */
 export const pricedProducts = (rule: Pick<NoticeRule, "scope">, rows: ConfigRow[]) => [...new Set(rowsOf(rule, rows).filter((r) => r.configured).map((r) => r.productId))];
@@ -517,26 +517,26 @@ const TEMPLATES: NoticeTemplate[] = [
 ];
 
 /* QUANTITY TEMPLATES — the load each product is priced for. */
-const qrow = (category: string, gallons: number, terminal: string, productIds: string[] | null = null): QuantityRow => ({ categoryId: cat(category), productIds, gallons, terminal });
+const qrow = (category: string, gallons: number, productIds: string[] | null = null): QuantityRow => ({ categoryId: cat(category), productIds, gallons });
 const QUANTITY_TEMPLATES: QuantityTemplate[] = [
   {
     id: "qt-tank-wagon",
     name: "Tank wagon loads",
-    rows: [qrow("Diesel", 1000, "Pasadena terminal"), qrow("Gasoline", 5000, "Pasadena terminal")],
+    rows: [qrow("Diesel", 1000), qrow("Gasoline", 5000)],
     editedAt: NOW - 12 * DAY,
     editedBy: "Yash J",
   },
   {
     id: "qt-mixed",
     name: "Mixed loads",
-    rows: [qrow("Diesel", 2500, "Port Fourchon terminal"), qrow("Gasoline", 5000, "", ["u87", "u87e"]), qrow("Gasoline", 2500, "Houma terminal", ["p91", "p93"])],
+    rows: [qrow("Diesel", 2500), qrow("Gasoline", 5000, ["u87", "u87e"]), qrow("Gasoline", 2500, ["p91", "p93"])],
     editedAt: NOW - 20 * DAY,
     editedBy: "Anna L",
   },
   {
     id: "qt-transport",
     name: "Transport loads",
-    rows: [qrow("Diesel", 7500, "Odessa terminal")],
+    rows: [qrow("Diesel", 7500)],
     editedAt: NOW - 31 * DAY,
     editedBy: "Abby M",
   },
@@ -547,16 +547,16 @@ const QUANTITY_OF: Record<string, Pick<NoticeRule, "quantityTemplateId"> & Parti
   "pn-1002": { quantityTemplateId: "qt-transport" },
   "pn-1004": { quantityTemplateId: "qt-tank-wagon" },
   "pn-1005": { quantityTemplateId: "qt-tank-wagon" },
-  "pn-1006": { quantityTemplateId: null, quantity: { gallons: 2500, terminal: "Natchez terminal" } },
-  "pn-1008": { quantityTemplateId: "qt-mixed", quantity: { gallons: 1000, terminal: "Houma terminal" } },
-  "pn-1009": { quantityTemplateId: null, quantity: { gallons: 5000, terminal: "" } },
-  "pn-1010": { quantityTemplateId: null, quantity: { gallons: 1000, terminal: "Morgan City terminal" } },
+  "pn-1006": { quantityTemplateId: null, quantity: { gallons: 2500 } },
+  "pn-1008": { quantityTemplateId: "qt-mixed", quantity: { gallons: 1000 } },
+  "pn-1009": { quantityTemplateId: null, quantity: { gallons: 5000 } },
+  "pn-1010": { quantityTemplateId: null, quantity: { gallons: 1000 } },
 };
 
 const audit0 = (at: number, by: string): Audit[] => [{ at, by, changes: ["Created"] }];
 
 /** A rule's own quantity before anyone sets it. */
-export const BLANK_QUANTITY: Basis = { gallons: ASSUMED_GALLONS, terminal: "" };
+export const BLANK_QUANTITY: Basis = { gallons: ASSUMED_GALLONS };
 
 const RULES: NoticeRule[] = ([
   { id: "pn-1001", code: "PN-1001", name: "OnSite daily diesel", scope: [all("onsite", [cat("Diesel")])], schedule: [{ days: WEEKDAYS, times: [T(18)] }], templateId: "tpl-standard" },

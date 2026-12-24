@@ -696,6 +696,11 @@ export function nearestFrom(at: Point | null, s: Pick<State, "entities" | "meta"
     .map((x) => ({ id: x.e.id, point: x.m.point }));
   return rankMarkets(at, markets);
 }
+/** Where a market is: the address on its Pricing setup page. */
+export function marketPoint(id: string): Point | null {
+  const e = state.entities.find((x) => x.id === id);
+  return (e && metaOf(e, state.meta).point) ?? null;
+}
 /** Where a ship-to is: the place set when it was added, else its town. */
 export const shiptoPoint = (shiptoId: string, s: Pick<State, "points"> = state): Point | null => s.points[shiptoId] ?? townPoint(shiptoOf(shiptoId).address);
 /** BULK RULES READ WHICH MARKETS NEAREST MARKET PICKED (Yash, 2026-12-10). */

@@ -122,7 +122,7 @@ Times are in each **ship-to's local time**.
 
 ### 5.4 Quantity templates
 
-A quantity template says which load to price: how many gallons, from which terminal. This matters because freight, shortfall fees and per-delivery fees change with the load and the distance.
+A quantity template says which load to price: how many gallons of each product. This matters because freight, shortfall fees and per-delivery fees change with the load and the distance.
 
 | Field | Rule |
 |---|---|
@@ -130,7 +130,6 @@ A quantity template says which load to price: how many gallons, from which termi
 | Product category | Required. **+** opens a checklist, and each category ticked becomes a row. |
 | Products | Required. All in the category, or picked. |
 | Quantity | Required, above 0, gallons |
-| Benchmark terminal | Optional. If missing, a warning shows and saving is not blocked. |
 
 | Case | Result |
 |---|---|
@@ -139,24 +138,23 @@ A quantity template says which load to price: how many gallons, from which termi
 | All products are taken | The category isn't offered again |
 | A category gains a product later | A row with all products includes it. A row with picked products doesn't. |
 
-**List columns:** Template, Product categories, Quantity, Benchmark terminal, Used by, Updated.
+**List columns:** Template, Product categories, Quantity, Used by, Updated.
 
 ### 5.5 Quantity in a notice rule
 
 | Choice | What shows |
 |---|---|
 | A template | Its rows, read only, plus one editable row: **Other product categories** |
-| Custom | One quantity (required) and one benchmark terminal, used for every product |
+| Custom | One quantity (required), used for every product |
 
 **Other product categories** covers products in the rule's scope that the template has no row for.
 
 | Case | Result |
 |---|---|
 | Template covers every product in scope | The row doesn't show |
-| Some products are not covered | The row shows with 1,000 gal and no terminal. Both can be changed for this rule. |
+| Some products are not covered | The row shows with 1,000 gal, which can be changed for this rule. |
 | Row name or product count pressed | Lists the categories or products it covers |
 | Its quantity is cleared | "Enter a quantity" |
-| Any product has no benchmark terminal | "N products without a benchmark terminal". Sending is not blocked. |
 
 A quantity template can't be edited from a rule. Edit it on its own page, or use Custom.
 
@@ -225,7 +223,7 @@ Header with the logo, tenant name and date. Then one section per ship-to, with n
 
 | Part | Content |
 |---|---|
-| Product | Name, and under it "Based on 1,000 gal from Pasadena terminal". With no terminal set: "Based on 1,000 gal". |
+| Product | Name, and under it "Based on 1,000 gal" |
 | Base price | $/gal, including anything set to Include in base price |
 | Other columns | As set in the template |
 | Your price | $/gal |
@@ -288,16 +286,16 @@ The UI must follow the FP design system (FP-DS-2026) and reuse its layouts and c
 **Price**
 
 1. **The price is always the engine's.** It is calculated at the moment of sending, and nobody can edit it.
-2. **Base price** comes from the rate type and market. The quantity and terminal never change it.
+2. **Base price** comes from the rate type and market. The quantity never changes it.
 3. **Your price** = base price + every artifact with Show ticked. Discounts are already taken off the margin (Q9).
 4. **Everything is per gallon.** Amounts charged per delivery are divided by the quantity.
 
-**Quantity and terminal**
+**Quantity and freight distance**
 
 5. **Quantity used for a product:** the template row that covers it, otherwise the rule's Other product categories row. With Custom, the rule's own quantity.
-6. **Terminal used:** the one on that same row. It replaces the freight's own starting point, including a benchmark terminal, hub or contract origin (Q1).
-7. **No terminal set:** use the freight's own starting point. If it has none, freight is "Quoted on order" (Q1).
-8. **Freight** uses the rate for those gallons and road miles from the terminal. Outside every range it is quoted, never $0.
+6. **Where the miles start:** the freight's own starting point when its setup names one (its benchmark terminal, hub or contract origin) (Q1). When the freight goes by the actual terminal, which isn't known before an order, the miles start from the **market address**: the address of the market on that ship-to and product's price.
+7. **This is backend only.** Nobody picks a starting point in a quantity template or a notice rule, and no screen, warning or email shows the market address. If the market has no address, freight is "Quoted on order".
+8. **Freight** uses the rate for those gallons and road miles from that starting point to the ship-to. Outside every range it is quoted, never $0.
 9. **Shortfall fee:** when the quantity is under the freight's minimum, the fee is spread over the gallons and included in Freight.
 10. **Fees:** per-gallon and per-delivery fees count, and so do fees by quantity or distance range. Fees that need facts from the delivery (hours, assets, manual review) are left out.
 
@@ -347,14 +345,14 @@ The UI must follow the FP design system (FP-DS-2026) and reuse its layouts and c
 **Delivery and record**
 
 26. **Failed** means the mail server rejected or bounced the email. **Retry** sends the same email again with the same prices, one email at a time.
-27. **The sent email is stored whole:** the rendered email, its lines, quantities, terminals, template, recipients and sales rep. Later changes never alter it.
+27. **The sent email is stored whole:** the rendered email, its lines, quantities, freight starting points, template, recipients and sales rep. Later changes never alter it.
 28. A notice doesn't lock or change any order's price.
 
 **When something it depends on changes**
 
 29. Customer or ship-to deactivated: left out from the next send. Its past emails stay.
 30. Product deactivated: left out from the next send.
-31. Benchmark terminal deactivated: treated as missing (rule 7), with the same warning.
+31. Market address changed: used from the next send. Past emails don't change.
 32. A template can't be deleted while a rule uses it.
 33. A tenant only ever sees and sends to its own customers.
 
@@ -388,7 +386,6 @@ notice_rules
   email_template_id
   quantity_template_id    -- null = Custom
   quantity_gallons        -- Custom, or Other product categories
-  terminal_id             -- same, nullable
   excluded_holidays
 
 notice_rule_scopes        -- one per customer
@@ -409,7 +406,7 @@ notice_quantity_templates
 notice_quantity_template_rows
   quantity_template_id, category_id
   product_ids             -- null = all in the category
-  gallons, terminal_id    -- terminal nullable
+  gallons
 
 notice_recipients
   customer_id, shipto_id  -- null shipto = customer level
@@ -428,7 +425,7 @@ notice_sends
   trigger                 -- scheduled | send_now | hold_approved
 notice_emails
   send_id, customer_id, to_addresses, subject
-  rendered_html, snapshot -- lines, quantities, terminals, template, rep
+  rendered_html, snapshot -- lines, quantities, freight start, template, rep
   status                  -- delivered | failed | no_recipient
   failure_reason
 notice_left_out_lines
@@ -457,10 +454,12 @@ Setup tables also have `created_by`, `updated_by`, `created_at`, `updated_at` an
 - [ ] A fully covered category isn't offered again, and a partly covered one offers only the products left
 - [ ] A quantity template is read only inside a rule
 - [ ] Products without a row use Other product categories, 1,000 gal to start
-- [ ] A missing terminal warns and never blocks
+- [ ] Freight set to the actual terminal is priced from the market address, and one rule covers ship-tos in different markets
+- [ ] The market address and the freight's starting point show nowhere in templates, rules or emails
+- [ ] A market without an address gives "Quoted on order"
 - [ ] The worked example gives $3.57 at 1,000 gal and $3.74 at 500 gal
-- [ ] Changing the quantity or terminal never changes the base price
-- [ ] Each product in the email states its gallons, and its terminal when set
+- [ ] Changing the quantity never changes the base price
+- [ ] Each product in the email states its gallons
 
 **Email template**
 - [ ] Every row of the Price display table in 5.6 gives the listed columns and total
@@ -500,8 +499,9 @@ Setup tables also have `created_by`, `updated_by`, `created_at`, `updated_at` an
 
 **Settle before building**
 
-**Q1. Does the quantity template's benchmark terminal win over the freight's own starting point, and what is charged when no terminal is set?** If the freight on the order starts somewhere else, the notice and the invoice won't match.
-*Assumption: the template wins. With none set, the freight's own start is used, then "Quoted on order".* **Decide: Akshay.**
+**Q1. When the freight's setup names its own starting point (benchmark terminal, hub or contract origin), do we keep it, or always use the market address?** Keeping it matches the freight on the order.
+*Decided (PM, Dec 24, 2026):* no benchmark terminal in quantity templates or notice rules; the market address is the fallback.
+*Assumption: the freight's own starting point is kept, and the market address is used only when it has none.* **Decide: Akshay.**
 
 **Q2. When freight is "Quoted on order", should Your price still be sent?** It leaves freight out, so it looks lower than what the customer will pay.
 *Assumption: it is sent, with the note.* **Decide: Yash and Akshay.**
@@ -532,8 +532,8 @@ Setup tables also have `created_by`, `updated_by`, `created_at`, `updated_at` an
 **Q10. Which Price artifacts version, tabs (A) or radio buttons (B)?**
 *Assumption: B.* **Decide: Yash.**
 
-**Q11. Is one quantity template per rule enough?** Customers who load from different terminals need separate rules.
-*Assumption: yes.* **Decide: Yash.**
+**Q11. Is one quantity template per rule enough?**
+*Decided (PM, Dec 24, 2026):* yes. With no terminal in the template, one rule works for ship-tos in different regions.
 
 **Q12. Do recipients come from customer contacts, or a separate list?**
 *Assumption: a separate list for notices.* **Decide: Akshay.**

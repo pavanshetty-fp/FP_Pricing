@@ -434,9 +434,9 @@ function PricingSheetBody({
   /* THE SUMMARY PRICES A LOAD (Yash, 2026-12-24) — 1,000 gal, as a price
      notice does: fees per delivery and by quantity are spread over it, after
      Multiple fees on one order, and a ship-to's freight is for it. */
-  const load: Basis = { gallons: ASSUMED_GALLONS, terminal: "" };
+  const load: Basis = { gallons: ASSUMED_GALLONS };
   const freightOnLoad = live?.configured ? loadCosts(live, ents, load, NOW) : null;
-  const feesOnLoad = loadFees(feeLines.filter((l) => !l.removed).map((l) => l.fee), load.gallons, live ? loadMiles(live, ents, load) : null, NOW, multiTarget ? multi : undefined);
+  const feesOnLoad = loadFees(feeLines.filter((l) => !l.removed).map((l) => l.fee), load.gallons, live ? loadMiles(live, ents) : null, NOW, multiTarget ? multi : undefined);
   const feePerGal = feesOnLoad.reduce((t, x) => t + x.value, 0);
   const part = (s: Setting) => ((s === "fee" || s === "tax") && passed(s) ? 0 : s === "fee" ? feePerGal : readSetting(now, s, ents).value);
   /* No rate type, no base price. */

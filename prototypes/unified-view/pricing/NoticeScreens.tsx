@@ -517,24 +517,22 @@ export function NoticeTemplatesScreen() {
 
 // ----------------------------------------------------- quantity templates --
 
-type QKey = "template" | "products" | "quantity" | "terminal" | "used" | "updated" | "actions";
+type QKey = "template" | "products" | "quantity" | "used" | "updated" | "actions";
 const QUANTITY_COLUMNS: ListColumn<QKey>[] = [
   { key: "template", label: "Template", width: 200, sortable: true },
   { key: "products", label: "Product categories", width: 180, sortable: true },
   { key: "quantity", label: "Quantity", width: 170, sortable: true },
-  { key: "terminal", label: "Benchmark terminal", width: 200, sortable: true },
   { key: "used", label: "Used by", width: 100, sortable: true },
   { key: "updated", label: "Updated", width: 190, sortable: true },
   { key: "actions", label: "", width: 44 },
 ];
 
 /** QUANTITY TEMPLATES (Yash, 2026-12-23) — the load a notice prices, by
- *  product category: gallons and benchmark terminal. */
+ *  product category, in gallons. */
 export function QuantityTemplatesScreen() {
   const n = useNotices();
   const [open, setOpen] = React.useState<{ id: string | null } | null>(null);
   const cats = (t: QuantityTemplate) => [...new Set(t.rows.map((r) => categoryOf(r.categoryId).name))];
-  const terminals = (t: QuantityTemplate) => [...new Set(t.rows.map((r) => r.terminal).filter(Boolean))];
   const text = (t: QuantityTemplate, key: QKey): string => {
     switch (key) {
       case "template":
@@ -546,8 +544,6 @@ export function QuantityTemplatesScreen() {
         const [lo, hi] = [Math.min(...g), Math.max(...g)];
         return lo === hi ? galOf(lo) : `${lo.toLocaleString()} – ${galOf(hi)}`;
       }
-      case "terminal":
-        return countText(terminals(t), "terminal");
       case "used":
         return plural(n.rules.filter((r) => r.quantityTemplateId === t.id).length, "rule");
       case "updated":
@@ -570,8 +566,6 @@ export function QuantityTemplatesScreen() {
             <span className="truncate font-medium">{t.name}</span>
           ) : key === "products" ? (
             <CountList items={cats(t)} one="category" many="categories" title="Product categories" />
-          ) : key === "terminal" ? (
-            <CountList items={terminals(t)} one="terminal" title="Benchmark terminals" />
           ) : (
             text(t, key)
           )

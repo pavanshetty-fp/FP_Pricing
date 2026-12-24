@@ -5,7 +5,6 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList, CommandSeparator } from "@/components/ui/command";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
-import { Input } from "@/components/ui/input";
 import { SelectionTabsMultiSelect, WhileOpen } from "./SelectionTabsMultiSelect";
 import { TIMES, timeLabel } from "./fees";
 import { DAY_PRESETS, WEEKDAY_NAME, WEEK_ORDER, daysLabel } from "./notices";
@@ -16,9 +15,9 @@ import { DAY_PRESETS, WEEKDAY_NAME, WEEK_ORDER, daysLabel } from "./notices";
   (`TableCellSelect`, `TableCellMultiSelect`) with one thing each that those
   don't do, built from the same parts and the same trigger:
 
-  - DAYS: Weekdays, Weekends, All days pick and close; Custom opens the
+  - DAYS: All days picks and closes; Custom opens the
     days of the week in the same list, none ticked, and Apply takes them.
-  - SEND TIMES: the half-hour list, and a time of your own under it.
+  - SEND TIMES: the half-hour list (PM, 2026-12-24: no time of your own).
 
   Shared-cell candidates — raise with Pavan before they move to
   src/components/form-layout.
@@ -173,24 +172,14 @@ export function DaysCell({
 export function TimesCell({ times, "aria-label": ariaLabel, onChange }: { times: string[]; "aria-label": string; onChange: (times: string[]) => void }) {
   const [open, setOpen] = React.useState(false);
   const [draft, setDraft] = React.useState<string[]>(times);
-  const [other, setOther] = React.useState("");
-  const otherRef = React.useRef<HTMLInputElement>(null);
   const options = [...new Set([...TIMES, ...times, ...draft])].sort();
   const toggle = (t: string) => setDraft((x) => (x.includes(t) ? x.filter((v) => v !== t) : [...x, t]));
-  const add = () => {
-    if (!other) return otherRef.current?.focus();
-    setDraft((x) => (x.includes(other) ? x : [...x, other]));
-    setOther("");
-  };
 
   return (
     <Popover
       open={open}
       onOpenChange={(o) => {
-        if (o) {
-          setDraft(times);
-          setOther("");
-        }
+        if (o) setDraft(times);
         setOpen(o);
       }}
     >
@@ -218,26 +207,6 @@ export function TimesCell({ times, "aria-label": ariaLabel, onChange }: { times:
             </CommandGroup>
           </CommandList>
         </Command>
-        <div className="flex items-center gap-2 border-t border-border p-2">
-          <Input
-            ref={otherRef}
-            type="time"
-            value={other}
-            onChange={(e) => setOther(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter") {
-                e.preventDefault();
-                add();
-              }
-            }}
-            aria-label="Other time"
-            className="h-8 flex-1"
-          />
-          <Button variant="outline" size="sm" onClick={add}>
-            <Plus />
-            Add
-          </Button>
-        </div>
         <div className="flex items-center justify-between gap-2 border-t border-border p-2">
           <span className="text-xs text-muted-foreground">{draft.length} selected</span>
           <Button

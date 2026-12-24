@@ -1,14 +1,17 @@
 import * as React from "react";
+import { useA11y } from "@/components/theme";
 import { ScrollXBar, useScrollX } from "@/components/ui/scroll-x";
 import { SelectionTabsMultiSelect } from "./SelectionTabsMultiSelect";
 import { toast } from "sonner";
-import { MoreHorizontal, Plus, Power, Search, Trash2 } from "lucide-react";
+import { MoreHorizontal, Power, Search } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Combobox } from "@/components/ui/combobox";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group";
 import { Pill } from "@/components/ui/pill";
+import { GroupedListFooter, useGrouping, type GroupDim } from "@/components/tables-layout";
+import { GroupByMenu } from "@/components/tables-layout/GroupByMenu";
 import { TablePagination } from "@/components/tables-layout/TablePagination";
 import { SheetField, SheetSection } from "@/components/side-sheet/parts";
 import { TableCellSelect, TableRequiredLabel, TableRowRemove } from "@/components/form-layout/table-cells";
@@ -17,21 +20,24 @@ import { HangingPick, addPicked } from "./HangingPick";
 import { ListFilters, type ListFacet } from "../ListFilters";
 import { ListTable, type ListColumn, type ListSort } from "../ListTable";
 import { useViewBar } from "../ListToolbar";
+import { fitColumns } from "./fitColumns";
 import { RecordSheet, useDraftSaveState, DraftStatusChip } from "../RecordSheet";
 import { ActivityCard, SheetRail, type TimelineEntry } from "../SheetCards";
 import { NOW, plural } from "./changeLog";
 import { useChangeLog } from "./changeLogStore";
 import { timeLabel } from "./fees";
-import { EmailSheet, PreviewCard, SendNowDialog } from "./NoticeParts";
+import { EmailSheet, PreviewCard, SendNowDialog, ShiptoCell } from "./NoticeParts";
 import { DaysCell, HolidaysField, TimesCell, presetOf } from "./ScheduleCells";
-import { RuleQuantity } from "./NoticeQuantitySheet";
-import { galOf, rowFor } from "./noticeQuantity";
+import { RuleQuantity, unconfigured } from "./NoticeQuantitySheet";
+import { ASSUMED_GALLONS, galOf } from "./noticeQuantity";
 import { TemplateFields, draftOf, type TemplateDraft } from "./NoticeTemplateSheet";
-import { CATEGORIES, CURRENT_USER, CUSTOMERS, PRODUCTS, customerOf, shiptoOf, shiptosOfCustomer, type Contact } from "./seed";
+import { CATEGORIES, CURRENT_USER, CUSTOMERS, PRODUCTS, categoryOf, customerOf, shiptoOf, shiptosOfCustomer } from "./seed";
 import {
   ALL_DAYS,
   BLANK_QUANTITY,
   WEEKDAYS,
+  TENANT_TIME_ZONE,
+  recipientOf,
   daysLabel,
   createRule,
   createTemplate,
@@ -48,7 +54,6 @@ import {
   scopeShiptos,
   NOTICE_SOURCES,
   sendNow,
-  setRep,
   setRuleActive,
   templateOf,
   updateRule,
@@ -57,6 +62,7 @@ import {
   useTenantCustomers,
   type SendSlot,
   type Impact,
+  type NoticeEmail,
   type NoticeRule,
   type NoticeTemplate,
   type ScopeRow,
@@ -67,11 +73,12 @@ import {
   shared RecordSheet:
 
   · Details — name.
-  · Scope — one row per customer (pick several, a row each): ship-tos (all,
+  · Scope — a customer (pick several, a row each), its ship-tos (all,
     including new ones, or a pick), product categories, products, and the
-    sales reps and recipients the emails carry, each opened in a sheet over
-    the rule.
-  · When to send — the days and their send times (ship-to local); then the
+    sales reps and recipients the emails carry, each read in a sheet over
+    the rule. A customer with ship-tos left can have another row, for other
+    products; a ship-to sits in one row.
+  · When to send — the days and their send times (tenant's time zone); then the
     holidays left out.
   · Quantity — a quantity template, read here and edited on its own page, or
     Custom: one quantity for the rule.
@@ -96,9 +103,6 @@ const ALL_PRODUCTS = "All products";
 const ALL_CATEGORIES = "All product categories";
 const CUSTOM = "Custom";
 const HOLIDAYS = ["New Year's Day", "Martin Luther King Jr. Day", "Presidents' Day", "Memorial Day", "Juneteenth", "Independence Day", "Labor Day", "Columbus Day", "Veterans Day", "Thanksgiving Day", "Christmas Day"];
-const REPS: Contact[] = [...new Map(CUSTOMERS.map((c) => [c.salesperson.name, c.salesperson])).values()];
-const MARCUS: Contact = { name: "Marcus Boudreaux", email: "marcus.boudreaux@gulfstatesfuel.com", phone: "(337) 555-0151" };
-const ALL_REPS = [...REPS, MARCUS];
 const BLANK_ROW: ScopeRow = { customerId: "", shiptoIds: null, categoryIds: [], productIds: null };
 
 const blank = (templateId: string): Draft => ({
@@ -111,6 +115,17 @@ const blank = (templateId: string): Draft => ({
   quantityTemplateId: null,
   quantity: BLANK_QUANTITY,
 });
+
+/** The rows with a customer and at least one ship-to. */
+const readyScope = (scope: ScopeRow[]) => scope.filter((s) => s.customerId && s.shiptoIds?.length !== 0);
+/** The ship-tos of a customer that rows already have. */
+const takenShiptos = (rows: ScopeRow[], customerId: string) => new Set(rows.filter((s) => s.customerId === customerId).flatMap(scopeShiptos));
+/** A customer with no ship-to left can't be added again. */
+const usedUp = (rows: ScopeRow[], customerId: string) => {
+  const taken = takenShiptos(rows, customerId);
+  return taken.size > 0 && shiptosOfCustomer(customerId).every((x) => taken.has(x.id));
+};
+const TAKEN = "Already selected";
 
 const loadText = (d: Draft) => galOf(d.quantity.gallons);
 /** "Tank wagon loads", or a rule's own "Custom, 1,000 gal". */
@@ -125,7 +140,11 @@ function diffOf(a: Draft, b: Draft): string[] {
   if (JSON.stringify(a.schedule) !== JSON.stringify(b.schedule)) out.push(`Schedule: ${b.schedule.map((x) => `${daysLabel(x.days)} ${x.times.map(timeLabel).join(", ")}`).join("; ")}`);
   if (a.holidays.join() !== b.holidays.join()) out.push(`Exclude holidays: ${b.holidays.join(", ") || "None"}`);
   if (quantityText(a) !== quantityText(b)) out.push(`Quantity template: ${quantityText(b)}`);
-  if (b.quantityTemplateId && JSON.stringify(a.quantity) !== JSON.stringify(b.quantity)) out.push(`Other product categories: ${loadText(b)}`);
+  if (b.quantityTemplateId)
+    for (const [id, gal] of Object.entries(b.defaults ?? {})) {
+      const was = a.defaults?.[id] ?? ASSUMED_GALLONS;
+      if (gal && was !== gal) out.push(`Default quantity, ${categoryOf(id).name}: ${galOf(was)} → ${galOf(gal)}`);
+    }
   if (a.templateId !== b.templateId) out.push(`Email template: ${templateOf(b.templateId).name}`);
   return out;
 }
@@ -191,7 +210,8 @@ export function NoticeRuleSheet({ id, from, onClose, onOpen }: { id: string | nu
       if (!live || !d.name.trim()) return;
       const templateId = keepTemplate();
       /* Active is the header menu's, not the draft's. */
-      const next = { ...d, templateId, active: live.active, name: d.name.trim() };
+      /* A scope row still being filled in waits; the rest saves. */
+      const next = { ...d, scope: scope.length ? scope : live.scope, templateId, active: live.active, name: d.name.trim() };
       if (templateId !== d.templateId) setD((x) => ({ ...x, templateId }));
       const merged = { ...live, ...next };
       if (JSON.stringify(merged) === JSON.stringify(live)) return;
@@ -202,17 +222,17 @@ export function NoticeRuleSheet({ id, from, onClose, onOpen }: { id: string | nu
     return () => window.clearTimeout(t);
   }, [d, tpl]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const scope = d.scope.filter((s) => s.customerId);
+  const scope = readyScope(d.scope);
   /* THE PREVIEW FOLLOWS, NEVER HOLDS UP TYPING — priced again only when what
      it prices changes, after the field has shown the edit. */
   const live = React.useMemo(
-    () => ({ scope: d.scope.filter((s) => s.customerId), quantityTemplateId: d.quantityTemplateId, quantity: d.quantity, templateId: d.templateId, tpl }),
-    [d.scope, d.quantityTemplateId, d.quantity, d.templateId, tpl],
+    () => ({ scope: readyScope(d.scope), quantityTemplateId: d.quantityTemplateId, quantity: d.quantity, defaults: d.defaults, templateId: d.templateId, tpl }),
+    [d.scope, d.quantityTemplateId, d.quantity, d.defaults, d.templateId, tpl],
   );
   const shown = React.useDeferredValue(live);
   const run = React.useMemo(
     () => (shown.scope.length ? runRule(shown, ctx.rows, log.entityMap, n.holds, NOW) : null),
-    [shown.scope, shown.quantityTemplateId, shown.quantity, ctx.rows, log.entityMap, n.holds, n.quantityTemplates], // eslint-disable-line react-hooks/exhaustive-deps
+    [shown.scope, shown.quantityTemplateId, shown.quantity, shown.defaults, ctx.rows, log.entityMap, n.holds, n.quantityTemplates], // eslint-disable-line react-hooks/exhaustive-deps
   );
   const emails = React.useMemo(() => {
     if (!run) return [];
@@ -223,9 +243,9 @@ export function NoticeRuleSheet({ id, from, onClose, onOpen }: { id: string | nu
 
   const products = React.useMemo(() => pricedProducts({ scope }, ctx.rows), [d.scope, ctx.rows]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  /* Products the picked template has no row for take the rule's own quantity. */
+  /* A product category the picked template is not configured for needs its default. */
   const picked = d.quantityTemplateId ? quantityTemplateOf(d.quantityTemplateId) : undefined;
-  const needsOwn = !!picked && products.some((p) => !rowFor(picked.rows, p));
+  const noDefault = picked ? unconfigured(picked.rows, products).some((x) => d.defaults?.[x.category.id] === 0) : !d.quantity.gallons;
 
   const [expanded, setExpanded] = React.useState<number | null>(null);
   const [repsFor, setRepsFor] = React.useState<ScopeRow | null>(null);
@@ -234,10 +254,11 @@ export function NoticeRuleSheet({ id, from, onClose, onOpen }: { id: string | nu
 
   const missing = [
     !d.name.trim() && { key: "name", label: "Enter a name", target: "rule-details" },
-    !scope.length && { key: "scope", label: "Add a customer", target: "rule-scope" },
+    !d.scope.some((s) => s.customerId) && { key: "scope", label: "Add a customer", target: "rule-scope" },
+    d.scope.some((s) => s.customerId && s.shiptoIds?.length === 0) && { key: "shiptos", label: "Select ship-tos", target: "rule-scope" },
     d.schedule.some((x) => !x.days.length) && { key: "days", label: "Pick the days", target: "rule-when" },
     d.schedule.some((x) => !x.times.length) && { key: "times", label: "Add a send time", target: "rule-when" },
-    !d.quantity.gallons && (!d.quantityTemplateId || needsOwn) && { key: "quantity", label: "Enter a quantity", target: "rule-quantity" },
+    noDefault && { key: "quantity", label: "Enter a quantity", target: "rule-quantity" },
     isCustom && !tpl.name.trim() && { key: "template", label: "Enter a template name", target: "rule-template" },
   ].filter(Boolean) as { key: string; label: string; target: string }[];
 
@@ -250,15 +271,19 @@ export function NoticeRuleSheet({ id, from, onClose, onOpen }: { id: string | nu
   };
 
   const setScope = (i: number, patch: Partial<ScopeRow>) => setD((x) => ({ ...x, scope: x.scope.map((s, j) => (j === i ? { ...s, ...patch } : s)) }));
+  /* A CUSTOMER CAN BE ADDED AGAIN while it has ship-tos left (PM, 2026-12-24).
+     The new row takes only those, so its ship-tos start unpicked. */
+  const newRow = (customerId: string, others: ScopeRow[]): ScopeRow => ({ ...BLANK_ROW, customerId, shiptoIds: others.some((s) => s.customerId === customerId) ? [] : null });
+  const idsOf = (names: string[]) => names.map((nm) => CUSTOMERS.find((c) => c.name === nm)?.id).filter((v): v is string => !!v);
   /* PICK SEVERAL CUSTOMERS, A ROW EACH — the first fills this row. */
   const pickCustomers = (i: number, names: string[]) =>
     setD((x) => {
-      const ids = names.map((nm) => CUSTOMERS.find((c) => c.name === nm)?.id).filter((v): v is string => !!v);
+      const ids = idsOf(names);
       const own = x.scope[i].customerId;
       const mine = ids.includes(own) ? own : (ids[0] ?? "");
-      const extra = ids.filter((c) => c !== mine && !x.scope.some((s) => s.customerId === c));
-      const rows = x.scope.map((s, j) => (j === i ? { ...s, customerId: mine, shiptoIds: s.customerId === mine ? s.shiptoIds : null } : s));
-      return { ...x, scope: [...rows, ...extra.map((customerId) => ({ ...BLANK_ROW, customerId }))] };
+      const others = x.scope.filter((_, j) => j !== i);
+      const rows = x.scope.map((s, j) => (j !== i || mine === own ? s : { ...s, shiptoIds: newRow(mine, others).shiptoIds, customerId: mine }));
+      return { ...x, scope: [...rows, ...ids.filter((c) => c !== mine).map((c) => newRow(c, others))] };
     });
   const pickTemplate = (name: string) => {
     if (name === CUSTOM) {
@@ -273,6 +298,8 @@ export function NoticeRuleSheet({ id, from, onClose, onOpen }: { id: string | nu
     setD((x) => ({ ...x, templateId: t.id }));
     setTpl(draftOf(t));
   };
+  const usedNames = (rows: ScopeRow[]) => tenantCustomers.filter((c) => usedUp(rows, c.id)).map((c) => c.name);
+  const customerAbout = (taken: string[]) => Object.fromEntries(taken.map((name) => [name, { label: name, end: TAKEN }]));
   const [addedSlot, setAddedSlot] = React.useState<number | null>(null);
   const setSlot = (i: number, patch: Partial<SendSlot>) => setD((x) => ({ ...x, schedule: x.schedule.map((v, j) => (j === i ? { ...v, ...patch } : v)) }));
   const freeDays = ALL_DAYS.filter((day) => !d.schedule.some((x) => x.days.includes(day)));
@@ -348,14 +375,11 @@ export function NoticeRuleSheet({ id, from, onClose, onOpen }: { id: string | nu
               <HangingPick
                 label="Add customer"
                 unitLabel="customer"
+                noBulk
                 options={tenantCustomers.map((c) => c.name)}
-                taken={scope.map((s) => customerOf(s.customerId).name)}
-                onPick={(names) =>
-                  setD((x) => ({
-                    ...x,
-                    scope: addPicked(x.scope, (s) => !s.customerId, names.map((nm) => ({ ...BLANK_ROW, customerId: tenantCustomers.find((c) => c.name === nm)!.id }))),
-                  }))
-                }
+                taken={usedNames(d.scope)}
+                about={customerAbout(usedNames(d.scope))}
+                onPick={(names) => setD((x) => ({ ...x, scope: addPicked(x.scope, (s) => !s.customerId, idsOf(names).map((c) => newRow(c, x.scope))) }))}
               />
             }
           >
@@ -403,16 +427,23 @@ export function NoticeRuleSheet({ id, from, onClose, onOpen }: { id: string | nu
                   const sts = s.customerId ? shiptosOfCustomer(s.customerId) : [];
                   const cats = CATEGORIES.filter((c) => s.categoryIds.includes(c.id));
                   const prods = PRODUCTS.filter((p) => !s.categoryIds.length || s.categoryIds.includes(p.categoryId));
-                  const recipients = n.recipients.filter((r) => r.customerId === s.customerId && (r.shiptoId === null || scopeShiptos(s).includes(r.shiptoId))).length;
-                  const overrides = scopeShiptos(s).filter((sid) => n.reps[sid]).length;
-                  const taken = d.scope.filter((x, j) => j !== i && x.customerId).map((x) => customerOf(x.customerId).name);
+                  const mine = s.customerId ? scopeShiptos(s) : [];
+                  const recipients = new Set(mine.map((sid) => recipientOf(sid, n.recipients)?.email).filter(Boolean)).size;
+                  const reps = new Set(mine.map((sid) => repOf(sid, n.reps).name)).size;
+                  const others = d.scope.filter((_, j) => j !== i);
+                  const taken = usedNames(others);
+                  /* Ship-tos another row has stay in the list, locked, and say so. */
+                  const elsewhere = takenShiptos(others, s.customerId);
+                  const split = others.some((x) => x.customerId === s.customerId);
                   return (
                     <tr key={i} className="group/row h-11 [&>td]:border-b [&>td]:border-border [&:last-child>td]:border-b-0">
                       <td className="sticky left-0 z-10 border-r border-border bg-popover p-0">
                         <SelectionTabsMultiSelect
                           values={s.customerId ? [customerOf(s.customerId).name] : []}
                           options={tenantCustomers.map((c) => c.name)}
+                          noBulk
                           unavailable={taken}
+                          about={customerAbout(taken)}
                           unitLabel="customer"
                           placeholder="Select customers"
                           aria-label={`Customer, row ${i + 1}`}
@@ -422,13 +453,16 @@ export function NoticeRuleSheet({ id, from, onClose, onOpen }: { id: string | nu
                       <td className="relative p-0">
                         <SelectionTabsMultiSelect
                           disabled={!s.customerId}
-                          values={s.shiptoIds === null ? [ALL_SHIPTOS] : s.shiptoIds.map((sid) => shiptoOf(sid).name)}
-                          options={sts.map((x) => x.name)}
-                          allOption={ALL_SHIPTOS}
+                          wide
+                          values={s.shiptoIds === null ? [ALL_SHIPTOS] : s.shiptoIds}
+                          options={sts.map((x) => x.id)}
+                          about={Object.fromEntries(sts.map((x) => [x.id, { label: x.name, lines: [x.address], end: elsewhere.has(x.id) ? TAKEN : undefined }]))}
+                          unavailable={[...elsewhere]}
+                          allOption={split ? undefined : ALL_SHIPTOS}
                           unitLabel="ship-to"
                           placeholder="Select ship-tos"
                           aria-label={`Ship-tos, row ${i + 1}`}
-                          onChange={(v) => setScope(i, { shiptoIds: !v.length || v.includes(ALL_SHIPTOS) ? null : sts.filter((x) => v.includes(x.name)).map((x) => x.id) })}
+                          onChange={(v) => setScope(i, { shiptoIds: !split && (!v.length || v.includes(ALL_SHIPTOS)) ? null : v })}
                         />
                       </td>
                       <td className="relative p-0">
@@ -463,12 +497,12 @@ export function NoticeRuleSheet({ id, from, onClose, onOpen }: { id: string | nu
                         />
                       </td>
                       <td className="px-2">
-                        <Button variant="ghost" size="xs" disabled={!s.customerId} onClick={() => setRepsFor(s)}>
-                          {overrides ? `${1 + overrides} reps` : "1 rep"}
+                        <Button variant="ghost" size="xs" disabled={!mine.length} onClick={() => setRepsFor(s)}>
+                          {plural(reps, "rep")}
                         </Button>
                       </td>
                       <td className="px-2">
-                        <Button variant="ghost" size="xs" disabled={!s.customerId} onClick={() => setRecipsFor(s)}>
+                        <Button variant="ghost" size="xs" disabled={!mine.length} onClick={() => setRecipsFor(s)}>
                           {plural(recipients, "recipient")}
                         </Button>
                       </td>
@@ -509,7 +543,7 @@ export function NoticeRuleSheet({ id, from, onClose, onOpen }: { id: string | nu
                     <TableRequiredLabel required>Days</TableRequiredLabel>
                   </th>
                   <th className="px-3 py-2.5 text-left">
-                    <TableRequiredLabel required>Send times (ship-to local time)</TableRequiredLabel>
+                    <TableRequiredLabel required>{`Send times (${TENANT_TIME_ZONE})`}</TableRequiredLabel>
                   </th>
                   <th aria-hidden className="w-[52px] border-l border-border text-left" />
                 </tr>
@@ -550,7 +584,7 @@ export function NoticeRuleSheet({ id, from, onClose, onOpen }: { id: string | nu
             <HolidaysField options={HOLIDAYS} value={d.holidays} onChange={(holidays) => setD((x) => ({ ...x, holidays }))} />
           </SheetSection>
 
-          <RuleQuantity templateId={d.quantityTemplateId} quantity={d.quantity} products={products} onChange={(patch) => setD((x) => ({ ...x, ...patch }))} />
+          <RuleQuantity templateId={d.quantityTemplateId} quantity={d.quantity} defaults={d.defaults} products={products} onChange={(patch) => setD((x) => ({ ...x, ...patch }))} />
 
           <SheetSection title="Email template" id="rule-template">
             <div className="grid grid-cols-2 gap-x-6 gap-y-5">
@@ -585,8 +619,8 @@ export function NoticeRuleSheet({ id, from, onClose, onOpen }: { id: string | nu
       </div>
 
       {expanded !== null && <EmailSheet emails={emails} start={expanded} onClose={() => setExpanded(null)} />}
-      {repsFor && <RepsSheet scope={repsFor} onClose={() => setRepsFor(null)} />}
-      {recipsFor && <RecipientsSheet scope={recipsFor} onClose={() => setRecipsFor(null)} />}
+      {repsFor && <PeopleSheet kind="rep" scope={repsFor} onClose={() => setRepsFor(null)} />}
+      {recipsFor && <PeopleSheet kind="recipient" scope={recipsFor} emails={emails} onClose={() => setRecipsFor(null)} />}
       {rule && (
         <SendNowDialog
           title={`Send ${rule.name} now?`}
@@ -619,6 +653,8 @@ function SheetList<R, K extends string>({
   renderCell,
   facets,
   facetValues,
+  groupDims,
+  nounOne,
   searchPlaceholder,
   action,
   rowMenu,
@@ -631,6 +667,9 @@ function SheetList<R, K extends string>({
   renderCell: (r: R, k: K) => React.ReactNode;
   facets: ListFacet[];
   facetValues: (r: R, f: string) => string[];
+  groupDims: GroupDim<R>[];
+  /** What one row is called, in a group's count. */
+  nounOne: string;
   searchPlaceholder: string;
   action?: React.ReactNode;
   rowMenu?: (r: R) => React.ReactNode;
@@ -659,8 +698,9 @@ function SheetList<R, K extends string>({
     );
   const shown = narrow(sel);
   const sorted = sort ? [...shown].sort((a, b) => text(a, sort.key).localeCompare(text(b, sort.key)) * (sort.dir === "asc" ? 1 : -1)) : shown;
+  const g = useGrouping<R, K>({ dimensions: groupDims, rows: sorted, rowId, hiddenColumns: NO_HIDDEN as Set<K>, page, pageSize });
   return (
-    <div className="flex h-[calc(100dvh-11rem)] min-h-0 flex-col gap-3">
+    <div className="flex min-h-80 flex-1 flex-col gap-3">
       <div className="flex items-center gap-2">
         <InputGroup className="w-[280px]">
           <InputGroupAddon>
@@ -686,12 +726,25 @@ function SheetList<R, K extends string>({
             setPage(1);
           }}
         />
+        <GroupByMenu
+          dimensions={g.menuDimensions}
+          value={g.groupBy}
+          onChange={(next) => {
+            g.setGrouping(next);
+            setPage(1);
+          }}
+        />
         <span className="flex-1" />
         {action}
       </div>
       <div className="relative min-h-0 flex-1">
         <ListTable
-          rows={sorted.slice((page - 1) * pageSize, page * pageSize)}
+          rows={g.visibleRows}
+          nodes={g.grouped ? g.groups.nodes : undefined}
+          collapsedGroups={g.collapsed}
+          onToggleGroupCollapse={g.toggleGroupCollapse}
+          groupNoun={nounOne}
+          hidden={g.effectiveHidden}
           columns={columns}
           sort={sort}
           onSort={(key) => setSort((p) => (p?.key !== key ? { key, dir: "asc" } : p.dir === "asc" ? { key, dir: "desc" } : null))}
@@ -719,201 +772,124 @@ function SheetList<R, K extends string>({
           }}
         />
       </div>
-      <TablePagination
-        page={page}
-        pageSize={pageSize}
-        total={sorted.length}
-        onPageChange={setPage}
-        onPageSizeChange={(s) => {
-          setPageSize(s);
-          setPage(1);
-        }}
-      />
+      {g.grouped ? (
+        <GroupedListFooter
+          groupCount={g.groups.groupCount}
+          rowCount={g.groups.rowCount}
+          noun={nounOne}
+          overCounts={g.groups.overCounts}
+          allCollapsed={g.allCollapsed}
+          onExpandAll={g.expandAll}
+          onCollapseAll={g.collapseAll}
+        />
+      ) : (
+        <TablePagination
+          page={page}
+          pageSize={pageSize}
+          total={sorted.length}
+          onPageChange={setPage}
+          onPageSizeChange={(s) => {
+            setPageSize(s);
+            setPage(1);
+          }}
+        />
+      )}
     </div>
   );
 }
+const NO_HIDDEN: Set<string> = new Set();
 
-// ------------------------------------------------------------ sales reps --
+// ------------------------------------------------- sales reps, recipients --
 
-type RepRow = { shiptoId: string | null; count: number };
-type RepKey = "shipto" | "name" | "email" | "phone" | "actions";
-const REP_COLUMNS: ListColumn<RepKey>[] = [
-  { key: "shipto", label: "Ship-to", width: 280, sortable: true },
-  { key: "name", label: "Name", width: 220, sortable: true },
-  { key: "email", label: "Email", width: 300, sortable: true },
-  { key: "phone", label: "Phone", width: 150, sortable: true },
-  { key: "actions", label: "", width: 44 },
-];
-const CUSTOMER_LEVEL = "Customer level";
+type PersonRow = { shiptoId: string; name: string; email: string; phone: string; note?: string };
+/** Under a recipient's email when this rule has no price for any of their
+ *  ship-tos, so no email goes to them (Yash, 2026-12-25). */
+const NO_PRICE = "No price to send";
+/** What a second-level sheet keeps clear: its 112 gap, padding and rims. */
+const SHEET_EDGES = 112 + 36;
+type PersonKey = "shipto" | "name" | "email" | "phone" | "actions";
 
-/** The customer's rep, and the ship-tos that carry another one. Saves as it goes. */
-function RepsSheet({ scope, onClose }: { scope: ScopeRow; onClose: () => void }) {
+/** WHO EACH SHIP-TO HAS (PM, 2026-12-24) — read-only: one sales rep and one
+ *  recipient per ship-to, set in Dispatch. */
+function PeopleSheet({ kind, scope, emails, onClose }: { kind: "rep" | "recipient"; scope: ScopeRow; emails?: NoticeEmail[]; onClose: () => void }) {
   const n = useNotices();
-  const c = customerOf(scope.customerId);
+  const k = useA11y().component;
+  const sentTo = new Set(emails?.filter((e) => e.customerId === scope.customerId).flatMap((e) => e.to));
+  const title = kind === "rep" ? "Sales reps" : "Recipients";
+  const one = kind === "rep" ? "Sales rep" : "Recipient";
   const ids = scopeShiptos(scope);
-  const overrides = ids.filter((sid) => n.reps[sid]);
-  const free = ids.filter((sid) => !n.reps[sid]);
-  const rows: RepRow[] = [{ shiptoId: null, count: ids.length - overrides.length }, ...overrides.map((shiptoId) => ({ shiptoId, count: 1 }))];
-  const repFor = (r: RepRow) => (r.shiptoId ? repOf(r.shiptoId, n.reps) : c.salesperson);
-  const text = (r: RepRow, k: RepKey) => {
-    const rep = repFor(r);
-    if (k === "shipto") return r.shiptoId ? shiptoOf(r.shiptoId).name : plural(r.count, "ship-to");
-    if (k === "name") return rep.name;
-    if (k === "email") return rep.email;
-    if (k === "phone") return rep.phone;
-    return "";
+  const rows = ids.map((shiptoId): PersonRow => {
+    const p = kind === "rep" ? repOf(shiptoId, n.reps) : recipientOf(shiptoId, n.recipients);
+    return { shiptoId, name: p?.name ?? "", email: p?.email ?? "", phone: p && "phone" in p ? p.phone : "", note: emails && p && !sentTo.has(p.email) ? NO_PRICE : undefined };
+  });
+  /* A person's ship-tos sit together; ship-tos with nobody come first. */
+  rows.sort((a, b) => a.name.localeCompare(b.name));
+  const none = `No ${one.toLowerCase()}`;
+  /* EACH COLUMN AS WIDE AS WHAT IT PRINTS (UX-45), and the sheet as wide as
+     the columns at the reader's Component size, so nothing scrolls sideways.
+     Ship-to starts at its 170 and takes the spare, to fit name and address. */
+  const linesOf = (r: PersonRow, c: PersonKey) => {
+    const st = shiptoOf(r.shiptoId);
+    return c === "shipto" ? [st.name, st.address] : c === "name" ? [r.name || none] : c === "actions" ? [] : [r[c]];
   };
-  return (
-    <RecordSheet
-      open
-      level={2}
-      onOpenChange={(v) => !v && onClose()}
-      mode="edit"
-      fit={{ tables: [[280, 220, 300, 150, 44]] }}
-      editTitle="Sales reps"
-      createTitle=""
-      createAction=""
-      showCancel={false}
-      noFooter
-      headerSubtitle={<span className="text-sm text-muted-foreground">{c.name}</span>}
-      onSubmit={() => {}}
-    >
-      <SheetList<RepRow, RepKey>
-        rows={rows}
-        columns={REP_COLUMNS}
-        rowId={(r) => r.shiptoId ?? "customer"}
-        text={text}
-        renderCell={(r, k) => {
-          const rep = repFor(r);
-          if (k === "shipto")
-            return r.shiptoId ? (
-              <Combobox
-                className="w-full"
-                value={shiptoOf(r.shiptoId).name}
-                options={[shiptoOf(r.shiptoId).name, ...free.map((x) => shiptoOf(x).name)]}
-                aria-label={`Ship-to for ${rep.name}`}
-                onValueChange={(name) => {
-                  const to = ids.find((x) => shiptoOf(x).name === name);
-                  if (!to || to === r.shiptoId) return;
-                  setRep(r.shiptoId!, null);
-                  setRep(to, rep);
-                }}
-              />
-            ) : (
-              <span className="flex items-center gap-2">
-                {plural(r.count, "ship-to")}
-                <Pill>{CUSTOMER_LEVEL}</Pill>
-              </span>
-            );
-          if (k === "name" && r.shiptoId)
-            return <Combobox className="w-full" value={rep.name} options={ALL_REPS.map((x) => x.name)} aria-label={`Sales rep for ${shiptoOf(r.shiptoId).name}`} onValueChange={(name) => setRep(r.shiptoId!, ALL_REPS.find((x) => x.name === name) ?? rep)} />;
-          return <span className="block truncate">{text(r, k)}</span>;
-        }}
-        facets={[
-          { key: "level", label: "Level", options: [CUSTOMER_LEVEL, "Ship-to override"] },
-          { key: "rep", label: "Sales rep", options: [...new Set(rows.map((r) => repFor(r).name))].sort() },
-        ]}
-        facetValues={(r, f) => (f === "level" ? [r.shiptoId ? "Ship-to override" : CUSTOMER_LEVEL] : [repFor(r).name])}
-        searchPlaceholder="Search sales reps…"
-        action={
-          free.length ? (
-            <Button variant="outline" size="sm" onClick={() => setRep(free[0], ALL_REPS.find((x) => x.name !== c.salesperson.name) ?? c.salesperson)}>
-              <Plus />
-              Add ship-to override
-            </Button>
-          ) : undefined
-        }
-        rowMenu={(r) =>
-          r.shiptoId ? (
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <Button variant="ghost" size="icon-sm" aria-label={`Actions for ${shiptoOf(r.shiptoId).name}`}>
-                  <MoreHorizontal />
-                </Button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end">
-                <DropdownMenuItem variant="destructive" onSelect={() => setRep(r.shiptoId!, null)}>
-                  <Trash2 />
-                  Remove override
-                </DropdownMenuItem>
-              </DropdownMenuContent>
-            </DropdownMenu>
-          ) : null
-        }
-        openLabel={(r) => text(r, "shipto")}
-      />
-    </RecordSheet>
+  const natural = fitColumns<PersonKey, PersonRow>(
+    [
+      { key: "shipto", label: "Ship-to", width: 170, sortable: true, grow: 1 },
+      { key: "name", label: one, width: 130, sortable: true, grow: 0 },
+      { key: "email", label: "Email", width: 200, sortable: true, grow: 0 },
+      ...(kind === "rep" ? [{ key: "phone" as const, label: "Phone", width: 130, sortable: true, grow: 0 }] : []),
+    ],
+    rows,
+    linesOf,
+    rows.some((r) => !r.name) ? ["name"] : [],
   );
-}
-
-// ------------------------------------------------------------ recipients --
-
-type RecipRow = { key: string; shiptoId: string | null; name: string; email: string; phone: string };
-type RecipKey = "shipto" | "name" | "email" | "phone" | "actions";
-const RECIP_COLUMNS: ListColumn<RecipKey>[] = [
-  { key: "shipto", label: "Ship-to", width: 300, sortable: true },
-  { key: "name", label: "Name", width: 200, sortable: true },
-  { key: "email", label: "Email", width: 300, sortable: true },
-  { key: "phone", label: "Phone", width: 150, sortable: true },
-  { key: "actions", label: "", width: 44 },
-];
-
-/** Who this customer's emails go to — managed on the Recipients page. */
-function RecipientsSheet({ scope, onClose }: { scope: ScopeRow; onClose: () => void }) {
-  const n = useNotices();
-  const c = customerOf(scope.customerId);
-  const ids = scopeShiptos(scope);
-  const mine = n.recipients.filter((r) => r.customerId === c.id);
-  const top = mine.filter((r) => r.shiptoId === null);
-  const rows: RecipRow[] = [
-    ...top.map((r) => ({ key: r.id, shiptoId: null, name: r.name, email: r.email, phone: r.phone })),
-    ...ids.flatMap((sid) => {
-      const rs = mine.filter((r) => r.shiptoId === sid);
-      if (!rs.length) return top.length ? [] : [{ key: sid, shiptoId: sid, name: "", email: "", phone: "" }];
-      return rs.map((r) => ({ key: r.id, shiptoId: sid, name: r.name, email: r.email, phone: r.phone }));
-    }),
-  ];
-  const text = (r: RecipRow, k: RecipKey) => (k === "shipto" ? (r.shiptoId ? shiptoOf(r.shiptoId).name : CUSTOMER_LEVEL) : k === "actions" ? "" : r[k]);
+  const [widestShipto] = fitColumns([{ key: "shipto" as const, label: "Name", width: 0 }], rows, linesOf);
+  const fit = natural.map((c) => Math.ceil((c.key === "shipto" ? Math.max(c.width, widestShipto.width) : c.width) * k));
+  /* A bigger Component size gives back its extra room before the table
+     scrolls — never the room the text itself needs. */
+  const room = window.innerWidth - SHEET_EDGES;
+  const give = Math.max(1 / k, Math.min(1, room / fit.reduce((a, b) => a + b, 0)));
+  const columns = natural.map((c) => ({ ...c, width: Math.floor(c.width * give) }));
+  const text = (r: PersonRow, k: PersonKey) => (k === "shipto" ? `${shiptoOf(r.shiptoId).name} ${shiptoOf(r.shiptoId).address}` : k === "actions" ? "" : k === "email" && r.note ? `${r.email} ${r.note}` : r[k]);
   return (
     <RecordSheet
       open
+      presentation="sheet"
       level={2}
       onOpenChange={(v) => !v && onClose()}
       mode="edit"
-      fit={{ tables: [[300, 200, 300, 150, 44]] }}
-      editTitle="Recipients"
+      fit={{ tables: [fit] }}
+      editTitle={title}
       createTitle=""
       createAction=""
       showCancel={false}
       noFooter
-      headerSubtitle={<span className="text-sm text-muted-foreground">{`${c.name} · ${plural(ids.length, "ship-to")}`}</span>}
+      headerSubtitle={<span className="text-sm text-muted-foreground">{`${customerOf(scope.customerId).name} · ${plural(ids.length, "ship-to")}`}</span>}
       onSubmit={() => {}}
     >
-      <SheetList<RecipRow, RecipKey>
+      <SheetList<PersonRow, PersonKey>
         rows={rows}
-        columns={RECIP_COLUMNS}
-        rowId={(r) => r.key}
+        columns={columns}
+        rowId={(r) => r.shiptoId}
         text={text}
         renderCell={(r, k) => {
-          if (k === "shipto")
-            return r.shiptoId ? (
+          if (k === "shipto") return <ShiptoCell ids={[r.shiptoId]} />;
+          if (k === "name" && !r.name) return <Pill kind="caution">{none}</Pill>;
+          if (k === "email" && r.note)
+            return (
               <span className="flex min-w-0 flex-col">
-                <span className="truncate">{shiptoOf(r.shiptoId).name}</span>
-                <span className="truncate text-xs text-muted-foreground">{shiptoOf(r.shiptoId).address}</span>
+                <span className="truncate">{r.email}</span>
+                <span className="truncate text-xs text-muted-foreground">{r.note}</span>
               </span>
-            ) : (
-              <Pill>{CUSTOMER_LEVEL}</Pill>
             );
-          if (k === "name" && !r.email) return <Pill kind="caution">No recipient</Pill>;
-          return <span className="block truncate">{text(r, k)}</span>;
+          return <span className="block truncate">{text(r, k) || "—"}</span>;
         }}
-        facets={[
-          { key: "level", label: "Level", options: [CUSTOMER_LEVEL, "Ship-to"] },
-          { key: "status", label: "Recipient", options: ["Set", "No recipient"] },
-        ]}
-        facetValues={(r, f) => (f === "level" ? [r.shiptoId ? "Ship-to" : CUSTOMER_LEVEL] : [r.email ? "Set" : "No recipient"])}
-        searchPlaceholder="Search recipients…"
-        openLabel={(r) => text(r, "shipto")}
+        facets={[{ key: "person", label: one, options: [...new Set(rows.map((r) => r.name || none))].sort() }]}
+        facetValues={(r) => [r.name || none]}
+        groupDims={[{ key: "person", label: one, hides: "name", valuesOf: (r: PersonRow) => [r.name || none] }]}
+        nounOne="ship-to"
+        searchPlaceholder={`Search ${title.toLowerCase()}…`}
+        openLabel={(r) => shiptoOf(r.shiptoId).name}
       />
     </RecordSheet>
   );

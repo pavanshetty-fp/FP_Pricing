@@ -1,6 +1,6 @@
 # PRD: Price notices (Phase 1)
 
-**Owner:** Yash · **Area:** Pricing › Price notices · **Status:** Draft for review, Dec 23, 2026 · **Ticket:** [ClickUp 86eyehu48](https://app.clickup.com/t/86eyehu48) · **Feature flag:** `pricing-price-notices` (suggested name), needs the Pricing module on
+**Owner:** Yash · **Area:** Pricing › Price notices · **Status:** Draft for review, updated Dec 24, 2026 · **Ticket:** [ClickUp 86eyehu48](https://app.clickup.com/t/86eyehu48) · **Feature flag:** `pricing-price-notices` (suggested name), needs the Pricing module on
 
 **Mock:** [Unified View v36](https://fp-mockups.vercel.app/m/pricing-unified-view/v36), Pricing › Price notices
 **Branch:** [price-notice](https://github.com/pavanshetty-fp/FP_Pricing/tree/price-notice), `prototypes/unified-view/pricing/`
@@ -28,7 +28,8 @@ Send each customer the right price, for a realistic load, at the right time with
 
 - Notice rules: who gets a notice, for which products, when, at what quantity, in which format
 - Email templates and quantity templates
-- Recipients per customer or ship-to, and a sales rep per ship-to
+- One recipient and one sales rep per ship-to, both set in Dispatch
+- A new **Will receive Price Notice** checkbox on the POC details in Dispatch
 - Scheduled sends, Send now, and holds with approval
 - Sent notices kept exactly as sent, with delivery status and retry
 - A dashboard for today's sends
@@ -55,7 +56,8 @@ Why this order: the dashboard answers "did today go out?". Then comes setup, in 
 **Supporting placements**
 
 - Notice rule, right side: **Preview** card with the real email, arrows (‹ 1 of 22 ›) and expand. The full preview has the same arrows.
-- Template sheets, right side: **Used by**, the rules that use it. Email templates also show a preview.
+- Template sheets, right side: **Used by**, the rules that use it. Email templates also show a preview: one sample email for one ship-to, with no arrows, because a template has no customers. That preview leaves out **To** and the "To order at this price" block. The preview in a notice rule keeps both.
+- Dispatch, POC details: a new checkbox, **Will receive Price Notice**, beside **Email delivery/extraction ticket**. See 5.7.
 - Pricing Activity feed: entries from section 7.
 
 ## 5. UX
@@ -79,17 +81,19 @@ A side sheet that autosaves. A new rule is made with **Create notice rule**. An 
 
 ### 5.2 Scope
 
-One row per customer. **+** opens a checklist of customers, and each one ticked becomes a row. Customers already in the table show ticked and locked.
+Each row is a customer, some of its ship-tos, and what they are sent. **+** opens a checklist of customers, and each one ticked becomes a row. There is no "All customers" option in Phase 1.
+
+**A customer can have several rows**, for example ship-tos A and B for diesel, and C and D for gasoline. A ship-to can be in only one row of a rule.
 
 | Column | Rule |
 |---|---|
 | Customer | Required |
-| Ship-tos | All ship-tos, or picked ones. Always shown with the address. |
+| Ship-tos | Required. All ship-tos, or picked ones. Always shown with the address. |
 | Pricing source | First party (default) or 3PL. Never both in one row. |
 | Product categories | All, or picked |
 | Products | All in the picked categories, or picked |
-| Sales reps | A count that opens the rep for each ship-to |
-| Recipients | A count that opens who receives each ship-to |
+| Sales reps | A count that opens a read-only side sheet: each ship-to with its address, and its sales rep |
+| Recipients | A count that opens a read-only side sheet: each ship-to with its address, and its recipient |
 
 | Case | Result |
 |---|---|
@@ -97,7 +101,12 @@ One row per customer. **+** opens a checklist of customers, and each one ticked 
 | Picked ship-tos | Ship-tos added later are not included |
 | All products, or all in a category | Products added later are included |
 | Picked products | Products added later are not included |
-| A customer has first-party and 3PL prices | Two rules, one per source (Q7) |
+| A customer still has ship-tos left | It can be added again. The new row starts with no ship-tos picked. |
+| A ship-to is already in another row | It stays in the list, disabled, and reads **Already selected** |
+| Every ship-to of a customer is in a row, or a row has All ship-tos | The customer is disabled in the list and reads **Already selected** |
+| A customer has several rows | "All ship-tos, including new ones" isn't offered. Ship-tos added later are not included. |
+| A row has a customer but no ship-tos | "Select ship-tos". A new rule can't be created. In an existing rule the row isn't saved until ship-tos are picked. |
+| One ship-to needs both first-party and 3PL prices | Two rules, one per source (Q7) |
 | Ship-to has no pricing in the chosen source | No line is sent. It is logged as "No pricing set up". |
 | Ship-to has no recipient | The rule still saves. The ship-to shows as missing a recipient. |
 
@@ -107,18 +116,20 @@ Each row is a set of days and its own send times. **+** adds a row.
 
 | Days | Behaviour |
 |---|---|
-| Weekdays, Weekends or All days | Sets those days |
-| Custom days | Opens the list of days with none ticked |
+| All days | Sets all seven days |
+| Custom | Opens the list of days with none ticked. A run of days reads "Mon – Fri". |
 | A day already used in another row | Can't be picked again |
 
 | Times | Behaviour |
 |---|---|
-| Add a time | Half-hour list, or type any time |
+| Add a time | Half-hour list only. No other times. |
 | Several times | Allowed. Each one is its own send. |
 | Same time twice | Not added twice |
 | No time in a row | "Add a send time". The rule can't be created. |
 
-Times are in each **ship-to's local time**.
+Times are in the **tenant's configured time zone**, and the column names it: **Send times (PST)**.
+
+**PST is only the example in the mock. The label must not be fixed.** It comes from the tenant's time zone setting: a tenant set to IST sees "Send times (IST)", and one set to EST sees "Send times (EST)".
 
 ### 5.4 Quantity templates
 
@@ -144,17 +155,22 @@ A quantity template says which load to price: how many gallons of each product. 
 
 | Choice | What shows |
 |---|---|
-| A template | Its rows, read only, plus one editable row: **Other product categories** |
+| A template | Its rows, read only. Below them, a separate table: **Not in [template name]**, with one **Not configured** tag beside the title |
 | Custom | One quantity (required), used for every product |
 
-**Other product categories** covers products in the rule's scope that the template has no row for.
+**Not in [template name]** lists the products in the rule's scope that the template has no row for. It has one row per product category, never merged into one.
+
+| Column | Rule |
+|---|---|
+| Product category | The name. No tag on the rows |
+| Products | How many of its products are not configured. Press to list them. |
+| Default quantity | Required, gallons. Starts at 1,000 and can be changed for this rule. |
 
 | Case | Result |
 |---|---|
-| Template covers every product in scope | The row doesn't show |
-| Some products are not covered | The row shows with 1,000 gal, which can be changed for this rule. |
-| Row name or product count pressed | Lists the categories or products it covers |
-| Its quantity is cleared | "Enter a quantity" |
+| Template covers every product in scope | The table doesn't show |
+| A category is partly in the template | It also shows here, with only the products left |
+| A default quantity is cleared | "Enter a quantity" |
 
 A quantity template can't be edited from a rule. Edit it on its own page, or use Custom.
 
@@ -164,10 +180,11 @@ A quantity template can't be edited from a rule. Edit it on its own page, or use
 |---|---|
 | Name | Required |
 | Price artifacts | See the table below |
-| Decimal places | The tenant's setting (4) unless changed |
 | Subject | Text plus {Customer}, {Date} and {Ship-to}. Typing { lists them. Each can be used once. |
 | Logo | Optional upload. Can be replaced or removed. |
-| Disclaimers | Free text, one per line, at the bottom of the email |
+| Disclaimers | Free text, one per line, at the bottom of the email. Shown in the preview card too. |
+
+**Decimal places** are not set here. Every price notice uses the tenant's decimal setting.
 
 **Price artifacts** is a table: **Show** (checkbox), **Artifact**, **Price display**.
 
@@ -195,27 +212,42 @@ When Show is unticked, its options stay visible but disabled. Leaving an artifac
 
 Copies are listed in Email templates and can be used by other rules.
 
-**List columns:** Template, Margin, Fee, Taxes, Freight, Adders, Decimals, Used by, Updated. An unticked artifact reads "Not shown".
+**List columns:** Template, Margin, Fee, Taxes, Freight, Adders, Used by, Updated. An unticked artifact reads "Not shown".
 
 ### 5.7 Recipients
 
-| Field | Rule |
+Recipients and sales reps are **set in Dispatch and read-only in Price notices**. There are no customer-level recipients: everything is per ship-to.
+
+**New checkbox in Dispatch**
+
+| | |
 |---|---|
-| Customer | Required |
-| Ship-to | Blank means customer level: every ship-to in the rule |
-| Name, Email | Required. The email must be valid. |
-| Phone | Optional |
+| Where | POC details, beside **Email delivery/extraction ticket** |
+| Label | **Will receive Price Notice** |
+| Default | Off, for new and existing POCs |
+| On | That POC becomes a price notice recipient |
+| Off again | They stop receiving notices from the next send |
 
-| Set up as | They receive |
+**One recipient and one sales rep per ship-to**
+
+| Case | Result |
 |---|---|
-| Customer level | One email with a section per ship-to |
-| One or more ship-tos | One email with only those ship-tos |
-| Both, with the same address | One email with all of them |
-| No one for a ship-to | Nothing is sent. The log shows **No recipient**. |
+| Several POCs of a ship-to have the checkbox on | The most recently created one is the recipient |
+| A ship-to has several sales reps | The most recently created one is used |
+| A ship-to has no sales rep of its own | The customer's salesperson |
+| One person is the recipient of several ship-tos | One email, with a section per ship-to |
+| No POC of a ship-to has the checkbox on | Nothing is sent. The log shows **No recipient**. |
+| None of a recipient's ship-tos has a price to send in this rule | No email to them. In the rule's Recipients side sheet, **No price to send** shows under their email. |
 
-A banner lists ship-tos in active rules with no recipient, each with **Add recipient**.
+**Every email has exactly one recipient.**
 
-**Sales rep:** the ship-to's own rep if one is set, otherwise the customer's salesperson.
+**Recipients can outnumber emails.** The Recipients count in Scope is everyone set up on the ship-tos in scope. An email goes only to a recipient with at least one price to send. Example: 24 ship-tos with 8 recipients, but 2 recipients have ship-tos with no diesel price, so 6 emails go out. If only some of a person's ship-tos have a price, their email lists only those, and nothing is marked.
+
+**Recipients page:** one row per person, read-only. Columns: Recipient, Customer, Ship-tos, Email, Notice rules. Recipients have no phone. Opening a row shows the person and their ship-tos with addresses. A banner lists ship-tos in active rules with no recipient.
+
+In a notice rule, Sales reps and Recipients always open as side sheets over the rule, even when the user's page view is Full page. Recipients shows ship-to, recipient and email. Sales reps shows ship-to, sales rep, email and phone. Both have search, Filters and Group By (by person).
+
+**Address rule:** wherever a ship-to's name shows in Price notices, its address shows under it. Several ship-tos show as a count that opens the names and addresses.
 
 ### 5.8 The email
 
@@ -287,12 +319,12 @@ The UI must follow the FP design system (FP-DS-2026) and reuse its layouts and c
 
 1. **The price is always the engine's.** It is calculated at the moment of sending, and nobody can edit it.
 2. **Base price** comes from the rate type and market. The quantity never changes it.
-3. **Your price** = base price + every artifact with Show ticked. Discounts are already taken off the margin (Q9).
+3. **Your price** = base price + every artifact with Show ticked. It is shown with the tenant's decimal places. Discounts are already taken off the margin (Q9).
 4. **Everything is per gallon.** Amounts charged per delivery are divided by the quantity.
 
 **Quantity and freight distance**
 
-5. **Quantity used for a product:** the template row that covers it, otherwise the rule's Other product categories row. With Custom, the rule's own quantity.
+5. **Quantity used for a product:** the template row that covers it, otherwise the rule's default quantity for that product category. With Custom, the rule's own quantity.
 6. **Where the miles start:** the freight's own starting point when its setup names one (its benchmark terminal, hub or contract origin) (Q1). When the freight goes by the actual terminal, which isn't known before an order, the miles start from the **market address**: the address of the market on that ship-to and product's price.
 7. **This is backend only.** Nobody picks a starting point in a quantity template or a notice rule, and no screen, warning or email shows the market address. If the market has no address, freight is "Quoted on order".
 8. **Freight** uses the rate for those gallons and road miles from that starting point to the ship-to. Outside every range it is quoted, never $0.
@@ -326,11 +358,11 @@ The UI must follow the FP design system (FP-DS-2026) and reuse its layouts and c
 
 **Sending**
 
-14. **Time zone.** A rule set for 6:00 PM goes out at 6:00 PM in each ship-to's local time. "Today" and holidays are also read in the ship-to's local time.
-15. **One email per address.** Ship-tos in the same rule, for the same address, at the same moment share one email. A customer-level recipient with ship-tos in two time zones gets two emails.
+14. **Time zone.** Send times, "today" and holidays are read in the tenant's configured time zone, for every ship-to. A rule set for 6:00 PM by a tenant on EST goes out at 6:00 PM EST everywhere. If the tenant's time zone changes, the times keep their clock value and use the new zone from the next send.
+15. **One email per recipient.** A recipient's ship-tos in the same rule and customer share one email, even when they sit in different scope rows. Recipients are read from Dispatch at send time.
 16. **Different rules send different emails**, even to the same address.
 17. **Daylight saving.** A time that doesn't exist that day goes out at the next valid minute. A time that happens twice goes out once.
-18. **A missed send** (outage) goes out once when the service is back, if it is still the same day for the ship-to. Otherwise it is logged as missed.
+18. **A missed send** (outage) goes out once when the service is back, if it is still the same day in the tenant's time zone. Otherwise it is logged as missed.
 19. **No double sends.** A rule sends at most once per ship-to and scheduled time, even if the job runs again.
 20. **Send now** ignores the schedule and holidays, but not holds. The scheduled send still goes out.
 21. **Changes during a send** apply from the next one.
@@ -351,7 +383,7 @@ The UI must follow the FP design system (FP-DS-2026) and reuse its layouts and c
 **When something it depends on changes**
 
 29. Customer or ship-to deactivated: left out from the next send. Its past emails stay.
-30. Product deactivated: left out from the next send.
+30. Product deactivated: left out from the next send. A POC or sales rep removed in Dispatch: the next most recently created one is used from the next send.
 31. Market address changed: used from the next send. Past emails don't change.
 32. A template can't be deleted while a rule uses it.
 33. A tenant only ever sees and sends to its own customers.
@@ -362,18 +394,19 @@ Every entry has who, when, and before → after, and **names the item**: the rul
 
 | Event | History (on the item) | Activity feed |
 |---|---|---|
-| Rule created, edited, activated or deactivated | "When to send · Weekdays: 6:00 PM → 6:00 PM, 8:30 PM" | Same, with name and code. Impact: "Affects 45 ship-tos". |
+| Rule created, edited, activated or deactivated | "When to send · All days: 6:00 PM → 6:00 PM, 8:30 PM" | Same, with name and code. Impact: "Affects 45 ship-tos". |
 | Customer, ship-to or product added or removed | Names what changed, with a count when there are many | Same |
 | Email template edited | "Freight: Include in base price → Show separately" | Same. Impact: "Used by 6 notice rules". |
-| Quantity template edited | "Diesel: 1,000 gal → 2,500 gal · Pasadena" | Same. Impact: "Used by 3 notice rules". |
-| Recipient or sales rep changed | On the rule: old and new name and address | Same |
+| Quantity template edited | "Diesel: 1,000 gal → 2,500 gal" | Same. Impact: "Used by 3 notice rules". |
+| Will receive Price Notice turned on or off | On the POC in Dispatch: who and when | "Wade Pruitt now receives price notices for 4 ship-tos" |
+| A ship-to's recipient or sales rep changes | — | Old and new name and email, with the ship-to |
 | Hold created, approved or removed | On the hold: scope and reason | Same. Impact: "200 ship-tos held" or "45 emails sent". |
 | Send now | On the rule: who, and the counts sent, held and skipped | Same, with a link to the send |
 | Retry | On the email: who and when | Same |
 | Scheduled send | — | System: "PN-1002 · 42 emails sent, 2 lines held, 1 failed", with a link |
 | Hold ended by a price update | On the hold | System entry naming the hold |
 
-Email templates, quantity templates and recipients need a History card too. The mock shows one only on the notice rule.
+Email templates and quantity templates need a History card too. The mock shows one only on the notice rule.
 
 Known bugs to avoid: entries that don't name their item ([ClickUp z97h2mpg01](https://app.clickup.com/t/z97h2mpg01)) and needless remove and add pairs ([ClickUp 86exut2am](https://app.clickup.com/t/86exut2am)).
 
@@ -385,21 +418,24 @@ notice_rules
   name, active
   email_template_id
   quantity_template_id    -- null = Custom
-  quantity_gallons        -- Custom, or Other product categories
+  quantity_gallons        -- Custom only
   excluded_holidays
 
-notice_rule_scopes        -- one per customer
+notice_rule_default_quantities   -- categories the template has no row for
+  notice_rule_id, category_id, gallons    -- 1,000 when missing
+
+notice_rule_scopes        -- a customer can have several; a ship-to is in one per rule
   notice_rule_id, customer_id
   pricing_source          -- first_party | third_party
   shipto_ids              -- null = all, including new ones
   category_ids, product_ids   -- null = all
 
 notice_rule_schedules
-  notice_rule_id, days, times      -- ship-to local time
+  notice_rule_id, days, times      -- tenant's time zone, on the half hour
 
 notice_email_templates
   name, is_default, artifacts      -- per artifact: hidden | include | separate | individual | total
-  decimals, subject, logo_url, disclaimers
+  subject, logo_url, disclaimers   -- decimals come from the tenant's setting
 
 notice_quantity_templates
   name
@@ -408,12 +444,10 @@ notice_quantity_template_rows
   product_ids             -- null = all in the category
   gallons
 
-notice_recipients
-  customer_id, shipto_id  -- null shipto = customer level
-  name, email, phone
-
-notice_shipto_reps
-  shipto_id, name, email, phone
+pocs (Dispatch, existing)
+  receives_price_notice   -- new, boolean, default false
+  -- recipient of a ship-to = its latest created POC with this on
+  -- sales reps are also read from Dispatch; no notice tables for either
 
 notice_holds
   rate_type_ids, market_ids, product_ids   -- empty = all
@@ -424,7 +458,7 @@ notice_sends
   notice_rule_id, scheduled_for, sent_at
   trigger                 -- scheduled | send_now | hold_approved
 notice_emails
-  send_id, customer_id, to_addresses, subject
+  send_id, customer_id, to_address, subject
   rendered_html, snapshot -- lines, quantities, freight start, template, rep
   status                  -- delivered | failed | no_recipient
   failure_reason
@@ -443,9 +477,12 @@ Setup tables also have `created_by`, `updated_by`, `created_at`, `updated_at` an
 **Notice rule**
 - [ ] A rule can't be created without a name, a customer, days, a send time, a quantity and a template name (when Custom)
 - [ ] Edits autosave, and closing the sheet right after an edit keeps it
-- [ ] + on Scope adds one row per customer ticked, and a customer can't be added twice
+- [ ] + on Scope adds one row per customer ticked, and there is no All customers option
+- [ ] A customer can be added again only while it has ship-tos left, and a ship-to is never in two rows
+- [ ] Ship-tos used in another row stay in the list, disabled, reading "Already selected"
 - [ ] Every case in 5.2 behaves as listed, including ship-tos and products added later
-- [ ] A day can be in only one When to send row, and Custom days starts with none ticked
+- [ ] A day can be in only one When to send row. The choices are All days and Custom, and Custom starts with none ticked.
+- [ ] Send times are half-hour steps only, and the header shows the tenant's own time zone (IST for an IST tenant, EST for an EST tenant)
 - [ ] Nothing is sent on an excluded holiday
 - [ ] The preview shows the real email for the rule as it is now, and the arrows work in both sizes
 - [ ] An inactive rule sends nothing, and Send now is disabled
@@ -453,7 +490,8 @@ Setup tables also have `created_by`, `updated_by`, `created_at`, `updated_at` an
 **Quantity**
 - [ ] A fully covered category isn't offered again, and a partly covered one offers only the products left
 - [ ] A quantity template is read only inside a rule
-- [ ] Products without a row use Other product categories, 1,000 gal to start
+- [ ] Categories not configured in the template show in their own table, "Not in [template name]", one row each, with one Not configured tag beside the title and a required default quantity of 1,000 gal to start
+- [ ] Changing one category's default changes only that category's prices
 - [ ] Freight set to the actual terminal is priced from the market address, and one rule covers ship-tos in different markets
 - [ ] The market address and the freight's starting point show nowhere in templates, rules or emails
 - [ ] A market without an address gives "Quoted on order"
@@ -467,10 +505,22 @@ Setup tables also have `created_by`, `updated_by`, `created_at`, `updated_at` an
 - [ ] Editing a template inside a rule makes a dated copy and never changes the original
 - [ ] Editing a template on its own page applies to its rules from the next send
 - [ ] Each subject variable can be used once and is filled in the sent email
+- [ ] The template's preview shows one sample email without arrows, To or the order block, and disclaimers show in the preview card
+- [ ] The Recipients side sheet shows ship-to with address, recipient and email, with no phone; the Sales reps side sheet also shows phone
+- [ ] Both side sheets can be searched, filtered and grouped by person
+- [ ] Prices use the tenant's decimal places, and there is no decimals field
+
+**Recipients and sales reps**
+- [ ] Dispatch's POC details have Will receive Price Notice beside the delivery ticket checkbox, off by default
+- [ ] Turning it on makes the POC a recipient, and turning it off stops notices from the next send
+- [ ] Each ship-to has one recipient and one sales rep: the most recently created
+- [ ] The Sales reps and Recipients side sheets and the Recipients page are read-only and show each ship-to with its address
+- [ ] No recipient can be set for a whole customer
+- [ ] A recipient with no price to send on any of their ship-tos gets no email and shows "No price to send" in the Recipients side sheet
 
 **Sending**
-- [ ] Emails go out at the set time in each ship-to's local time
-- [ ] An address gets one email per rule and moment, with a section per ship-to
+- [ ] Emails go out at the set time in the tenant's time zone
+- [ ] Each email has one recipient, with a section for each of their ship-tos
 - [ ] Each reason in rule 11 leaves the line out and shows in Left out
 - [ ] No email has a blank, zero or old price, and an email with no lines isn't sent
 - [ ] A job that runs twice doesn't send twice
@@ -520,7 +570,7 @@ Setup tables also have `created_by`, `updated_by`, `created_at`, `updated_at` an
 **Q6. What does Place an order open?** On a customer call we said it opens an email draft to the salesperson.
 *Assumption: that, sent to the ship-to's sales rep.* **Decide: Yash.**
 
-**Q7. Should one customer's first-party and 3PL prices share an email?**
+**Q7. Can one ship-to get first-party and 3PL prices in the same email?** Different ship-tos of a customer can already use different sources, one per scope row.
 *Assumption: no, two rules and two emails.* **Decide: Akshay.**
 
 **Q8. If a base price arrives after the send time, should those lines go out by themselves?**
@@ -536,10 +586,10 @@ Setup tables also have `created_by`, `updated_by`, `created_at`, `updated_at` an
 *Decided (PM, Dec 24, 2026):* yes. With no terminal in the template, one rule works for ship-tos in different regions.
 
 **Q12. Do recipients come from customer contacts, or a separate list?**
-*Assumption: a separate list for notices.* **Decide: Akshay.**
+*Decided (PM, Dec 24, 2026):* from Dispatch. A POC with Will receive Price Notice on is a recipient. The most recently created one is used, one per ship-to.
 
 **Q13. Is an unsubscribe link needed?**
-*Assumption: no, recipients are removed by hand.* **Decide: Akshay, with legal.**
+*Assumption: no, the checkbox is turned off in Dispatch.* **Decide: Akshay, with legal.**
 
 **Q14. Who is told about failed emails and held prices?** One customer needs an end-of-day recap of held customers.
 *Assumption: the dashboard only, no alert email.* **Decide: Akshay.**
@@ -549,6 +599,9 @@ Setup tables also have `created_by`, `updated_by`, `created_at`, `updated_at` an
 
 **Q16. Should a new rule stay open after it is created?**
 *Assumption: it closes and returns to the list.* **Decide: Yash.**
+
+**Q17. A POC saved on the customer in Dispatch, not on a ship-to: what does the checkbox do?** The POC details also open from the customer's own page, and there are no customer-level recipients.
+*Assumption: they receive nothing until they are a POC of a ship-to.* **Decide: Akshay and Karan.**
 
 ## 11. What differs from the ticket, and why
 

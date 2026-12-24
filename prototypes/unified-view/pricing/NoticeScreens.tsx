@@ -3,9 +3,7 @@ import { toast } from "sonner";
 import { Bell, CheckCheck, Copy, Eye, FileText, Fuel, History, Mail, MoreHorizontal, PauseCircle, Pencil, Power, RotateCw, Send as SendIcon, Trash2, Users } from "lucide-react";
 import { AlertBanner, type BannerAlert } from "@/components/ui/alert-banner";
 import { Button } from "@/components/ui/button";
-import { Combobox } from "@/components/ui/combobox";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
-import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Pill } from "@/components/ui/pill";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
@@ -14,7 +12,7 @@ import { SheetField, SheetSection } from "@/components/side-sheet/parts";
 import { DASHBOARD_GROUND, Panel, StatTile } from "../DashboardParts";
 import type { ListColumn } from "../ListTable";
 import type { ListFacet } from "../ListFilters";
-import { RecordSheet, useDraftSaveState, DraftStatusChip } from "../RecordSheet";
+import { RecordSheet } from "../RecordSheet";
 import { StandardList } from "../StandardList";
 import { TokenMultiSelect } from "../TokenMultiSelect";
 import { NOW, fmtWhen, plural } from "./changeLog";
@@ -23,16 +21,15 @@ import { fitColumns } from "./fitColumns";
 import { CountList, countText } from "./CountList";
 import type { GroupDim } from "@/components/tables-layout";
 import { goPricing } from "./pricingNav";
-import { EmailSheet, EmailStatusPill, SendNowDialog, SendSheet, retry } from "./NoticeParts";
+import { EmailSheet, EmailStatusPill, SendNowDialog, SendSheet, ShiptoCell, retry } from "./NoticeParts";
 import { NoticeRuleSheet } from "./NoticeRuleSheet";
 import { NoticeTemplateSheet } from "./NoticeTemplateSheet";
 import { QuantityTemplateSheet } from "./NoticeQuantitySheet";
 import { galOf, type QuantityTemplate } from "./noticeQuantity";
-import { CURRENT_USER, CUSTOMERS, PRODUCTS, categoryOf, customerOf, shiptoOf, shiptosOfCustomer } from "./seed";
+import { CURRENT_USER, PRODUCTS, categoryOf, customerOf, shiptoOf } from "./seed";
 import {
   EMAIL_STATUS_LABEL,
   MODE_LABEL,
-  TENANT_DECIMALS,
   TRIGGER_LABEL,
   addHold,
   approveHold,
@@ -50,14 +47,12 @@ import {
   nextSend,
   removeHold,
   rowsOf,
-  saveRecipient,
-  removeRecipient,
+  scopeCustomers,
   scopeShiptos,
   sendNow,
   setRuleActive,
   templateOf,
   useNotices,
-  useTenantCustomers,
   useSentSends,
   type Hold,
   type Impact,
@@ -260,7 +255,7 @@ export function NoticeRulesScreen() {
       case "rule":
         return r.name;
       case "customers":
-        return r.scope.length === 1 ? customerOf(r.scope[0].customerId).name : plural(r.scope.length, "customer");
+        return scopeCustomers(r).length === 1 ? customerOf(r.scope[0].customerId).name : plural(scopeCustomers(r).length, "customer");
       case "shiptos":
         return plural(s.shiptos, "ship-to");
       case "products":
@@ -424,7 +419,7 @@ function impactEmails(r: NoticeRule, ctx: ReturnType<typeof useCtx>, n: ReturnTy
 
 // -------------------------------------------------------------- templates --
 
-type TKey = "template" | "margin" | "fee" | "tax" | "freight" | "adders" | "decimals" | "used" | "updated" | "actions";
+type TKey = "template" | "margin" | "fee" | "tax" | "freight" | "adders" | "used" | "updated" | "actions";
 const TEMPLATE_COLUMNS: ListColumn<TKey>[] = [
   { key: "template", label: "Template", width: 200, sortable: true },
   { key: "margin", label: "Margin", width: 140, sortable: true },
@@ -432,7 +427,6 @@ const TEMPLATE_COLUMNS: ListColumn<TKey>[] = [
   { key: "tax", label: "Taxes", width: 140, sortable: true },
   { key: "freight", label: "Freight", width: 140, sortable: true },
   { key: "adders", label: "Adders", width: 140, sortable: true },
-  { key: "decimals", label: "Decimals", width: 110, sortable: true },
   { key: "used", label: "Used by", width: 100, sortable: true },
   { key: "updated", label: "Updated", width: 190, sortable: true },
   { key: "actions", label: "", width: 44 },
@@ -457,8 +451,6 @@ export function NoticeTemplatesScreen() {
       case "freight":
       case "adders":
         return part(t, key);
-      case "decimals":
-        return t.decimals === null ? `Tenant (${TENANT_DECIMALS})` : String(t.decimals);
       case "used":
         return plural(n.rules.filter((r) => r.templateId === t.id).length, "rule");
       case "updated":
@@ -600,36 +592,47 @@ export function QuantityTemplatesScreen() {
 
 // ------------------------------------------------------------- recipients --
 
-type PKey = "recipient" | "customer" | "shipto" | "email" | "phone" | "rules" | "actions";
+type PKey = "recipient" | "customer" | "shiptos" | "email" | "rules" | "actions";
 const RECIPIENT_COLUMNS: ListColumn<PKey>[] = [
   { key: "recipient", label: "Recipient", width: 180, sortable: true },
   { key: "customer", label: "Customer", width: 220, sortable: true },
-  { key: "shipto", label: "Ship-to", width: 240, sortable: true },
+  { key: "shiptos", label: "Ship-tos", width: 280, sortable: true },
   { key: "email", label: "Email", width: 260, sortable: true },
-  { key: "phone", label: "Phone", width: 140, sortable: true },
   { key: "rules", label: "Notice rules", width: 120, sortable: true },
-  { key: "actions", label: "", width: 44 },
 ];
-const CUSTOMER_LEVEL = "Customer level";
 
+/** A person and every ship-to they are the recipient of — one email's worth. */
+type Person = Omit<Recipient, "shiptoId"> & { shiptoIds: string[] };
+
+/** RECIPIENTS ARE READ HERE, SET IN DISPATCH (PM, 2026-12-24) — a ship-to's
+ *  contact ticked "Will receive Price Notice". One row per person; their
+ *  ship-tos are clubbed, as in the email they get. */
 export function NoticeRecipientsScreen() {
   const n = useNotices();
-  const [open, setOpen] = React.useState<{ id: string | null; customerId?: string; shiptoId?: string | null } | null>(null);
-  const rulesOf = (r: Recipient) => n.rules.filter((x) => x.scope.some((s) => s.customerId === r.customerId && (r.shiptoId === null || scopeShiptos(s).includes(r.shiptoId)))).length;
-  const text = (r: Recipient, key: PKey): string => {
+  const [open, setOpen] = React.useState<Person | null>(null);
+  const people = React.useMemo(() => {
+    const by = new Map<string, Person>();
+    for (const { shiptoId, ...r } of n.recipients) {
+      const key = `${r.customerId}:${r.email}`;
+      const p = by.get(key);
+      if (p) p.shiptoIds.push(shiptoId);
+      else by.set(key, { ...r, shiptoIds: [shiptoId] });
+    }
+    return [...by.values()];
+  }, [n.recipients]);
+  const rulesOf = (p: Person) => n.rules.filter((x) => x.scope.some((s) => s.customerId === p.customerId && scopeShiptos(s).some((id) => p.shiptoIds.includes(id))));
+  const text = (r: Person, key: PKey): string => {
     switch (key) {
       case "recipient":
         return r.name;
       case "customer":
         return customerOf(r.customerId).name;
-      case "shipto":
-        return r.shiptoId ? shiptoOf(r.shiptoId).name : CUSTOMER_LEVEL;
+      case "shiptos":
+        return r.shiptoIds.map((id) => `${shiptoOf(id).name} ${shiptoOf(id).address}`).join(" ");
       case "email":
         return r.email;
-      case "phone":
-        return r.phone;
       case "rules":
-        return plural(rulesOf(r), "rule");
+        return plural(rulesOf(r).length, "rule");
       default:
         return "";
     }
@@ -640,11 +643,11 @@ export function NoticeRecipientsScreen() {
   }, [n.rules, n.recipients]);
   const [dismissed, setDismissed] = React.useState(false);
   const [apply, setApply] = React.useState<{ ids: string[]; n: number } | undefined>(undefined);
-  const columns = React.useMemo(() => fitColumns(RECIPIENT_COLUMNS, n.recipients.slice(0, 50), (r, k) => [text(r, k)], []), [n.recipients]); // eslint-disable-line react-hooks/exhaustive-deps
-  const facets: ListFacet[] = [
-    { key: "customer", label: "Customer", options: [...new Set(n.recipients.map((r) => text(r, "customer")))].sort() },
-    { key: "level", label: "Level", options: [CUSTOMER_LEVEL, "Ship-to"] },
-  ];
+  const columns = React.useMemo(
+    () => fitColumns(RECIPIENT_COLUMNS, people.slice(0, 50), (r, k) => (k === "shiptos" ? (r.shiptoIds.length === 1 ? [shiptoOf(r.shiptoIds[0]).name, shiptoOf(r.shiptoIds[0]).address] : [plural(r.shiptoIds.length, "ship-to")]) : [text(r, k)]), []),
+    [people], // eslint-disable-line react-hooks/exhaustive-deps
+  );
+  const facets: ListFacet[] = [{ key: "customer", label: "Customer", options: [...new Set(people.map((r) => text(r, "customer")))].sort() }];
   const banner =
     missing.length && !dismissed ? (
       <AlertBanner
@@ -662,11 +665,6 @@ export function NoticeRecipientsScreen() {
               id,
               title: shiptoOf(id).name,
               detail: `${customerOf(shiptoOf(id).customerId).name} · ${shiptoOf(id).address}`,
-              action: (
-                <Button variant="outline" size="xs" onClick={() => setOpen({ id: null, customerId: shiptoOf(id).customerId, shiptoId: id })}>
-                  Add recipient
-                </Button>
-              ),
             })),
           },
         ]}
@@ -674,137 +672,80 @@ export function NoticeRecipientsScreen() {
     ) : undefined;
   return (
     <>
-      <StandardList<Recipient, PKey>
-        rows={n.recipients}
+      <StandardList<Person, PKey>
+        rows={people}
         columns={columns}
         rowId={(r) => r.id}
         text={text}
-        renderCell={(r, key) => (key === "shipto" && !r.shiptoId ? <Pill>{CUSTOMER_LEVEL}</Pill> : text(r, key))}
-        rowMenu={(r) => (
-          <DropdownMenu>
-            {menuButton(r.name)}
-            <DropdownMenuContent align="end" className="w-44">
-              <DropdownMenuItem onSelect={() => setOpen({ id: r.id })}>
-                <Pencil />
-                Edit
-              </DropdownMenuItem>
-              <DropdownMenuItem
-                variant="destructive"
-                onSelect={() => {
-                  removeRecipient(r.id);
-                  toast.success(`${r.name} removed`);
-                }}
-              >
-                <Trash2 />
-                Remove
-              </DropdownMenuItem>
-            </DropdownMenuContent>
-          </DropdownMenu>
-        )}
+        sortValue={(r, key) => (key === "shiptos" ? r.shiptoIds.length : undefined)}
+        renderCell={(r, key) => (key === "shiptos" ? <ShiptoCell ids={r.shiptoIds} /> : text(r, key))}
         facets={facets}
-        facetValues={(r, f) => [f === "level" ? (r.shiptoId ? "Ship-to" : CUSTOMER_LEVEL) : text(r, f as PKey)]}
+        facetValues={(r, f) => [text(r, f as PKey)]}
         banner={banner}
         applyFacets={apply}
-        groupDims={[
-          { key: "customer", label: "Customer", hides: "customer", valuesOf: (r: Recipient) => [text(r, "customer")] },
-          { key: "level", label: "Level", valuesOf: (r: Recipient) => [r.shiptoId ? "Ship-to" : CUSTOMER_LEVEL] },
-        ]}
-        storageKey="pricing-notice-recipients"
+        groupDims={[{ key: "customer", label: "Customer", hides: "customer", valuesOf: (r: Person) => [text(r, "customer")] }]}
+        storageKey="pricing-notice-recipients-2"
         noun="recipients"
         nounOne="recipient"
         searchPlaceholder="Search recipients…"
-        ctaLabel="Create recipient"
-        onCreate={() => setOpen({ id: null })}
-        onOpen={(r) => setOpen({ id: r.id })}
+        onOpen={setOpen}
         openLabel={(r) => `Open ${r.name}`}
         emptyIcon={<Users />}
       />
-      {open && <RecipientSheet key={open.id ?? `new:${open.shiptoId ?? ""}`} {...open} onClose={() => setOpen(null)} />}
+      {open && <RecipientSheet p={open} onClose={() => setOpen(null)} />}
     </>
   );
 }
 
-function RecipientSheet({ id, customerId, shiptoId, onClose }: { id: string | null; customerId?: string; shiptoId?: string | null; onClose: () => void }) {
-  const n = useNotices();
-  const tenantCustomers = useTenantCustomers();
-  const creating = id === null;
-  const [start] = React.useState<Omit<Recipient, "id">>(() => {
-    const r = n.recipients.find((x) => x.id === id);
-    return r ?? { customerId: customerId ?? "", shiptoId: shiptoId ?? null, name: "", email: "", phone: "" };
-  });
-  const [d, setD] = React.useState(start);
-  const saveState = useDraftSaveState(d, !creating);
-  React.useEffect(() => {
-    if (creating) return;
-    const t = window.setTimeout(() => {
-      if (JSON.stringify(d) === JSON.stringify(start) || !d.name.trim() || !d.email.trim()) return;
-      saveRecipient({ ...d, id: id! });
-    }, 600);
-    return () => window.clearTimeout(t);
-  }, [d]); // eslint-disable-line react-hooks/exhaustive-deps
-  const sts = d.customerId ? shiptosOfCustomer(d.customerId) : [];
-  const missing = [
-    !d.customerId && { key: "customer", label: "Select a customer", target: "rcp-details" },
-    !d.name.trim() && { key: "name", label: "Enter a name", target: "rcp-details" },
-    !/^\S+@\S+\.\S+$/.test(d.email) && { key: "email", label: "Enter an email", target: "rcp-details" },
-  ].filter(Boolean) as { key: string; label: string; target: string }[];
+function RecipientSheet({ p, onClose }: { p: Person; onClose: () => void }) {
+  const facts: [string, string][] = [
+    ["Customer", customerOf(p.customerId).name],
+    ["Email", p.email],
+  ];
   return (
     <RecordSheet
       open
       onOpenChange={(v) => !v && onClose()}
-      mode={creating ? "create" : "edit"}
-      size="form"
-      createTitle="Create recipient"
-      editTitle={d.name || "Recipient"}
-      createAction="Create recipient"
-      editAction=""
+      mode="edit"
+      fit={{ tables: [[280, 360]] }}
+      createTitle=""
+      editTitle={p.name}
+      createAction=""
       showCancel={false}
-      noFooter={!creating}
-      pending={creating ? missing : undefined}
-      headerAside={creating ? undefined : <DraftStatusChip tone="neutral" label="Draft" saveState={saveState} showStatus={false} />}
+      noFooter
       headerSubtitle={<span className="text-sm text-muted-foreground">Price notices</span>}
-      onSubmit={() => {
-        if (missing.length) return;
-        const r = saveRecipient({ ...d, name: d.name.trim(), email: d.email.trim() });
-        toast.success(`${r.name} added`);
-        onClose();
-      }}
+      onSubmit={() => {}}
     >
-      <SheetSection title="Details" id="rcp-details">
-        <div className="grid grid-cols-2 gap-x-6 gap-y-5">
-          <SheetField label="Customer" required>
-            <Combobox
-              className="w-full"
-              value={d.customerId ? customerOf(d.customerId).name : ""}
-              options={tenantCustomers.map((c) => c.name)}
-              placeholder="Select customer"
-              onValueChange={(name) => setD((x) => ({ ...x, customerId: CUSTOMERS.find((c) => c.name === name)?.id ?? "", shiptoId: null }))}
-              aria-label="Customer"
-            />
-          </SheetField>
-          <SheetField label="Ship-to">
-            <Combobox
-              className="w-full"
-              value={d.shiptoId ? shiptoOf(d.shiptoId).name : CUSTOMER_LEVEL}
-              options={[CUSTOMER_LEVEL, ...sts.map((st) => st.name)]}
-              disabled={!d.customerId}
-              onValueChange={(name) => setD((x) => ({ ...x, shiptoId: sts.find((st) => st.name === name)?.id ?? null }))}
-              aria-label="Ship-to"
-            />
-          </SheetField>
-          <SheetField label="Name" required>
-            <Input value={d.name} onChange={(e) => setD((x) => ({ ...x, name: e.target.value }))} placeholder="Enter name" />
-          </SheetField>
-          <SheetField label="Phone">
-            <Input value={d.phone} onChange={(e) => setD((x) => ({ ...x, phone: e.target.value }))} placeholder="Enter phone" />
-          </SheetField>
-          <div className="col-span-2">
-            <SheetField label="Email" required>
-              <Input type="email" value={d.email} onChange={(e) => setD((x) => ({ ...x, email: e.target.value }))} placeholder="Enter email" />
-            </SheetField>
-          </div>
-        </div>
-      </SheetSection>
+      <div className="flex min-w-0 flex-col gap-10">
+        <SheetSection title="Details">
+          <dl className="grid grid-cols-2 gap-x-6 gap-y-5 text-sm">
+            {facts.map(([k, v]) => (
+              <div key={k} className="flex min-w-0 flex-col gap-0.5">
+                <dt className="text-muted-foreground">{k}</dt>
+                <dd className="break-words">{v || "—"}</dd>
+              </div>
+            ))}
+          </dl>
+        </SheetSection>
+        <SheetSection title="Ship-tos" flush>
+          <table className="w-full border-collapse text-sm">
+            <thead>
+              <tr className="border-b border-border bg-fp-table-header">
+                <th className="px-3 py-2.5 text-left font-medium">Ship-to</th>
+                <th className="px-3 py-2.5 text-left font-medium">Address</th>
+              </tr>
+            </thead>
+            <tbody>
+              {p.shiptoIds.map((id) => (
+                <tr key={id} className="h-11 border-b border-border last:border-b-0">
+                  <td className="px-3 py-2">{shiptoOf(id).name}</td>
+                  <td className="px-3 py-2">{shiptoOf(id).address}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </SheetSection>
+      </div>
     </RecordSheet>
   );
 }
@@ -1065,7 +1006,7 @@ export function SentNoticesScreen() {
         return "";
     }
   };
-  const columns = React.useMemo(() => fitColumns(SENT_COLUMNS, emails.slice(0, 50), (r, k) => [k === "to" ? countText(r.e.to, "recipient") : text(r, k)], ["status"]), [emails]); // eslint-disable-line react-hooks/exhaustive-deps
+  const columns = React.useMemo(() => fitColumns(SENT_COLUMNS, emails.slice(0, 50), (r, k) => k === "shiptos" && r.e.sections.length === 1 ? [text(r, k), shiptoOf(r.e.sections[0].shiptoId).address] : [text(r, k)], ["status"]), [emails]); // eslint-disable-line react-hooks/exhaustive-deps
   const facets: ListFacet[] = [
     { key: "day", label: "Day", options: [...new Set(emails.map((r) => dayOf(r.e.at)))] },
     { key: "customer", label: "Customer", options: [...new Set(emails.map((r) => text(r, "customer")))].sort() },
@@ -1084,7 +1025,7 @@ export function SentNoticesScreen() {
         sortValue={(r, key) => (key === "sent" ? r.e.at : undefined)}
         renderCell={(r, key) => {
           if (key === "status") return <EmailStatusPill status={r.e.status} />;
-          if (key === "to" && r.e.to.length > 1) return <CountList one="recipient" title="Recipients" items={r.e.to} />;
+          if (key === "shiptos") return <ShiptoCell ids={r.e.sections.map((x) => x.shiptoId)} />;
           const t = text(r, key);
           return t === "—" ? dash : <span className="block truncate" title={t}>{t}</span>;
         }}

@@ -68,6 +68,8 @@ export interface SelectionTabsMultiSelectProps {
   /** The field that opens the list, when it isn't the cell — chips in a box
    *  (a notice rule's holidays, 2026-12-23). */
   trigger?: React.ReactElement;
+  /** No "All …" row: each option is picked by itself (a notice rule's customers, 2026-12-24). */
+  noBulk?: boolean;
   /** Takes the cursor once a pick is applied and the list has closed. */
   focusAfter?: () => void;
 }
@@ -114,6 +116,7 @@ export function SelectionTabsMultiSelect({
   emptyText = "No options.",
   trigger,
   focusAfter,
+  noBulk,
 }: SelectionTabsMultiSelectProps) {
   const nameOf = (o: string) => about?.[o]?.label ?? o;
   const named = values.map(nameOf);
@@ -204,7 +207,7 @@ export function SelectionTabsMultiSelect({
   const allShownOn = shown.length > 0 && shown.every((o) => isOn(draft, o));
   const withAllRow = !!allOption && !q && (cur === "all" || (cur === "sel" ? allPicked(draft) : shown.length > 0));
   /* THE BULK ROW is the list's first row wherever "All …" is not. */
-  const bulkRow = !single && !withAllRow && shown.length > 0;
+  const bulkRow = !single && !withAllRow && shown.length > 0 && (!noBulk || cur === "sel");
   /* THE BULK ROW READS LIKE "ALL …" (Yash, 2026-12-10). It names what
      it picks (Yash, 2026-12-23): "All products", and "All products shown" while
      a search narrows the list. Selected: "Unselect all products", an action,

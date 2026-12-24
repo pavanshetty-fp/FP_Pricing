@@ -15,8 +15,9 @@ import { productOf, shiptoOf } from "./seed";
   A QUANTITY TEMPLATE says how many gallons, per product category and
   products. A notice rule picks one, or sets one quantity of its own (Custom).
 
-  · A product sits in one row; the rest take the notice rule's Other product
-    categories, 1,000 gallons until it is changed there.
+  · A product sits in one row; a product category the template is not
+    configured for takes its default on the notice rule, 1,000 gallons until it
+    is changed there.
   · WHERE THE MILES START (PM, 2026-12-24) — the freight's own benchmark, hub
     or contract origin; with none of those, the address of the price's market.
     Nobody picks it here and no screen or email says it.
@@ -46,11 +47,10 @@ export interface Basis {
 export const rowFor = (rows: QuantityRow[], productId: string): QuantityRow | undefined =>
   rows.find((x) => x.productIds?.includes(productId)) ?? rows.find((x) => x.productIds === null && x.categoryId === productOf(productId).categoryId);
 
-/** `others` — the notice rule's own quantity, for a product without a row. */
-export function basisFrom(t: Pick<QuantityTemplate, "rows">, productId: string, others: Basis): Basis {
-  const row = rowFor(t.rows, productId) ?? others;
-  return { gallons: row.gallons || ASSUMED_GALLONS };
-}
+/** `defaults` — the notice rule's gallons per product category, for a product without a row. */
+export const basisFrom = (t: Pick<QuantityTemplate, "rows">, productId: string, defaults?: Record<string, number>): Basis => ({
+  gallons: rowFor(t.rows, productId)?.gallons || defaults?.[productOf(productId).categoryId] || ASSUMED_GALLONS,
+});
 
 export const galOf = (n: number) => `${n.toLocaleString()} gal`;
 /** "Based on 1,000 gal" — under the product in the email. */

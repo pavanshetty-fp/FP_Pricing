@@ -6,7 +6,6 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigge
 import { Input } from "@/components/ui/input";
 import { Popover, PopoverAnchor, PopoverContent } from "@/components/ui/popover";
 import { Textarea } from "@/components/ui/textarea";
-import { Combobox } from "@/components/ui/combobox";
 import { SheetField, SheetSection } from "@/components/side-sheet/parts";
 import { RecordSheet, useDraftSaveState, DraftStatusChip } from "../RecordSheet";
 import { RailCard, SheetRail } from "../SheetCards";
@@ -17,7 +16,6 @@ import { PriceParts } from "./NoticePriceParts";
 import { CURRENT_USER } from "./seed";
 import {
   SUBJECT_VARS,
-  TENANT_DECIMALS,
   createTemplate,
   emailsOf,
   freeTemplateName,
@@ -32,7 +30,7 @@ import {
   PRICE NOTICES › EMAIL TEMPLATE (Yash, 2026-12-15). How a notice shows the
   engine's price — never what the price is. Each part shown separately, in
   the price, or not shown; fees and taxes one column or one each;
-  decimals, subject, logo and disclaimers.
+  subject, logo and disclaimers. Decimal places are the tenant's setting.
 
   THE SAME FIELDS IN TWO PLACES — here, and under the template a notice rule
   picks (the mock). An existing template autosaves (UV interactions §1); a
@@ -46,14 +44,11 @@ const BLANK: TemplateDraft = {
   parts: { margin: "separate", fee: "separate", tax: "separate", freight: "separate", adders: "separate" },
   feeColumns: "one",
   taxColumns: "one",
-  decimals: null,
   subject: "Today's pricing for {Customer}",
   logo: "fleetpanda-fuels-logo.png",
   logoMeta: "PNG · 47 KB",
   disclaimers: "",
 };
-
-const DECIMALS = [`Tenant setting (${TENANT_DECIMALS})`, "2", "3", "4", "5"];
 
 export const draftOf = (t: NoticeTemplate | undefined): TemplateDraft => {
   if (!t) return BLANK;
@@ -76,21 +71,6 @@ export function TemplateFields({ d, setD, idPrefix }: { d: TemplateDraft; setD: 
   return (
     <>
       <PriceParts d={d} setD={setD} />
-
-      <SheetSection title="Decimals">
-        <div className="grid grid-cols-2 gap-x-6 gap-y-5">
-          <SheetField label="Decimal places">
-            <Combobox
-              className="w-full"
-              value={d.decimals === null ? DECIMALS[0] : String(d.decimals)}
-              options={DECIMALS}
-              searchThreshold={99}
-              onValueChange={(v) => setD((x) => ({ ...x, decimals: v === DECIMALS[0] ? null : Number(v) }))}
-              aria-label="Decimal places"
-            />
-          </SheetField>
-        </div>
-      </SheetSection>
 
       <SheetSection title="Email">
         <SheetField
@@ -205,7 +185,8 @@ export function NoticeTemplateSheet({
   }, [d]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const usedBy = n.rules.filter((r) => r.templateId === id);
-  /* THE PREVIEW — the first rule on this template, else the first rule. */
+  /* THE PREVIEW IS ONE SAMPLE (PM, 2026-12-24) — a template has no customers,
+     so it shows one ship-to's email and nothing to page through. */
   const sample = usedBy[0] ?? n.rules[0];
   /* The preview follows an edit; it never holds up typing. */
   const shown = React.useDeferredValue(d);
@@ -213,7 +194,10 @@ export function NoticeTemplateSheet({
   const emails = React.useMemo(() => {
     if (!sample || !run) return [];
     const tpl: NoticeTemplate = { ...shown, id: id ?? "draft", editedAt: NOW, editedBy: CURRENT_USER };
-    return emailsOf(sample, run, { recipients: n.recipients, template: tpl, overrides: n.reps, sendId: "preview", t: NOW }).filter((e) => e.status !== "noRecipient");
+    return emailsOf(sample, run, { recipients: n.recipients, template: tpl, overrides: n.reps, sendId: "preview", t: NOW })
+      .filter((e) => e.status !== "noRecipient")
+      .slice(0, 1)
+      .map((e) => ({ ...e, sections: e.sections.slice(0, 1) }));
   }, [shown, sample, run, n.recipients, n.reps, id]);
 
   const missing = [!d.name.trim() && { key: "name", label: "Enter a name", target: "tpl-details" }].filter(Boolean) as { key: string; label: string; target: string }[];
@@ -253,7 +237,7 @@ export function NoticeTemplateSheet({
           <TemplateFields d={d} setD={setD} idPrefix="tpl" />
         </div>
         <SheetRail>
-          <PreviewCard emails={emails} onExpand={setExpanded} />
+          <PreviewCard emails={emails} sample onExpand={setExpanded} />
           {!creating && (
             <RailCard title="Used by">
               <ul className="flex flex-col">
@@ -272,7 +256,7 @@ export function NoticeTemplateSheet({
           )}
         </SheetRail>
       </div>
-      {expanded !== null && <EmailSheet emails={emails} start={expanded} level={2} onClose={() => setExpanded(null)} />}
+      {expanded !== null && <EmailSheet emails={emails} sample start={expanded} level={2} onClose={() => setExpanded(null)} />}
     </RecordSheet>
   );
 }

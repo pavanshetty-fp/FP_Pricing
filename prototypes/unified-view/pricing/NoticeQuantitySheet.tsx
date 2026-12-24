@@ -2,14 +2,13 @@ import * as React from "react";
 import { toast } from "sonner";
 import { Combobox } from "@/components/ui/combobox";
 import { Input } from "@/components/ui/input";
+import { Pill } from "@/components/ui/pill";
 import { InputGroup, InputGroupAddon, InputGroupInput, InputGroupText } from "@/components/ui/input-group";
 import { SheetField, SheetSection } from "@/components/side-sheet/parts";
 import { TableCellInput, TableCellSelect, TableRequiredLabel, TableRowRemove } from "@/components/form-layout/table-cells";
-import { BreakdownPopover } from "../BreakdownCard";
 import { HangingPick, addPicked } from "./HangingPick";
 import { RecordSheet, useDraftSaveState, DraftStatusChip } from "../RecordSheet";
 import { RailCard, SheetRail } from "../SheetCards";
-import { plural } from "./changeLog";
 import { CountList } from "./CountList";
 import { SelectionTabsMultiSelect } from "./SelectionTabsMultiSelect";
 import { ASSUMED_GALLONS, galOf, rowFor, type Basis, type QuantityRow, type QuantityTemplate } from "./noticeQuantity";
@@ -30,7 +29,6 @@ const BLANK_ROW: QuantityRow = { categoryId: "", productIds: null, gallons: ASSU
 const TH = "px-3 py-2.5 text-left";
 const catName = (id: string) => (id ? categoryOf(id).name : "");
 const ALL_PRODUCTS = "All products";
-const OTHERS = "Other product categories";
 const rowReady = (r: QuantityRow) => !!r.categoryId && r.gallons > 0 && (r.productIds === null || r.productIds.length > 0);
 /** ONE ROW PER PRODUCT (Yash, 2026-12-23) — a category whose every product has
  *  a row is not offered again; one with products left offers only those. */
@@ -247,22 +245,13 @@ export function QuantityTemplateSheet({ id, onClose }: { id: string | null; onCl
   );
 }
 
-/** "Other product categories" — the press lists them, with how many products each. */
-function OtherCategories({ products }: { products: string[] }) {
-  const rows = CATEGORIES.map((c) => ({ label: c.name, n: products.filter((p) => productOf(p).categoryId === c.id).length })).filter((x) => x.n);
-  return (
-    <BreakdownPopover
-      label={OTHERS}
-      trigger={OTHERS}
-      card={{ title: OTHERS, rows: rows.map((x) => ({ label: x.label, value: plural(x.n, "product") })) }}
-      className="rounded-sm text-foreground underline decoration-current/50 decoration-dotted underline-offset-4 hover:decoration-solid"
-    />
-  );
-}
-
 // ------------------------------------------------------- in a notice rule --
 
 const CUSTOM = "Custom";
+
+/** The product categories with products no row prices, and those products. */
+export const unconfigured = (rows: QuantityRow[], products: string[]) =>
+  CATEGORIES.map((category) => ({ category, products: products.filter((p) => productOf(p).categoryId === category.id && !rowFor(rows, p)) })).filter((x) => x.products.length);
 
 /**
  * QUANTITY, IN A NOTICE RULE — pick a template and read what is in it, or
@@ -271,19 +260,22 @@ const CUSTOM = "Custom";
 export function RuleQuantity({
   templateId,
   quantity,
+  defaults,
   products,
   onChange,
 }: {
   templateId: string | null;
   quantity: Basis;
+  /** Gallons per product category the template is not configured for. */
+  defaults?: Record<string, number>;
   /** The products the rule prices. */
   products: string[];
-  onChange: (patch: { quantityTemplateId?: string | null; quantity?: Basis }) => void;
+  onChange: (patch: { quantityTemplateId?: string | null; quantity?: Basis; defaults?: Record<string, number> }) => void;
 }) {
   const n = useNotices();
   const tpl = n.quantityTemplates.find((t) => t.id === templateId);
   /* Before a customer is picked, every product the template leaves out. */
-  const unmatched = tpl ? (products.length ? products : PRODUCTS.map((p) => p.id)).filter((p) => !rowFor(tpl.rows, p)) : [];
+  const open = tpl ? unconfigured(tpl.rows, products.length ? products : PRODUCTS.map((p) => p.id)) : [];
   return (
     <div className="flex min-w-0 flex-col gap-5" id="rule-quantity">
       <SheetSection title="Quantity template">
@@ -334,26 +326,47 @@ export function RuleQuantity({
                   gallons={r.gallons}
                 />
               ))}
-              {/* NO ROW FOR THEM — set here, on the rule, not in the template (Yash, 2026-12-23). */}
-              {unmatched.length > 0 && (
-                <tr className="h-11">
-                  <td className="truncate px-3">
-                    <OtherCategories products={unmatched} />
-                  </td>
-                  <td className="truncate px-3">
-                    <CountList items={unmatched.map((p) => productOf(p).name)} one="product" title={OTHERS} />
-                  </td>
-                  <td className="relative p-0">
-                    <TableCellInput
-                      value={quantity.gallons ? String(quantity.gallons) : ""}
-                      suffix="gal"
-                      placeholder="0"
-                      aria-label="Quantity, other product categories"
-                      onChange={(v) => onChange({ quantity: { ...quantity, gallons: digits(v) } })}
-                    />
-                  </td>
-                </tr>
-              )}
+            </tbody>
+          </table>
+        </SheetSection>
+      )}
+      {/* NOT IN THE TEMPLATE (PM, 2026-12-24) — apart from its rows, one per
+          product category, each with a default set here on the rule. */}
+      {tpl && open.length > 0 && (
+        <SheetSection title={`Not in ${tpl.name}`} flush note={<Pill kind="caution">Not configured</Pill>}>
+          <table className="w-full table-fixed border-collapse text-sm" aria-label={`Not configured in ${tpl.name}`}>
+            <thead>
+              <tr className="border-b border-border bg-fp-table-header">
+                <th className={`${TH} w-[46%] text-left font-medium`}>Product category</th>
+                <th className={`${TH} text-left font-medium`}>Products</th>
+                <th className={`${TH} w-[26%] text-left`}>
+                  <TableRequiredLabel required>Default quantity</TableRequiredLabel>
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              {open.map(({ category, products: left }) => {
+                const gallons = defaults?.[category.id] ?? ASSUMED_GALLONS;
+                return (
+                  <tr key={category.id} className="h-11 border-b border-border last:border-b-0">
+                    <td className="truncate px-3" title={category.name}>
+                      {category.name}
+                    </td>
+                    <td className="truncate px-3">
+                      <CountList items={left.map((p) => productOf(p).name)} one="product" title={category.name} />
+                    </td>
+                    <td className="relative p-0">
+                      <TableCellInput
+                        value={gallons ? String(gallons) : ""}
+                        suffix="gal"
+                        placeholder="0"
+                        aria-label={`Default quantity, ${category.name}`}
+                        onChange={(v) => onChange({ defaults: { ...defaults, [category.id]: digits(v) } })}
+                      />
+                    </td>
+                  </tr>
+                );
+              })}
             </tbody>
           </table>
         </SheetSection>

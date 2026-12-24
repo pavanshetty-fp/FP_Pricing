@@ -12,9 +12,12 @@ import { CATEGORIES, CUSTOMERS, PRODUCTS, SHIPTOS, customerOf, productOf, shipto
 
   A NOTICE RULE says who gets today's price, when, and in which template. At
   each send time the engine reads every scoped ship-to × product from Pricing
-  configuration and builds one email per recipient:
-  · a customer-level recipient gets one email with every scoped ship-to;
-  · a ship-to recipient gets one email with the ship-tos they are on.
+  configuration and builds one email per recipient, with every scoped ship-to
+  they are the recipient of (PM, 2026-12-24).
+
+  ONE RECIPIENT AND ONE SALES REP PER SHIP-TO (PM, 2026-12-24) — both come from
+  Dispatch and are read here, never edited: the ship-to's contact ticked "Will
+  receive Price Notice", the most recently created when there are several.
 
   THE PRICE IS THE ENGINE'S (PRD §1). Base + margin + fee + tax + adders −
   discount, exactly as Pricing configuration holds it, plus freight. Nobody
@@ -53,8 +56,6 @@ export interface NoticeTemplate {
   parts: Record<Part, PartMode>;
   feeColumns: "one" | "each";
   taxColumns: "one" | "each";
-  /** Decimal places; null = the tenant's setting. */
-  decimals: number | null;
   subject: string;
   /** The logo's file name; null = no logo. */
   logo: string | null;
@@ -67,7 +68,9 @@ export interface NoticeTemplate {
   editedBy: string;
 }
 
+/** The tenant's own settings: decimal places, and the time zone sends go by. */
 export const TENANT_DECIMALS = 4;
+export const TENANT_TIME_ZONE = "PST";
 export const SUBJECT_VARS = ["{Customer}", "{Date}", "{Ship-to}"];
 
 export const WEEKDAY = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
@@ -77,31 +80,32 @@ export const WEEK_ORDER = [1, 2, 3, 4, 5, 6, 0];
 export const WEEKDAYS = [1, 2, 3, 4, 5];
 export const ALL_DAYS = [0, 1, 2, 3, 4, 5, 6];
 
-/** One row of a rule's schedule: on these days, at these times (ship-to
- *  local time). A day sits in one row at most, so weekdays can send at 6 AM
+/** One row of a rule's schedule: on these days, at these times (the
+ *  tenant's time zone). A day sits in one row at most, so weekdays can send at 6 AM
  *  and 2 PM while Saturday sends once. */
 export interface SendSlot {
   days: number[];
   /** "HH:MM". */
   times: string[];
-  /** Picked day by day, not as Weekdays / Weekends / All days. */
+  /** Picked day by day, not as All days. */
   custom?: boolean;
 }
 
-/** The day sets a row is usually one of; anything else is Custom. */
-export const DAY_PRESETS: Record<string, number[]> = { Weekdays: [1, 2, 3, 4, 5], Weekends: [0, 6], "All days": [0, 1, 2, 3, 4, 5, 6] };
+/** The day set a row can be in one press; anything else is Custom. */
+export const DAY_PRESETS: Record<string, number[]> = { "All days": [0, 1, 2, 3, 4, 5, 6] };
 
-/** "Weekdays", "Weekends", "All days", or the days by name. */
+/** "All days", "Mon – Fri", or the days by name. */
 export function daysLabel(days: number[]): string {
-  const k = [...days].sort().join();
-  if (k === "0,1,2,3,4,5,6") return "All days";
-  if (k === "1,2,3,4,5") return "Weekdays";
-  if (k === "0,6") return "Weekends";
+  if (days.length === 7) return "All days";
   if (days.length === 1) return WEEKDAY_NAME[days[0]];
-  return WEEK_ORDER.filter((d) => days.includes(d)).map((d) => WEEKDAY[d]).join(", ") || "No days";
+  const at = WEEK_ORDER.map((d, i) => (days.includes(d) ? i : -1)).filter((i) => i >= 0);
+  const name = (i: number) => WEEKDAY[WEEK_ORDER[i]];
+  if (at.length > 2 && at[at.length - 1] - at[0] === at.length - 1) return `${name(at[0])} – ${name(at[at.length - 1])}`;
+  return at.map(name).join(", ") || "No days";
 }
 
-/** One customer in a rule's scope. Empty lists mean all. */
+/** One row of a rule's scope: a customer, some of its ship-tos, and what they
+ *  are sent. A customer can have several rows; a ship-to sits in one. */
 export interface ScopeRow {
   customerId: string;
   /** null = all ship-tos, including new ones. */
@@ -136,8 +140,10 @@ export interface NoticeRule {
   templateId: string;
   /** null = Custom: one quantity, below, for every product. */
   quantityTemplateId: string | null;
-  /** With a template: what a product it has no row for is priced at. */
   quantity: Basis;
+  /** With a template: the gallons for each product category it is not
+   *  configured for; none = 1,000. */
+  defaults?: Record<string, number>;
   createdAt: number;
   audit: Audit[];
 }
@@ -145,11 +151,9 @@ export interface NoticeRule {
 export interface Recipient {
   id: string;
   customerId: string;
-  /** null = customer level: every ship-to the rule covers. */
-  shiptoId: string | null;
+  shiptoId: string;
   name: string;
   email: string;
-  phone: string;
 }
 
 export interface Hold {
@@ -272,7 +276,7 @@ export const timesOn = (rule: NoticeRule, t: number): string[] => rule.schedule.
 export const sendsOn = (rule: NoticeRule, t: number) => timesOn(rule, t).length > 0;
 
 export const slotTimes = (s: SendSlot) => [...s.times].sort().map(fmtTime).join(" · ");
-/** The whole schedule in a line: "Weekdays 6:00 AM · 2:00 PM; Saturday 8:00 AM". */
+/** The whole schedule in a line: "Mon – Fri 6:00 AM · 2:00 PM; Saturday 8:00 AM". */
 export const scheduleText = (r: NoticeRule) => r.schedule.map((s) => `${daysLabel(s.days)} ${slotTimes(s)}`).join("; ");
 
 /** The next time the rule sends, from now. */
@@ -290,6 +294,8 @@ export function nextSend(rule: NoticeRule, from = NOW): number | null {
 // -------------------------------------------------------------- the scope --
 
 export const scopeShiptos = (s: ScopeRow) => (s.shiptoIds === null ? shiptosOfCustomer(s.customerId).map((x) => x.id) : s.shiptoIds);
+/** The customers in a scope, each once. */
+export const scopeCustomers = (r: Pick<NoticeRule, "scope">) => [...new Set(r.scope.map((s) => s.customerId))];
 export const scopeProducts = (s: ScopeRow) =>
   s.productIds ?? PRODUCTS.filter((p) => !s.categoryIds.length || s.categoryIds.includes(p.categoryId)).map((p) => p.id);
 
@@ -341,11 +347,11 @@ export function priceLine(r: ConfigRow, ents: EntityMap, t: number, basis: Basis
   return { rowId: r.id, shiptoId: r.shiptoId, productId: r.productId, base, margin, fees, taxes, onOrder: onOrder.fee || onOrder.tax ? onOrder : undefined, freight, freightQuoted: load.quoted || undefined, adders, total, basis };
 }
 
-type Quantity = Pick<NoticeRule, "quantityTemplateId" | "quantity">;
+type Quantity = Pick<NoticeRule, "quantityTemplateId" | "quantity" | "defaults">;
 /** The load a rule prices a product at. */
 export const basisOf = (rule: Quantity, productId: string): Basis => {
   const tpl = rule.quantityTemplateId ? quantityTemplateOf(rule.quantityTemplateId) : undefined;
-  return tpl ? basisFrom(tpl, productId, rule.quantity) : { gallons: rule.quantity.gallons || ASSUMED_GALLONS };
+  return tpl ? basisFrom(tpl, productId, rule.defaults) : { gallons: rule.quantity.gallons || ASSUMED_GALLONS };
 };
 /** The products a rule prices — the configured ones in its scope. */
 export const pricedProducts = (rule: Pick<NoticeRule, "scope">, rows: ConfigRow[]) => [...new Set(rowsOf(rule, rows).filter((r) => r.configured).map((r) => r.productId))];
@@ -383,7 +389,9 @@ export function runRule(rule: Pick<NoticeRule, "scope"> & Quantity, rows: Config
   return { lines, leftOut };
 }
 
-/** The sales rep on a ship-to's section: its override, else the customer's. */
+/** A ship-to's one recipient. */
+export const recipientOf = (shiptoId: string, recipients: Recipient[]) => recipients.find((r) => r.shiptoId === shiptoId);
+/** The ship-to's own sales rep, else the customer's. */
 export const repOf = (shiptoId: string, overrides: Record<string, Contact>) => overrides[shiptoId] ?? customerOf(shiptoOf(shiptoId).customerId).salesperson;
 
 export function subjectOf(tpl: NoticeTemplate, customerId: string, t: number, shiptoId?: string) {
@@ -416,42 +424,26 @@ export function emailsOf(
     template: ctx.template,
     status,
   });
-  for (const s of rule.scope) {
-    const ids = scopeShiptos(s).filter((id) => byShipto.has(id));
-    if (!ids.length) continue;
-    const recips = ctx.recipients.filter((r) => r.customerId === s.customerId);
-    const covered = new Set<string>();
-    /* ONE EMAIL TO THE CUSTOMER'S CONTACTS, every ship-to in it. */
-    const top = recips.filter((r) => r.shiptoId === null);
-    if (top.length) {
-      ids.forEach((id) => covered.add(id));
-      const to = top.map((r) => r.email);
-      out.push(make(s.customerId, to, ids, `c-${s.customerId}`, hash(`b${ctx.sendId}${to[0]}`) < 0.015 ? "failed" : "delivered"));
-    }
-    /* ONE EMAIL PER SHIP-TO CONTACT, with the ship-tos they are on. */
+  /* A CUSTOMER CAN SIT IN SEVERAL ROWS — its ship-tos are read together. */
+  for (const customerId of scopeCustomers(rule)) {
+    const ids = rule.scope.filter((s) => s.customerId === customerId).flatMap(scopeShiptos).filter((id) => byShipto.has(id));
     const byEmail = new Map<string, string[]>();
-    for (const r of recips) if (r.shiptoId && ids.includes(r.shiptoId)) byEmail.set(r.email, [...(byEmail.get(r.email) ?? []), r.shiptoId]);
-    for (const [email, sts] of byEmail) {
-      sts.forEach((id) => covered.add(id));
-      out.push(make(s.customerId, [email], sts, `s-${email}`, hash(`b${ctx.sendId}${email}`) < 0.015 ? "failed" : "delivered"));
+    for (const id of ids) {
+      const to = recipientOf(id, ctx.recipients);
+      if (to) byEmail.set(to.email, [...(byEmail.get(to.email) ?? []), id]);
+      /* A PRICED SHIP-TO NOBODY GETS — said in the delivery log, never dropped. */
+      else out.push(make(customerId, [], [id], `n-${id}`, "noRecipient"));
     }
-    /* A PRICED SHIP-TO NOBODY GETS — said in the delivery log, never dropped. */
-    for (const id of ids) if (!covered.has(id)) out.push(make(s.customerId, [], [id], `n-${id}`, "noRecipient"));
+    for (const [email, sts] of byEmail) out.push(make(customerId, [email], sts, `s-${email}`, hash(`b${ctx.sendId}${email}`) < 0.015 ? "failed" : "delivered"));
   }
   return out;
 }
 
 /** Ship-tos a rule covers that no recipient reaches. */
-export function missingRecipients(rule: NoticeRule, recipients: Recipient[]): string[] {
-  const out: string[] = [];
-  for (const s of rule.scope) {
-    const recips = recipients.filter((r) => r.customerId === s.customerId);
-    if (recips.some((r) => r.shiptoId === null)) continue;
-    const reached = new Set(recips.map((r) => r.shiptoId));
-    for (const id of scopeShiptos(s)) if (!reached.has(id)) out.push(id);
-  }
-  return out;
-}
+export const missingRecipients = (rule: Pick<NoticeRule, "scope">, recipients: Recipient[]): string[] => {
+  const reached = new Set(recipients.map((r) => r.shiptoId));
+  return rule.scope.flatMap(scopeShiptos).filter((id) => !reached.has(id));
+};
 
 // ------------------------------------------------------------------- seed --
 
@@ -467,7 +459,6 @@ const TEMPLATES: NoticeTemplate[] = [
     parts: { margin: "separate", fee: "separate", tax: "separate", freight: "separate", adders: "separate" },
     feeColumns: "one",
     taxColumns: "one",
-    decimals: null,
     subject: "Today's pricing for {Customer}",
     logo: "fleetpanda-fuels-logo.png",
     disclaimers:
@@ -481,7 +472,6 @@ const TEMPLATES: NoticeTemplate[] = [
     parts: { margin: "include", fee: "include", tax: "include", freight: "include", adders: "include" },
     feeColumns: "one",
     taxColumns: "one",
-    decimals: null,
     subject: "Your price today — {Customer}",
     logo: "fleetpanda-fuels-logo.png",
     disclaimers: "Due to market volatility, prices are subject to change at any time.",
@@ -494,7 +484,6 @@ const TEMPLATES: NoticeTemplate[] = [
     parts: { margin: "include", fee: "include", tax: "separate", freight: "separate", adders: "include" },
     feeColumns: "one",
     taxColumns: "each",
-    decimals: 5,
     subject: "Today's pricing for {Customer}",
     logo: "fleetpanda-fuels-logo.png",
     disclaimers: "Freight is an estimate based on source point and delivery location, and may change with terminal outages and operations.",
@@ -507,7 +496,6 @@ const TEMPLATES: NoticeTemplate[] = [
     parts: { margin: "include", fee: "include", tax: "hide", freight: "hide", adders: "include" },
     feeColumns: "one",
     taxColumns: "one",
-    decimals: null,
     subject: "Today's pricing for {Customer}",
     logo: "fleetpanda-fuels-logo.png",
     disclaimers: "Due to market volatility, prices are subject to change at any time.",
@@ -548,7 +536,7 @@ const QUANTITY_OF: Record<string, Pick<NoticeRule, "quantityTemplateId"> & Parti
   "pn-1004": { quantityTemplateId: "qt-tank-wagon" },
   "pn-1005": { quantityTemplateId: "qt-tank-wagon" },
   "pn-1006": { quantityTemplateId: null, quantity: { gallons: 2500 } },
-  "pn-1008": { quantityTemplateId: "qt-mixed", quantity: { gallons: 1000 } },
+  "pn-1008": { quantityTemplateId: "qt-mixed" },
   "pn-1009": { quantityTemplateId: null, quantity: { gallons: 5000 } },
   "pn-1010": { quantityTemplateId: null, quantity: { gallons: 1000 } },
 };
@@ -566,7 +554,7 @@ const RULES: NoticeRule[] = ([
   { id: "pn-1006", code: "PN-1006", name: "Regional dyed diesel", scope: ["redriver", "delta-ag", "natchez"].map((c) => ({ customerId: c, shiptoIds: null, categoryIds: [cat("Diesel")], productIds: ["ddt", "ddb", "dob"] })), schedule: [{ days: ALL_DAYS, times: [T(20, 30)] }], templateId: "tpl-freight" },
   { id: "pn-1008", code: "PN-1008", name: "Bayou all products", scope: [all("bayou")], schedule: [{ days: WEEKDAYS, times: [T(8, 30)] }], templateId: "tpl-standard" },
   { id: "pn-1009", code: "PN-1009", name: "Lone Star gasoline", scope: [all("lonestar", [cat("Gasoline")])], schedule: [{ days: WEEKDAYS, times: [T(6, 30), T(14)] }, { days: [6], times: [T(8)] }], templateId: "tpl-before-tax" },
-  { id: "pn-1010", code: "PN-1010", name: "Marine & coastal", scope: [all("pelican"), all("coastal")], schedule: [{ days: WEEKDAYS, times: [T(9, 45)] }], templateId: "tpl-standard" },
+  { id: "pn-1010", code: "PN-1010", name: "Marine & coastal", scope: [all("pelican"), all("coastal")], schedule: [{ days: WEEKDAYS, times: [T(9, 30)] }], templateId: "tpl-standard" },
 ] as (Pick<NoticeRule, "id" | "code" | "name" | "scope" | "schedule" | "templateId">)[]).map((r, i): NoticeRule => ({ ...r, quantity: BLANK_QUANTITY, ...QUANTITY_OF[r.id], active: true, holidays: ["Christmas Day", "Thanksgiving Day"], createdAt: NOW - (90 - i * 6) * DAY, audit: audit0(NOW - (90 - i * 6) * DAY, i % 2 ? "Anna L" : "Yash J") }));
 
 const FIRST = ["Nora", "Marcus", "Kim", "Monica", "Tasha", "Trent", "Hank", "Luis", "Avery", "Glen", "Rosa", "Rhett", "Dana", "Leon", "Carla", "Wade", "Jesse", "Abby"];
@@ -575,24 +563,40 @@ const domainOf = (customerId: string) => `${customerOf(customerId).name.toLowerC
 const person = (seed: string, customerId: string) => {
   const f = FIRST[Math.floor(hash(`f${seed}`) * FIRST.length)];
   const l = LAST[Math.floor(hash(`l${seed}`) * LAST.length)];
-  const area = ["337", "409", "432", "936", "225", "512"][Math.floor(hash(`a${seed}`) * 6)];
-  return { name: `${f} ${l}`, email: `${f[0].toLowerCase()}${l.toLowerCase()}@${domainOf(customerId)}`, phone: `(${area}) 555-0${String(Math.floor(hash(`p${seed}`) * 999)).padStart(3, "0")}` };
+  return { name: `${f} ${l}`, email: `${f[0].toLowerCase()}${l.toLowerCase()}@${domainOf(customerId)}` };
 };
 
-/* RECIPIENTS — two customer contacts for most customers, one or two per
-   ship-to; Lone Star, Marine & coastal and Regional dyed diesel each have a
-   few ship-tos with nobody (the mock's "missing"). */
+/* RECIPIENTS — one per ship-to, and one person often has a few of a
+   customer's ship-tos; Lone Star, Marine & coastal and Regional dyed diesel
+   each have a few ship-tos with nobody. */
 function seedRecipients(): Recipient[] {
-  const out: Recipient[] = [];
-  const customers = [...new Set(RULES.flatMap((r) => r.scope.map((s) => s.customerId)))];
-  for (const c of customers) {
-    const topLevel = !["lonestar", "pelican", "coastal", "redriver", "natchez"].includes(c);
-    if (topLevel) for (let i = 0; i < 2; i++) out.push({ id: `rc-${c}-${i}`, customerId: c, shiptoId: null, ...person(`${c}${i}`, c) });
+  return CUSTOMERS.flatMap(({ id: c }) => {
     const sts = shiptosOfCustomer(c);
-    sts.forEach((s, i) => {
-      const n = (c === "lonestar" && i % 7 === 3) || (c === "pelican" && i >= sts.length - 2) || (c === "redriver" && i === 4) || (c === "natchez" && i === 2) ? 0 : hash(`n${s.id}`) > 0.65 ? 2 : 1;
-      for (let k = 0; k < n; k++) out.push({ id: `rs-${s.id}-${k}`, customerId: c, shiptoId: s.id, ...person(`${s.id}${k}`, c) });
+    const people = Math.max(1, Math.ceil(sts.length / 3));
+    return sts.flatMap((s, i): Recipient[] => {
+      const nobody = (c === "lonestar" && i % 7 === 3) || (c === "pelican" && i >= sts.length - 2) || (c === "redriver" && i === 4) || (c === "natchez" && i === 2);
+      return nobody ? [] : [{ id: `rs-${s.id}`, customerId: c, shiptoId: s.id, ...person(`${c}${Math.floor(hash(`n${s.id}`) * people)}`, c) }];
     });
+  });
+}
+
+/* SALES REPS — a customer's ship-tos are split between reps by town, so one
+   customer often has two or three; a town with no rep of its own keeps the
+   customer's. */
+function seedReps(): Record<string, Contact> {
+  const team = [...new Map(CUSTOMERS.map((c) => [c.salesperson.email, c.salesperson])).values()];
+  const marcus = { name: "Marcus Boudreaux", email: "marcus.boudreaux@gulfstatesfuel.com", phone: "(337) 555-0151" };
+  const out: Record<string, Contact> = {};
+  for (const c of CUSTOMERS) {
+    const townOf = (address: string) => address.split(",").slice(-2).join(",").trim();
+    const sts = shiptosOfCustomer(c.id);
+    const towns = [...new Set(sts.map((s) => townOf(s.address)))];
+    const others = [marcus, ...team].filter((r) => r.email !== c.salesperson.email);
+    const from = Math.floor(hash(`r${c.id}`) * others.length);
+    for (const s of sts) {
+      const t = towns.indexOf(townOf(s.address)) % 4;
+      if (t === 1 || t === 3) out[s.id] = others[(from + (t === 3 ? 1 : 0)) % others.length];
+    }
   }
   return out;
 }
@@ -644,7 +648,7 @@ interface State {
   recipients: Recipient[];
   holds: Hold[];
   sends: Send[];
-  /** Per-ship-to sales rep overrides. */
+  /** Ship-tos with a sales rep of their own. */
   reps: Record<string, Contact>;
   tick: number;
 }
@@ -656,11 +660,7 @@ let state: State = {
   recipients: seedRecipients(),
   holds: HOLDS,
   sends: seedSends(RULES),
-  reps: (() => {
-    const onsite = shiptosOfCustomer("onsite");
-    const marcus = { name: "Marcus Boudreaux", email: "marcus.boudreaux@gulfstatesfuel.com", phone: "(337) 555-0151" };
-    return { [onsite[0].id]: marcus, [onsite[1].id]: marcus };
-  })(),
+  reps: seedReps(),
   tick: 0,
 };
 const listeners = new Set<() => void>();
@@ -762,25 +762,6 @@ export function createQuantityTemplate(t: Pick<QuantityTemplate, "name" | "rows"
 }
 export function updateQuantityTemplate(id: string, t: Pick<QuantityTemplate, "name" | "rows">, by: string) {
   set({ quantityTemplates: state.quantityTemplates.map((x) => (x.id === id ? { ...x, ...t, name: freeTemplateName(t.name, id, state.quantityTemplates), editedAt: Date.now(), editedBy: by } : x)) });
-}
-
-export function saveRecipient(r: Omit<Recipient, "id"> & { id?: string }): Recipient {
-  if (r.id) {
-    const next = r as Recipient;
-    set({ recipients: state.recipients.map((x) => (x.id === r.id ? next : x)) });
-    return next;
-  }
-  const next = { ...r, id: uid("rcp") };
-  set({ recipients: [...state.recipients, next] });
-  return next;
-}
-export const removeRecipient = (id: string) => set({ recipients: state.recipients.filter((x) => x.id !== id) });
-
-export function setRep(shiptoId: string, rep: Contact | null) {
-  const reps = { ...state.reps };
-  if (rep) reps[shiptoId] = rep;
-  else delete reps[shiptoId];
-  set({ reps });
 }
 
 export function addHold(h: Omit<Hold, "id" | "addedAt" | "status">): Hold {

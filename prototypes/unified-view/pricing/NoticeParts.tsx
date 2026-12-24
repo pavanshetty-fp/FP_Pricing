@@ -19,6 +19,7 @@ import { RailCard, RailRow, SheetRail, SummaryCard } from "../SheetCards";
 import { fmtWhen, plural } from "./changeLog";
 import { customerOf, productOf, shiptoOf } from "./seed";
 import { basisText } from "./noticeQuantity";
+import { CountList } from "./CountList";
 import {
   EMAIL_STATUS_LABEL,
   PARTS,
@@ -121,12 +122,16 @@ function Logo({ tpl, small }: { tpl: NoticeTemplate; small?: boolean }) {
 
 /** Whether the email's head (To, subject) sits over it — the email as the
  *  inbox shows it, in the mock's frame. */
-function Frame({ email, children }: { email: NoticeEmail; children: React.ReactNode }) {
+function Frame({ email, sample, children }: { email: NoticeEmail; sample?: boolean; children: React.ReactNode }) {
   return (
     <div className="shrink-0 overflow-hidden rounded-lg border border-border bg-fp-surface-1b">
       <dl className="grid grid-cols-[64px_minmax(0,1fr)] gap-x-3 gap-y-1 bg-fp-surface-1a px-4 py-3 text-sm">
-        <dt className="text-muted-foreground">To</dt>
-        <dd className="min-w-0 break-words">{email.to.length ? email.to.join(", ") : "—"}</dd>
+        {!sample && (
+          <>
+            <dt className="text-muted-foreground">To</dt>
+            <dd className="min-w-0 break-words">{email.to.length ? email.to.join(", ") : "—"}</dd>
+          </>
+        )}
         <dt className="text-muted-foreground">Subject</dt>
         <dd className="min-w-0 break-words">{email.subject}</dd>
       </dl>
@@ -136,12 +141,14 @@ function Frame({ email, children }: { email: NoticeEmail; children: React.ReactN
   );
 }
 
-/** One email, as the customer reads it — the mock's layout. */
-export function EmailView({ email }: { email: NoticeEmail }) {
+/** One email, as the customer reads it — the mock's layout. `sample` is an
+ *  email template's preview (Yash, 2026-12-24): only what the template sets,
+ *  so no recipient and no sales rep. */
+export function EmailView({ email, sample }: { email: NoticeEmail; sample?: boolean }) {
   const tpl = email.template;
-  const dp = tpl.decimals ?? TENANT_DECIMALS;
+  const dp = TENANT_DECIMALS;
   return (
-    <Frame email={email}>
+    <Frame email={email} sample={sample}>
       <article className="flex min-w-0 flex-col gap-8 px-7 py-7 text-foreground">
         <header className="flex items-center justify-between gap-3">
           <span className="flex items-center gap-2">
@@ -200,22 +207,43 @@ export function EmailView({ email }: { email: NoticeEmail }) {
                   </tbody>
                 </table>
               </div>
-              <OrderBlock rep={s.rep} />
+              {!sample && <OrderBlock rep={s.rep} />}
             </section>
           );
         })}
-        {tpl.disclaimers.trim() && (
-          <footer className="flex flex-col gap-1 border-t border-border pt-6 text-xs text-muted-foreground">
-            {tpl.disclaimers
-              .split("\n")
-              .filter((x) => x.trim())
-              .map((x, i) => (
-                <p key={i}>{x}</p>
-              ))}
-          </footer>
-        )}
+        <Disclaimers tpl={tpl} className="pt-6" />
       </article>
     </Frame>
+  );
+}
+
+/** The template's disclaimers, closing the email. */
+function Disclaimers({ tpl, className }: { tpl: NoticeTemplate; className: string }) {
+  const lines = tpl.disclaimers.split("\n").filter((x) => x.trim());
+  if (!lines.length) return null;
+  return (
+    <footer className={`flex flex-col gap-1 border-t border-border text-xs text-muted-foreground ${className}`}>
+      {lines.map((x, i) => (
+        <p key={i}>{x}</p>
+      ))}
+    </footer>
+  );
+}
+
+/** A SHIP-TO IS READ WITH ITS ADDRESS (PM, 2026-12-24) — one by its name over
+ *  its address; several as a count that opens them, addresses included. */
+export function ShiptoCell({ ids }: { ids: string[] }) {
+  if (ids.length !== 1) return <CountList one="ship-to" title="Ship-tos" items={ids.map((id) => ({ name: shiptoOf(id).name, below: shiptoOf(id).address }))} />;
+  const st = shiptoOf(ids[0]);
+  return (
+    <span className="flex min-w-0 flex-col">
+      <span className="truncate" title={st.name}>
+        {st.name}
+      </span>
+      <span className="truncate text-xs text-muted-foreground" title={st.address}>
+        {st.address}
+      </span>
+    </span>
   );
 }
 
@@ -277,7 +305,7 @@ function EmailArrows({ at, n, onGo }: { at: number; n: number; onGo: (i: number)
  * 340px and the email needs more, so it shows the email's head and its first
  * location; the expand opens the whole email in a sheet over this one.
  */
-export const PreviewCard = React.memo(function PreviewCard({ emails, onExpand }: { emails: NoticeEmail[]; onExpand: (i: number) => void }) {
+export const PreviewCard = React.memo(function PreviewCard({ emails, sample, onExpand }: { emails: NoticeEmail[]; sample?: boolean; onExpand: (i: number) => void }) {
   const [i, setI] = React.useState(0);
   const at = Math.min(i, Math.max(0, emails.length - 1));
   const email = emails[at];
@@ -295,7 +323,7 @@ export const PreviewCard = React.memo(function PreviewCard({ emails, onExpand }:
     >
       <div className="flex flex-col gap-3 p-3">
         {email ? (
-          <CompactEmail email={email} />
+          <CompactEmail email={email} sample={sample} />
         ) : (
           <span className="py-6 text-center text-sm text-muted-foreground">No emails yet.</span>
         )}
@@ -308,14 +336,14 @@ export const PreviewCard = React.memo(function PreviewCard({ emails, onExpand }:
  * The first location, for the 340px right column — each product with every
  * column the template shows, so a change to the template shows here too.
  */
-function CompactEmail({ email }: { email: NoticeEmail }) {
+function CompactEmail({ email, sample }: { email: NoticeEmail; sample?: boolean }) {
   const tpl = email.template;
-  const dp = tpl.decimals ?? TENANT_DECIMALS;
+  const dp = TENANT_DECIMALS;
   const s = email.sections[0];
   if (!s) return null;
   const { price, total, cols } = columnsOf(tpl, s.lines);
   return (
-    <Frame email={email}>
+    <Frame email={email} sample={sample}>
       <div className="flex flex-col gap-4 p-4">
         <span className="flex items-center justify-between gap-2">
           <span className="flex items-center gap-1.5">
@@ -346,15 +374,16 @@ function CompactEmail({ email }: { email: NoticeEmail }) {
             {onOrderText(tpl, l) && <span className="text-right text-xs text-muted-foreground">{onOrderText(tpl, l)}</span>}
           </dl>
         ))}
-        <OrderBlock rep={s.rep} small />
+        {!sample && <OrderBlock rep={s.rep} small />}
         {email.sections.length > 1 && <span className="text-xs text-muted-foreground">{`+${plural(email.sections.length - 1, "location")}`}</span>}
+        <Disclaimers tpl={tpl} className="pt-3" />
       </div>
     </Frame>
   );
 }
 
 /** The whole email, in a sheet — over the rule (level 2) or over a list. */
-export function EmailSheet({ emails: given, start, level = 2, onClose }: { emails: NoticeEmail[]; start: number; level?: 1 | 2; onClose: () => void }) {
+export function EmailSheet({ emails: given, start, sample, level = 2, onClose }: { emails: NoticeEmail[]; start: number; sample?: boolean; level?: 1 | 2; onClose: () => void }) {
   const emails = useLive(given);
   const [i, setI] = React.useState(start);
   const email = emails[i];
@@ -383,7 +412,7 @@ export function EmailSheet({ emails: given, start, level = 2, onClose }: { email
       }
       onSubmit={() => {}}
     >
-      <EmailView email={email} />
+      <EmailView email={email} sample={sample} />
     </RecordSheet>
   );
 }
@@ -428,26 +457,19 @@ export function SendSheet({ send: given, onClose }: { send: Send; onClose: () =>
                   <tr key={e.id} className="h-11 border-b border-border last:border-b-0">
                     <td className="px-3 py-2">
                       {e.sections.length === 1 ? (
-                        <span className="flex flex-col">
-                          <span>{shiptoOf(e.sections[0].shiptoId).name}</span>
-                          <span className="text-xs text-muted-foreground">{shiptoOf(e.sections[0].shiptoId).address}</span>
-                        </span>
+                        <ShiptoCell ids={[e.sections[0].shiptoId]} />
                       ) : (
                         <span className="flex flex-col">
                           <span>{customerOf(e.customerId).name}</span>
-                          <span className="text-xs text-muted-foreground">{plural(e.sections.length, "ship-to")}</span>
+                          <span className="text-xs">
+                            <ShiptoCell ids={e.sections.map((x) => x.shiptoId)} />
+                          </span>
                         </span>
                       )}
                     </td>
                     <td className="px-3 py-2">
                       {e.to.length ? (
-                        <span className="flex flex-col">
-                          {e.to.map((a) => (
-                            <span key={a} className="break-all">
-                              {a}
-                            </span>
-                          ))}
-                        </span>
+                        <span className="break-all">{e.to[0]}</span>
                       ) : (
                         <span className="text-muted-foreground">—</span>
                       )}
@@ -486,7 +508,9 @@ export function SendSheet({ send: given, onClose }: { send: Send; onClose: () =>
                 <tbody>
                   {send.leftOut.map((l) => (
                     <tr key={l.rowId} className="h-11 border-b border-border last:border-b-0">
-                      <td className="px-3 py-2">{shiptoOf(l.shiptoId).name}</td>
+                      <td className="px-3 py-2">
+                        <ShiptoCell ids={[l.shiptoId]} />
+                      </td>
                       <td className="px-3 py-2">{productOf(l.productId).name}</td>
                       <td className="px-3 py-2">{l.reason === "held" ? "Held" : SKIP_LABEL[l.reason]}</td>
                     </tr>

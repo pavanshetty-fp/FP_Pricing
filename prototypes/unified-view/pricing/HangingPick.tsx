@@ -24,7 +24,7 @@ export function HangingPick({
   taken?: string[];
   disabled?: boolean;
   onPick: (picked: string[]) => void;
-} & Pick<SelectionTabsMultiSelectProps, "unitLabel" | "allOption" | "about" | "wide" | "emptyText">) {
+} & Pick<SelectionTabsMultiSelectProps, "unitLabel" | "allOption" | "about" | "wide" | "emptyText" | "noBulk">) {
   const add = React.useRef<HTMLButtonElement>(null);
   const made = React.useRef(0);
   /* THE CURSOR GOES TO THE FIRST NEW ROW (§10f "Rows") — past the column just

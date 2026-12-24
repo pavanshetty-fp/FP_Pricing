@@ -31,12 +31,21 @@ Yash, 2026-12-17. Branch `freight-quoted`.
 - **Generate gallon ranges** sets an end, an interval, and optionally a No limit range. Each new range copies the first tab's mileage ranges.
 - The range is picked by the order's total gallons.
 
+**On the lists (Yash, 2026-12-24)**
+- **Group by**, two levels at most: Standard freight by Rates by, Carrier, Status. Contract by Customer, Status. Customer freight by Customer, Origin, Freight group, Carrier. The live app's Destination is left out, as a row here is a count of ship-tos.
+- **Rates by** replaces Product categories on Standard freight and is new on Customer freight: "One rate", "3 gallon ranges", "3 categories". The count opens each range or category with its rate; a category with no rates says "No freight". It is also a filter on Standard freight.
+- **Fold-out:** the chevron on a standard freight shows its mileage ranges, as dev does (Mileage range · Base rate · Fuel surcharge · Pump fee · Total freight rate; a fee that is off has no column). Gallon ranges and rate groups are tabs above that one table. Dev stacks one table per rate group.
+- **For the developer:** Standard freight rate opens with a ready view, "Grouped by rates". A saved view remembers its Group by.
+- **Ship-to:** the count sits under the rate. **Order:** the rate's hover leads with the gallon range used ("2,001–5,000 gal · 106–140 mi").
+
 **Sample data**
 - Gulf Coast standard: last range 126–150 mi is quoted.
 - Texas intrastate: ranges stop at 120 mi.
+- Permian basin: by category, Diesel (with Biofuels) and Gasoline.
+- For the demo (2026-12-24), standard freights are spread 5 by gallons (Houston market, Austin hub, Lake Charles hub, FCOIN - Midland, Spot haul), 5 by category (Permian basin, Austin market, Houston hub, Star Transport - Houston, Louisiana parishes) and 3 at one rate.
 - Houston market: by gallons, 0–2,000 / 2,001–5,000 / 5,001–8,000 gal.
 - Short haul - Baton Rouge's last range is now open-ended, so it no longer makes orders quoted.
-- Quoted orders to open in Order well: ORD-74528 (Delivered, Gulf Coast standard, 134 mi).
+- A quoted order to open in Order well: ORD-74533 (Gulf South Utilities, Pascagoula Service Center 10). Sample order numbers can move when sample ship-tos or orders are added.
 
 **Gallon range entry.** The pencil and bin sit on the open range's tab. The pencil turns it into one small "[start] – [end] gal" field, with the cursor in the end; a new range opens that way. Start and end are both put in. Ranges run back to back and only rise, as miles do: each starts the gallon after the last one ends, and ends past its own start. A new start moves the last range's end, a new end moves the next range's start, and a deleted range's gallons go to the next one. The field stays open with a red border until they do, and such a freight does not save. When the tabs run over, "Add gallon range" shows as just + and opens out on hover. **Generate ranges** is one menu: Gallon ranges or Mileage ranges. The Reset beside it is gone.
 

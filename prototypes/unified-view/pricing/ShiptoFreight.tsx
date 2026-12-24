@@ -7,12 +7,13 @@ import { SheetSection } from "@/components/side-sheet/parts";
 import { Pill } from "@/components/ui/pill";
 import { HangingAdd } from "../HangingAdd";
 import { cn } from "@/lib/utils";
-import { shiptoOf } from "./seed";
+import { RatesCount } from "./FreightRates";
+import { categoryOf, shiptoOf } from "./seed";
 import { ShiptoCount } from "./customerShiptoParts";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
-import { contractOn, excludedFor, isNoFreight, matchesFor, rateSpan, removeFromContract, setFreightOnShiptos, sourceText, useFreight, type Freight, type Level, type Place } from "./freight";
+import { contractOn, excludedFor, isNoFreight, matchesFor, rateSpan, ratesText, removeFromContract, setFreightOnShiptos, sourceText, useFreight, type Freight, type Level, type Place } from "./freight";
 import { openFreight } from "./pricingNav";
 import { inTenant, useTenant } from "./tenant";
 
@@ -130,7 +131,7 @@ export function FreightSection({ places, shiptoIds, who }: { places: Map<string,
               <DropdownMenuItem key={f.id} onSelect={() => apply(f)}>
                 <span className="flex min-w-0 flex-col">
                   <span className="truncate">{f.name}</span>
-                  <span className="truncate text-xs text-muted-foreground">{rateSpan(f)}</span>
+                  <span className="truncate text-xs text-muted-foreground">{f.rateMode === "one" ? rateSpan(f) : `${rateSpan(f)} · ${ratesText(f, (id) => categoryOf(id)?.name ?? id)}`}</span>
                 </span>
               </DropdownMenuItem>
             ))}
@@ -202,7 +203,16 @@ export function FreightSection({ places, shiptoIds, who }: { places: Map<string,
                     )}
                   </span>
                 </td>
-                <td className="truncate px-3 tabular-nums">{rateSpan(l.freight)}</td>
+                <td className="px-3 py-2 tabular-nums">
+                  <span className="flex min-w-0 flex-col items-start">
+                    <span className="max-w-full truncate">{rateSpan(l.freight)}</span>
+                    {l.freight.kind === "standard" && l.freight.rateMode !== "one" && (
+                      <span className="text-xs">
+                        <RatesCount f={l.freight} />
+                      </span>
+                    )}
+                  </span>
+                </td>
                 <td className="px-3">
                   {one ? (
                     <Badge variant="secondary" className="max-w-full truncate">{l.tag}</Badge>

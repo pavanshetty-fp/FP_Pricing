@@ -48,12 +48,15 @@ interface ViewState {
   columnOrder: string[];
   columnWidths: Record<string, number>;
   facets: string[];
+  /** A VIEW REMEMBERS ITS GROUP BY (Yash, 2026-12-24). */
+  groupBy?: string[];
 }
 
 const keyOf = (s: ViewState) =>
   JSON.stringify({
     ...s,
     mode: s.mode ?? "table",
+    groupBy: s.groupBy ?? [],
     hidden: [...s.hidden].sort(),
     facets: [...s.facets].sort(),
     colFilters: Object.fromEntries(
@@ -113,6 +116,13 @@ export interface StandardListProps<R, K extends string> {
    *  list groups by, the shared `useGrouping` as Order price trace uses it.
    *  Omit for a list with no Group by. */
   groupDims?: GroupDim<R>[];
+  /** Views the list opens with, each grouped (opt-in; Standard freight, Yash
+   *  2026-12-24). */
+  startViews?: { id: string; name: string; groupBy: string[] }[];
+  /** A FOLD-OUT UNDER EACH ROW (opt-in; Standard freight, Yash 2026-12-24) —
+   *  ListTable's nested layer (UX-54), the chevron leading the first cell. */
+  renderExpanded?: (r: R) => React.ReactNode;
+  expandLabel?: (r: R, open: boolean) => string;
   /** A BOARD BY STAGE, beside the table (opt-in; Contracts, Yash 2026-12-21)
    *  — the shared BoardV2 RecordViews draws, one lane per stage. The table
    *  stays the default. Omit for a list with no board. */
@@ -149,6 +159,9 @@ export function StandardList<R, K extends string>({
   onSegmentChange,
   afterFilters,
   groupDims,
+  startViews,
+  renderExpanded,
+  expandLabel,
   board,
 }: StandardListProps<R, K>) {
   const labelled = columns.filter((c) => c.label);
@@ -197,37 +210,6 @@ export function StandardList<R, K extends string>({
     [colFilters]
   );
 
-  const current: ViewState = {
-
-    mode: view,
-    search,
-    sortKey: sort?.key ?? null,
-    sortDir: sort?.dir ?? null,
-    hidden: [...hidden],
-    pageSize,
-    colScope,
-    colQuery,
-    colFilters,
-    columnOrder,
-    columnWidths,
-    facets: [...facetSel],
-  };
-  const applyState = (s: ViewState) => {
-    setView(s.mode ?? "table");
-    setSearch(s.search);
-    setSort(s.sortKey && s.sortDir ? { key: s.sortKey as K, dir: s.sortDir } : null);
-    setHidden(new Set(s.hidden as K[]));
-    setPageSize(s.pageSize);
-    setColScope(s.colScope);
-    setColQuery(s.colQuery);
-    setColFilters(s.colFilters);
-    setColFiltersOpen(Object.values(s.colFilters).some((v) => v.trim() !== ""));
-    setColumnOrder(s.columnOrder);
-    setColumnWidths(s.columnWidths);
-    setFacetSel(new Set(s.facets));
-    setPage(1);
-  };
-  const savedViews = useSavedViews({ current, defaultState: defaults, keyOf, apply: applyState, storageKey });
 
   const q = search.trim().toLowerCase();
   const cq = colQuery.trim().toLowerCase();
@@ -279,6 +261,47 @@ export function StandardList<R, K extends string>({
     pageSize,
   });
   const pageRows = g.visibleRows;
+
+  const current: ViewState = {
+
+    mode: view,
+    search,
+    sortKey: sort?.key ?? null,
+    sortDir: sort?.dir ?? null,
+    hidden: [...hidden],
+    pageSize,
+    colScope,
+    colQuery,
+    colFilters,
+    columnOrder,
+    columnWidths,
+    facets: [...facetSel],
+    groupBy: g.groupBy,
+  };
+  const applyState = (s: ViewState) => {
+    setView(s.mode ?? "table");
+    setSearch(s.search);
+    setSort(s.sortKey && s.sortDir ? { key: s.sortKey as K, dir: s.sortDir } : null);
+    setHidden(new Set(s.hidden as K[]));
+    setPageSize(s.pageSize);
+    setColScope(s.colScope);
+    setColQuery(s.colQuery);
+    setColFilters(s.colFilters);
+    setColFiltersOpen(Object.values(s.colFilters).some((v) => v.trim() !== ""));
+    setColumnOrder(s.columnOrder);
+    setColumnWidths(s.columnWidths);
+    setFacetSel(new Set(s.facets));
+    g.setGrouping(s.groupBy ?? []);
+    setPage(1);
+  };
+  const savedViews = useSavedViews({
+    current,
+    defaultState: defaults,
+    keyOf,
+    apply: applyState,
+    storageKey,
+    initialViews: startViews?.map((v) => ({ id: v.id, name: v.name, state: { ...defaults, groupBy: v.groupBy } })),
+  });
 
   const onSort = (key: K) => {
     setSort((prev) => {
@@ -488,6 +511,8 @@ export function StandardList<R, K extends string>({
             renderCell={renderCell}
             actionsKey={"actions" as K}
             rowMenu={rowMenu}
+            renderExpanded={renderExpanded}
+            expandLabel={expandLabel}
             columnOrder={columnOrder}
             onReorderColumns={setColumnOrder}
             columnWidths={columnWidths}

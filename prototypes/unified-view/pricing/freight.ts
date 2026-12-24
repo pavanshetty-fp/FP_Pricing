@@ -249,27 +249,47 @@ const SEED_ITEMS: (Partial<Freight> & Pick<Freight, "id" | "name" | "kind">)[] =
     kind: "standard",
     hubs: ["Austin hub"],
     start: "hub",
-    bands: steps(35, 5, 0.058, 0.017),
+    rateMode: "gallons",
+    groups: [
+      { name: "", categories: [], gallons: { start: 0, end: 1000 }, bands: steps(35, 5, 0.072, 0.018) },
+      { name: "", categories: [], gallons: { start: 1001, end: 3000 }, bands: steps(35, 5, 0.064, 0.017) },
+      { name: "", categories: [], gallons: { start: 3001, end: 6000 }, bands: steps(35, 5, 0.058, 0.017) },
+      { name: "", categories: [], gallons: { start: 6001, end: null }, bands: steps(35, 5, 0.05, 0.015) },
+    ],
   },
   {
     id: "fr-austin-market",
     name: "Austin market",
     kind: "standard",
     markets: ["Austin"],
-    bands: steps(40, 4, 0.055, 0.02),
+    rateMode: "category",
+    groups: [
+      { name: "Diesel and biofuels", categories: ["diesel", "bio"], bands: steps(40, 4, 0.055, 0.02) },
+      { name: "Gasoline", categories: ["gasoline"], bands: steps(40, 4, 0.062, 0.021) },
+      { name: "Other products", categories: ["def", "heating", "aviation", "marine"], bands: steps(40, 4, 0.07, 0.024) },
+    ],
   },
   {
     id: "fr-spot",
     name: "Spot haul",
     kind: "standard",
-    bands: steps(40, 4, 0.06, 0.02),
+    rateMode: "gallons",
+    groups: [
+      { name: "", categories: [], gallons: { start: 0, end: 2500 }, bands: steps(40, 4, 0.07, 0.022) },
+      { name: "", categories: [], gallons: { start: 2501, end: 5000 }, bands: steps(40, 4, 0.06, 0.02) },
+      { name: "", categories: [], gallons: { start: 5001, end: null }, bands: steps(40, 4, 0.052, 0.018) },
+    ],
   },
   {
     id: "fr-louisiana",
     name: "Louisiana parishes",
     kind: "standard",
     jurisdiction: [{ state: "LA", counties: [] }],
-    bands: steps(40, 4, 0.05, 0.02),
+    rateMode: "category",
+    groups: [
+      { name: "Diesel", categories: ["diesel"], bands: steps(40, 4, 0.05, 0.02) },
+      { name: "Marine", categories: ["marine"], bands: steps(40, 4, 0.044, 0.016) },
+    ],
     active: false,
   },
   {
@@ -294,7 +314,12 @@ const SEED_ITEMS: (Partial<Freight> & Pick<Freight, "id" | "name" | "kind">)[] =
     start: "hub",
     fuelOn: true,
     pumpOn: true,
-    bands: steps(30, 5, 0.06, 0.018, 0.012, 0.005),
+    rateMode: "category",
+    groups: [
+      { name: "Diesel and biofuels", categories: ["diesel", "bio", "heating"], bands: steps(30, 5, 0.06, 0.018, 0.012, 0.005) },
+      { name: "Gasoline and aviation", categories: ["gasoline", "aviation"], bands: steps(30, 5, 0.068, 0.019, 0.013, 0.006) },
+      { name: "DEF and marine", categories: ["def", "marine"], bands: steps(30, 5, 0.075, 0.02, 0.014, 0.007) },
+    ],
   },
   {
     id: "fr-lake-charles-hub",
@@ -302,7 +327,12 @@ const SEED_ITEMS: (Partial<Freight> & Pick<Freight, "id" | "name" | "kind">)[] =
     kind: "standard",
     hubs: ["Lake Charles hub"],
     start: "hub",
-    bands: steps(50, 4, 0.055, 0.025),
+    rateMode: "gallons",
+    groups: [
+      { name: "", categories: [], gallons: { start: 0, end: 1500 }, bands: steps(50, 4, 0.065, 0.027) },
+      { name: "", categories: [], gallons: { start: 1501, end: 4000 }, bands: steps(50, 4, 0.055, 0.025) },
+      { name: "", categories: [], gallons: { start: 4001, end: null }, bands: steps(50, 4, 0.047, 0.022) },
+    ],
   },
   {
     id: "fr-permian",
@@ -321,6 +351,7 @@ const SEED_ITEMS: (Partial<Freight> & Pick<Freight, "id" | "name" | "kind">)[] =
     rateMode: "category",
     groups: [
       { name: "Diesel", categories: ["diesel", "bio"], bands: steps(50, 5, 0.04, 0.02) },
+      { name: "Gasoline", categories: ["gasoline"], bands: steps(50, 5, 0.05, 0.022) },
     ],
     header: { on: true, level: "order", minGal: 2000, fee: 0.1, rows: [] },
     tenant: "rolfson",
@@ -332,7 +363,11 @@ const SEED_ITEMS: (Partial<Freight> & Pick<Freight, "id" | "name" | "kind">)[] =
     carrierOn: true,
     carrier: "Star Transport",
     hubs: ["Houston hub"],
-    bands: steps(40, 4, 0.07, 0.02),
+    rateMode: "category",
+    groups: [
+      { name: "Light products", categories: ["diesel", "bio", "gasoline", "def"], bands: steps(40, 4, 0.07, 0.02) },
+      { name: "Heavy products", categories: ["heating", "aviation", "marine"], bands: steps(40, 4, 0.082, 0.023) },
+    ],
   },
   {
     id: "fr-fcoin-midland",
@@ -342,7 +377,11 @@ const SEED_ITEMS: (Partial<Freight> & Pick<Freight, "id" | "name" | "kind">)[] =
     carrier: "FCOIN",
     hubs: ["Midland hub"],
     miles: "round",
-    bands: steps(60, 3, 0.05, 0.03),
+    rateMode: "gallons",
+    groups: [
+      { name: "", categories: [], gallons: { start: 0, end: 3000 }, bands: steps(60, 3, 0.058, 0.032) },
+      { name: "", categories: [], gallons: { start: 3001, end: null }, bands: steps(60, 3, 0.05, 0.03) },
+    ],
   },
   {
     id: "fr-short-haul-br",
@@ -796,6 +835,11 @@ export const pumpOf = (f: Freight, b: Band) => (f.pumpOn ? (f.pumpType === "perc
 const covers = (r: { start: number; end: number | null }, mi: number) => mi >= r.start && (r.end === null || mi <= r.end);
 /** The gallon range an order's gallons fall in (rateMode "gallons"). */
 export const gallonGroup = (f: Freight, gallons: number) => f.groups.find((g) => g.gallons && covers(g.gallons, gallons));
+/** "2,001–5,000 gal" — the gallon range an order's gallons used, if the freight has them. */
+export const gallonRangeText = (f: Freight, gallons: number) => {
+  const g = f.rateMode === "gallons" ? gallonGroup(f, gallons)?.gallons : undefined;
+  return g ? galText(g) : "";
+};
 /** The bands that price a category — the one table, its rate group's, or
  *  the gallon range the order's gallons fall in. */
 export function bandsFor(f: Freight, categoryId: string, gallons = 0): Band[] {
@@ -910,11 +954,21 @@ export function applyText(f: Freight): string {
   }
 }
 
-export function categoriesText(f: Freight, catName: (id: string) => string): string {
-  if (f.rateMode !== "category") return "All categories";
+/** HOW THE RATES VARY (Yash, 2026-12-24) — what Group by and the filter call it. */
+export const RATES_BY: Record<RateMode, string> = { one: "One rate", gallons: "Gallon ranges", category: "Product categories" };
+/** "One rate", "3 gallon ranges", "2 categories"; a contract prices by lane. */
+export function ratesText(f: Freight, catName: (id: string) => string): string {
+  if (f.kind === "contract") return "—";
+  if (f.rateMode === "one") return RATES_BY.one;
+  if (f.rateMode === "gallons") return f.groups.length === 1 ? "1 gallon range" : `${f.groups.length} gallon ranges`;
   const cats = f.groups.flatMap((g) => g.categories);
   return cats.length === 1 ? catName(cats[0]) : `${cats.length} categories`;
 }
+/** A gallon range or rate group, named as its tab on the sheet. */
+export const groupText = (g: RateGroup, i: number, catName: (id: string) => string) =>
+  g.gallons ? galText(g.gallons) : g.name || g.categories.map(catName).join(", ") || `Rate group ${i + 1}`;
+/** The span one table of bands covers. */
+export const spanOf = (f: Freight, bands: Band[]) => rateSpan({ ...f, rateMode: "one", bands });
 
 export function headerText(h: HeaderFee): string {
   if (!h.on) return "Not applied";

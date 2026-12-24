@@ -61,13 +61,31 @@ export function ShiptoFreightCell({ place, onOpen }: { place: Place | undefined;
 
 const TH = "px-3 py-2.5 text-left font-medium";
 
+/** The section's own card, or — `bare` — the table's frame with the add hanging off it. */
+function FreightFrame({ bare, hanging, children }: { bare?: boolean; hanging: React.ReactNode; children: React.ReactNode }) {
+  if (!bare)
+    return (
+      <SheetSection title="Freight" id="pricing-freight" flush hanging={hanging}>
+        {children}
+      </SheetSection>
+    );
+  return (
+    <div className="flex flex-col">
+      <div className="overflow-hidden rounded-lg rounded-bl-none border border-border">{children}</div>
+      <div className="flex w-full items-center">{hanging}</div>
+    </div>
+  );
+}
+
 /** FREIGHT IN THE PRICING FORM (Yash, 2026-12-10) — every freight reaching
  *  the ship-to (or the customer's ship-tos) and how; the applied one wears a
  *  badge. ⋯ applies, removes or puts back a standard freight; a contract is
  *  removed from here with a confirm. The hanging add adds and applies a
  *  standard freight not here yet. Contract freight wins: applying standard
  *  on a contract ship-to asks to take it off the contract first. */
-export function FreightSection({ places, shiptoIds, who }: { places: Map<string, Place>; shiptoIds: string[]; who: string }) {
+/** `bare` — the table alone, inside a section that already has the heading
+ *  (3PL, under its pass-through). */
+export function FreightSection({ places, shiptoIds, who, bare }: { places: Map<string, Place>; shiptoIds: string[]; who: string; bare?: boolean }) {
   const store = useFreight();
   const tenant = useTenant();
   const one = shiptoIds.length === 1;
@@ -116,11 +134,8 @@ export function FreightSection({ places, shiptoIds, who }: { places: Map<string,
     onContract.filter((x) => x.c.freight.id === c.id).forEach((x) => removeFromContract(c.id, x.p.shiptoId));
   };
   return (
-    <SheetSection
-      title="Freight"
-      id="pricing-freight"
-      flush
-
+    <FreightFrame
+      bare={bare}
       hanging={
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
@@ -325,7 +340,7 @@ export function FreightSection({ places, shiptoIds, who }: { places: Map<string,
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
-    </SheetSection>
+    </FreightFrame>
   );
 }
 

@@ -182,7 +182,7 @@ export interface PriceLine {
   fees: { name: string; value: number }[];
   taxes: { name: string; value: number }[];
   /** PASSED THROUGH — the vendor's figure, known only on the order. */
-  onOrder?: { fee: boolean; tax: boolean };
+  onOrder?: { fee: boolean; tax: boolean; freight?: boolean };
   freight: number;
   /** No rate for this load — put in on the order. */
   freightQuoted?: boolean;
@@ -333,7 +333,7 @@ export function priceLine(r: ConfigRow, ents: EntityMap, t: number, basis: Basis
   const today = dayKey(t) === dayKey(NOW);
   const base = today ? r.base : r.base + Math.round((hash(`bm${r.id}${dayKey(t)}`) - 0.5) * 600) / 10000;
   const margin = readSetting(r, "margin", ents).value - r.discount;
-  const onOrder = { fee: passes(r, "fee"), tax: passes(r, "tax") };
+  const onOrder = { fee: passes(r, "fee"), tax: passes(r, "tax"), freight: passes(r, "freight") };
   const load = loadCosts(r, ents, basis, t);
   /* ONE CHARGE PER FEE — a fee already in the configured price is not billed
      again for the load. */
@@ -342,9 +342,9 @@ export function priceLine(r: ConfigRow, ents: EntityMap, t: number, basis: Basis
   const fees = onOrder.fee ? [] : [...own, ...load.fees.filter((f) => !named.has(f.name.toLowerCase()))];
   const taxes = (onOrder.tax ? [] : r.taxes).map((id) => ({ name: ents.get(id)?.name ?? id, value: ents.get(id)?.value ?? 0 }));
   const adders = readSetting(r, "adder", ents).value;
-  const freight = load.freight;
+  const freight = onOrder.freight ? 0 : load.freight;
   const total = base + margin + fees.reduce((n, f) => n + f.value, 0) + taxes.reduce((n, x) => n + x.value, 0) + adders + freight;
-  return { rowId: r.id, shiptoId: r.shiptoId, productId: r.productId, base, margin, fees, taxes, onOrder: onOrder.fee || onOrder.tax ? onOrder : undefined, freight, freightQuoted: load.quoted || undefined, adders, total, basis };
+  return { rowId: r.id, shiptoId: r.shiptoId, productId: r.productId, base, margin, fees, taxes, onOrder: onOrder.fee || onOrder.tax || onOrder.freight ? onOrder : undefined, freight, freightQuoted: (!onOrder.freight && load.quoted) || undefined, adders, total, basis };
 }
 
 type Quantity = Pick<NoticeRule, "quantityTemplateId" | "quantity" | "defaults">;

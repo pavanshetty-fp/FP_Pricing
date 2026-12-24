@@ -1106,6 +1106,15 @@
    "miss": "I built the collapsed rig bar's six reading columns by sizing each one to its own text plus 2px of slack, and spaced them with gaps I picked by eye: 20px between columns, 14px inside the rig group, 6px inside a cell. Six of the nine numbers (150, 78, 86, 130, 14, 6) are not on the design system's 4px scale, every cell had exactly 2px of room so nothing breathed, the group hugged the right edge at an 11px inset where the DS says 16px, and 308px of the bar - a quarter of its width - was left empty between the driver and the first column. None of this was caught because my pre-report routine is the clip check, which finds content that is cut off and has no opinion about rhythm, scale or dead space. The 4px-scale guard DOES exist in the design system (scripts/eval/tokens.mjs, 'spacing is the 4px scale') but it scans prototypes/unified-view, src/components and src/lib - it has never once looked at the standalone prototype HTMLs, which is where all of this work happens.",
    "fix": "A spacing check that runs on the prototype HTML itself, before reporting any layout work, the way the clip check does: every px length in the file's CSS on the 4px scale, flagging the ones that are not. Values chosen by eye are the defect; the scale is not a preference.",
    "rule": "Before finalising any design work: cross-verify spacing, padding and layout against the design system, not just that nothing is clipped."
+  },
+  {
+   "id": "M-086",
+   "date": "2026-12-24",
+   "module": "Load planning · fuel",
+   "said": "The collapsed cards in the truck planning column is still not fixed. Before the changes, the spacing and the width padding everything was fine. Why did this change happen? Fix it.",
+   "miss": "Rebuilding the shut lane as a single bar, I wrote `.sp2-ln.shut{padding:0;border:none;background:none;box-shadow:none}` to clear what I assumed was a card wrapper. Three of those four declarations were clearing nothing - `.sp2-ln` has never had a border, a background or a shadow; the card look was always on the boxes INSIDE it. The fourth threw away `padding:6px 16px`, which was the entire spacing of the column: the 16px the cards are inset from its edge and the 12px of air between one card and the next. The bars then ran edge to edge and sat flush against each other.",
+   "fix": "Before clearing a container's styles, read what it actually sets. A blanket reset is a guess about which declarations exist, and the one that turns out to exist is the one doing the work. Measure the element before and after: side inset and the gap to the next sibling would have shown this in one reading.",
+   "rule": "Never blanket-reset a container you did not write. Read its rule, clear only what is there, and measure the box before and after."
   }
  ]
 }

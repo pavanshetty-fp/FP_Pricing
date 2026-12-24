@@ -1,5 +1,6 @@
 import type { ConfigRow, EntityMap } from "./changeLog";
 import { placeOfConfig } from "./bulkRules";
+import { marketPoint } from "./changeLogStore";
 import { amountOn, feesOnRow, isCharged, perGallon, ruleHolds, type Fee, type OrderFacts } from "./fees";
 import { matchesFor, originByName, rateFor, shortfallFor, type Match } from "./freight";
 import { settleFees, type FeeCut, type MultiFee } from "./multiFee";
@@ -8,19 +9,17 @@ import { productOf, shiptoOf } from "./seed";
 
 /*
   THE LOAD A NOTICE PRICES (Yash, 2026-12-23) — a price per gallon depends on
-  how much is delivered and from where: freight by gallons and miles, the
+  how much is delivered and how far: freight by gallons and miles, the
   shortfall on a minimum load, fees per delivery or by quantity range.
 
-  A QUANTITY TEMPLATE says it per product category and products: how many
-  gallons, from which benchmark terminal. A notice rule picks one, or sets
-  one quantity and terminal of its own (Custom).
+  A QUANTITY TEMPLATE says how many gallons, per product category and
+  products. A notice rule picks one, or sets one quantity of its own (Custom).
 
   · A product sits in one row; the rest take the notice rule's Other product
     categories, 1,000 gallons until it is changed there.
-  · The benchmark terminal set here wins over the freight's own start.
-    OPEN (Akshay) — to confirm, and what to charge when none is set. Today
-    the freight's own benchmark, hub or contract origin is used; with none of
-    those the freight reads "Quoted on order".
+  · WHERE THE MILES START (PM, 2026-12-24) — the freight's own benchmark, hub
+    or contract origin; with none of those, the address of the price's market.
+    Nobody picks it here and no screen or email says it.
 */
 
 export const ASSUMED_GALLONS = 1000;
@@ -30,8 +29,6 @@ export interface QuantityRow {
   /** null = every product in the category. */
   productIds: string[] | null;
   gallons: number;
-  /** "" = not set. */
-  terminal: string;
 }
 export interface QuantityTemplate {
   id: string;
@@ -40,10 +37,9 @@ export interface QuantityTemplate {
   editedAt: number;
   editedBy: string;
 }
-/** The gallons a line is priced at, and the terminal it lifts from ("" = none). */
+/** The gallons a line is priced at. */
 export interface Basis {
   gallons: number;
-  terminal: string;
 }
 
 /** The row that prices a product: one that names it, or takes its whole category. */
@@ -53,19 +49,19 @@ export const rowFor = (rows: QuantityRow[], productId: string): QuantityRow | un
 /** `others` — the notice rule's own quantity, for a product without a row. */
 export function basisFrom(t: Pick<QuantityTemplate, "rows">, productId: string, others: Basis): Basis {
   const row = rowFor(t.rows, productId) ?? others;
-  return { gallons: row.gallons || ASSUMED_GALLONS, terminal: row.terminal };
+  return { gallons: row.gallons || ASSUMED_GALLONS };
 }
 
 export const galOf = (n: number) => `${n.toLocaleString()} gal`;
-/** "Based on 1,000 gal from Pasadena terminal" — under the product in the email. */
-export const basisText = (b: Basis) => `Based on ${galOf(b.gallons)}${b.terminal ? ` from ${b.terminal}` : ""}`;
+/** "Based on 1,000 gal" — under the product in the email. */
+export const basisText = (b: Basis) => `Based on ${galOf(b.gallons)}`;
 
 /** Where a terminal, yard, hub or origin group sits — its town's centre. */
 function pointOf(origin: string): Point | null {
   const plant = originByName(origin)?.plants[0] ?? origin;
   return cityOfMarket(plant.replace(/ (terminal|yard|hub)$/, ""))?.point ?? null;
 }
-/** The freight's own start, when no benchmark terminal is given. */
+/** The freight's own start; "" when it goes by the order's actual terminal. */
 function ownStart(m: Match | undefined, hub: string): string {
   if (!m) return "";
   if (m.freight.kind === "contract") return m.lane?.origin ?? "";
@@ -103,15 +99,15 @@ const factsOfLoad = (gallons: number, miles: number | null, t: number): OrderFac
 const onLoad = (f: Fee, miles: number | null, facts: OrderFacts) => loadDecides(f, miles) && (f.when !== "rule" || ruleHolds(f.rule, facts) === "yes");
 
 /** The freight that prices this ship-to × product, and its miles from the
- *  basis's terminal, or the freight's own start; null when neither is known. */
-function freightOf(r: ConfigRow, ents: EntityMap, b: Basis) {
+ *  freight's own start, else from its market; null when neither has a place. */
+function freightOf(r: ConfigRow, ents: EntityMap) {
   const place = placeOfConfig(r, ents);
   const m = matchesFor(place, null)[0] as Match | undefined;
-  const from = pointOf(b.terminal || ownStart(m, place.hub));
+  const from = pointOf(ownStart(m, place.hub)) ?? marketPoint(r.market);
   const to = townPoint(shiptoOf(r.shiptoId).address);
   return { hub: place.hub, m, miles: from && to ? roadMiles(from, to) : null };
 }
-export const loadMiles = (r: ConfigRow, ents: EntityMap, b: Basis) => freightOf(r, ents, b).miles;
+export const loadMiles = (r: ConfigRow, ents: EntityMap) => freightOf(r, ents).miles;
 
 export interface LoadFee {
   fee: Fee;
@@ -142,7 +138,7 @@ export interface LoadCosts {
 
 /** What a load of `b` costs this price in freight and fees, per gallon. */
 export function loadCosts(r: ConfigRow, ents: EntityMap, b: Basis, t: number): LoadCosts {
-  const { hub, m, miles } = freightOf(r, ents, b);
+  const { hub, m, miles } = freightOf(r, ents);
 
   let freight = 0;
   let quoted = false;

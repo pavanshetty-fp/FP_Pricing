@@ -74,7 +74,7 @@ import {
   · When to send — the days and their send times (ship-to local); then the
     holidays left out.
   · Quantity — a quantity template, read here and edited on its own page, or
-    Custom: one quantity and benchmark terminal for the rule.
+    Custom: one quantity for the rule.
   · Email template — picked, with its fields under it (the mock), or Custom to
     start fresh. Editing a picked template turns it into this rule's own
     dated copy, named beside the picker; the library's never changes here.
@@ -112,9 +112,8 @@ const blank = (templateId: string): Draft => ({
   quantity: BLANK_QUANTITY,
 });
 
-/** "1,000 gal from Pasadena terminal" */
-const loadText = (d: Draft) => `${galOf(d.quantity.gallons)}${d.quantity.terminal ? ` from ${d.quantity.terminal}` : ""}`;
-/** "Tank wagon loads", or a rule's own "Custom, 1,000 gal from Pasadena terminal". */
+const loadText = (d: Draft) => galOf(d.quantity.gallons);
+/** "Tank wagon loads", or a rule's own "Custom, 1,000 gal". */
 const quantityText = (d: Draft) =>
   (d.quantityTemplateId && quantityTemplateOf(d.quantityTemplateId)?.name) || `Custom, ${loadText(d)}`;
 

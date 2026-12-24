@@ -23,7 +23,7 @@ import { ALL_STATES, useTaxes, type Tax } from "./taxes";
 import { customerTenant } from "./tenant";
 import { exemptionFor, orderCharged, reaches, reasonText, setOrderExemption, useExemptions } from "./exemptions";
 import { holidayOn, periodText, reliefFactor, reliefText, useHolidays, type TaxHoliday } from "./holidays";
-import { bandTotal, bandsFor, entryAmounts, entryOf, orderFreight, orderHasEntries, orderOrigin, rangeText, rateFor, rateOf, rateParts, setOrderFreight, setOrderFreightRate, setOrderOrigin, shortfallFor, sourceText, useFreight, type Match, type OriginOption, type Place, type RateEntry } from "./freight";
+import { bandTotal, bandsFor, gallonRangeText, entryAmounts, entryOf, orderFreight, orderHasEntries, orderOrigin, rangeText, rateFor, rateOf, rateParts, setOrderFreight, setOrderFreightRate, setOrderOrigin, shortfallFor, sourceText, useFreight, type Match, type OriginOption, type Place, type RateEntry } from "./freight";
 import { BannerCallout, bannerSoftAction } from "@/components/ui/banner";
 import { InputGroup, InputGroupAddon, InputGroupInput, InputGroupText } from "@/components/ui/input-group";
 import { attend } from "../PendingStrip";
@@ -162,11 +162,12 @@ function freightLines(orderId: string, row: ConfigRow, delivered: number | null 
   if (!match) return [];
   const from = orderOrigin(orderId, match, place, miles);
   const r = rateFor(match, from.miles, row.productId, delivered);
+  const gal = gallonRangeText(match.freight, delivered);
   /* A QUOTE OR A RATE PUT IN ON THE ORDER WINS. */
   const e = entryOf(orderId, row.productId);
   const short = shortfallFor(match.freight, delivered, row.productId);
   return [
-    { key: `freight-${match.freight.id}`, name: `Freight · ${match.freight.name}`, how: `${from.origin} · ${r.band ?? "No range"}`, amount: e ? entryAmounts(e, delivered).amount : r.rate * delivered },
+    { key: `freight-${match.freight.id}`, name: `Freight · ${match.freight.name}`, how: `${from.origin} · ${gal ? `${gal} · ` : ""}${r.band ?? "No range"}`, amount: e ? entryAmounts(e, delivered).amount : r.rate * delivered },
     ...(short ? [{ key: `freight-short-${match.freight.id}`, name: `Shortfall fee · ${match.freight.name}`, how: `${short.short} gal short`, amount: short.amount }] : []),
   ];
 }
@@ -687,7 +688,7 @@ export function OrderDetailsSheet({ order: o, onClose, level }: { order: PricedO
                         <td />
                       </tr>
                     ))}
-                    {!shut.has(x.key) && fm && x.rate && fo && (() => { const fRate = x.rate; const fParts = x.parts; const cat = CATEGORIES.find((c) => c.id === productOf(x.productId).categoryId)?.name ?? "this category"; const quoted = !!fRate.quoted; const e = x.entry; const plain = quoted || !!e; const save = (v: RateEntry | null) => { setOrderFreightRate(o.id, x.productId, v, x.name, quoted); if (v) toast.success(quoted ? `${x.name} freight quoted` : `${x.name} freight rate adjusted`); }; return (
+                    {!shut.has(x.key) && fm && x.rate && fo && (() => { const fRate = x.rate; const fParts = x.parts; const fGal = gallonRangeText(fm.freight, totalGal); const cat = CATEGORIES.find((c) => c.id === productOf(x.productId).categoryId)?.name ?? "this category"; const quoted = !!fRate.quoted; const e = x.entry; const plain = quoted || !!e; const save = (v: RateEntry | null) => { setOrderFreightRate(o.id, x.productId, v, x.name, quoted); if (v) toast.success(quoted ? `${x.name} freight quoted` : `${x.name} freight rate adjusted`); }; return (
                       /* FREIGHT — this product's rate × its gallons. The origin
                          sits under the rate: the distance from it gives the
                          rate, and on a standard freight it can be changed. */
@@ -737,7 +738,12 @@ export function OrderDetailsSheet({ order: o, onClose, level }: { order: PricedO
                                 entry={e}
                                 rate={x.put?.rate ?? fRate.rate}
                                 name={x.name}
-                                hint={!e && fParts.length > 1 ? `${fRate.band} · ${fParts.map((y) => `${y.label} ${rateOf(y.rate).replace("/gal", "")}`).join(" + ")}` : undefined}
+                                hint={
+                                  /* THE GALLON RANGE IT USED leads (Yash, 2026-12-24). */
+                                  !e && fRate.band && !quoted && (fGal || fParts.length > 1)
+                                    ? [fGal, fRate.band, fParts.length > 1 && fParts.map((y) => `${y.label} ${rateOf(y.rate).replace("/gal", "")}`).join(" + ")].filter(Boolean).join(" · ")
+                                    : undefined
+                                }
                                 onSave={save}
                               />
                               {e && (

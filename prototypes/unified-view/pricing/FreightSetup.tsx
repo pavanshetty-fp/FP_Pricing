@@ -42,6 +42,7 @@ import { StandardList } from "../StandardList";
 import { uniq } from "./changeLog";
 import { MARKET_NAMES } from "./bulkRules";
 import { takeFreightToOpen } from "./pricingNav";
+import { FreightRateTable, RatesCount } from "./FreightRates";
 import { ReachCount, type ReachRow } from "./ShiptoFreight";
 import { useChangeLog } from "./changeLogStore";
 import { factsOf } from "./pricingConfig";
@@ -68,7 +69,8 @@ import {
   applyText,
   bandTotal,
   blankFreight,
-  categoriesText,
+  RATES_BY,
+  ratesText,
   createFreight,
   createOrigin,
   freightEdits,
@@ -200,12 +202,13 @@ interface CfRow {
   carrier: string;
   rate: string;
 }
-type CK = "customer" | "origin" | "destination" | "carrier" | "rate" | "group" | "actions";
+type CK = "customer" | "origin" | "destination" | "carrier" | "rates" | "rate" | "group" | "actions";
 const CF_COLUMNS: ListColumn<CK>[] = [
   { key: "customer", label: "Customer", width: 220, sortable: true },
   { key: "origin", label: "Origin", width: 200, sortable: true },
   { key: "destination", label: "Destination", width: 140, sortable: true },
   { key: "carrier", label: "Carrier", width: 150, sortable: true },
+  { key: "rates", label: "Rates by", width: 170, sortable: true },
   { key: "rate", label: "Rate", width: 190, sortable: true },
   { key: "group", label: "Freight group", width: 230, sortable: true },
   { key: "actions", label: "", width: 44 },
@@ -265,6 +268,8 @@ function CustomerFreightList({ onOpen }: { onOpen: (f: Freight) => void }) {
         return `${r.shiptos} ${r.shiptos === 1 ? "ship-to" : "ship-tos"}`;
       case "carrier":
         return r.carrier;
+      case "rates":
+        return ratesText(r.freight, catName);
       case "rate":
         return r.rate;
       case "group":
@@ -288,11 +293,20 @@ function CustomerFreightList({ onOpen }: { onOpen: (f: Freight) => void }) {
       sortValue={(r, k) => (k === "destination" ? r.shiptos : undefined)}
       renderCell={(r, key) => {
         if (key === "group") return <TwoLineCell title={r.freight.name} description={KIND_LABEL[r.freight.kind]} />;
+        if (key === "rates") return <RatesCount f={r.freight} />;
         if (key === "carrier" || key === "origin") return r[key] === "—" ? <span className="text-muted-foreground">—</span> : r[key];
         return text(r, key);
       }}
       facets={facets}
       facetValues={(r, k) => [text(r, k as CK)]}
+      /* GROUP BY (Yash, 2026-12-24) — dev's, less Destination: a row here is a
+         count of ship-tos, not one ship-to. */
+      groupDims={[
+        { key: "customer", label: "Customer", hides: "customer", valuesOf: (r: CfRow) => [cname(r.customer)] },
+        { key: "origin", label: "Origin", hides: "origin", valuesOf: (r: CfRow) => (r.origin === "—" ? [] : [r.origin]) },
+        { key: "group", label: "Freight group", hides: "group", valuesOf: (r: CfRow) => [r.freight.name] },
+        { key: "carrier", label: "Carrier", hides: "carrier", valuesOf: (r: CfRow) => (r.carrier === "—" ? [] : [r.carrier]) },
+      ]}
       storageKey="pricing-setup-freight-customer"
       noun="freight rates"
       nounOne="freight rate"
@@ -315,7 +329,7 @@ const laneRateText = (l: Lane) => {
 
 // ------------------------------------------------------ contract / standard --
 
-type FK = "name" | "customer" | "lanes" | "apply" | "categories" | "carrier" | "rate" | "header" | "status" | "actions";
+type FK = "name" | "customer" | "lanes" | "apply" | "rates" | "carrier" | "rate" | "header" | "status" | "actions";
 const CONTRACT_COLUMNS: ListColumn<FK>[] = [
   { key: "name", label: "Freight group", width: 240, sortable: true },
   { key: "customer", label: "Customer", width: 220, sortable: true },
@@ -328,7 +342,7 @@ const CONTRACT_COLUMNS: ListColumn<FK>[] = [
 const STANDARD_COLUMNS: ListColumn<FK>[] = [
   { key: "name", label: "Freight group", width: 240, sortable: true },
   { key: "apply", label: "Apply to", width: 220, sortable: true },
-  { key: "categories", label: "Product categories", width: 170, sortable: true },
+  { key: "rates", label: "Rates by", width: 170, sortable: true },
   { key: "carrier", label: "Carrier", width: 150, sortable: true },
   { key: "rate", label: "Rate", width: 190, sortable: true },
   { key: "header", label: "Header fee", width: 180, sortable: true },
@@ -363,8 +377,8 @@ function FreightList({
         return `${f.lanes.length} ${f.lanes.length === 1 ? "lane" : "lanes"}`;
       case "apply":
         return applyText(f);
-      case "categories":
-        return categoriesText(f, catName);
+      case "rates":
+        return ratesText(f, catName);
       case "carrier":
         return f.carrierOn ? f.carrier : "—";
       case "rate":
@@ -378,10 +392,12 @@ function FreightList({
     }
   };
   const columns = React.useMemo(() => fitColumns(base, rows, (f, k) => [text(f, k)], ["status"]), [rows, base]); // eslint-disable-line react-hooks/exhaustive-deps
-  const facets: ListFacet[] = ((kind === "contract" ? ["customer", "status"] : ["carrier", "status"]) as FK[]).map((key) => ({
+  /* RATES BY filters on the kind, not the count: "Gallon ranges". */
+  const facetText = (f: Freight, key: FK) => (key === "rates" ? RATES_BY[f.rateMode] : text(f, key));
+  const facets: ListFacet[] = ((kind === "contract" ? ["customer", "status"] : ["rates", "carrier", "status"]) as FK[]).map((key) => ({
     key,
     label: base.find((c) => c.key === key)!.label,
-    options: uniq(rows.map((f) => text(f, key))).sort(),
+    options: uniq(rows.map((f) => facetText(f, key))).sort(),
   }));
   const noun = kind === "contract" ? "contract freight" : "standard freight";
   return (
@@ -394,6 +410,7 @@ function FreightList({
         sortValue={(f, k) => (k === "lanes" ? f.lanes.length : undefined)}
         renderCell={(f, key) => {
           if (key === "status") return statusPill(f.active);
+          if (key === "rates") return <RatesCount f={f} />;
           if (key === "carrier" && !f.carrierOn) return <span className="text-muted-foreground">—</span>;
           if (key === "header" && !f.header.on) return <span className="text-muted-foreground">Not applied</span>;
           return text(f, key);
@@ -433,7 +450,22 @@ function FreightList({
           </DropdownMenu>
         )}
         facets={facets}
-        facetValues={(f, k) => [text(f, k as FK)]}
+        facetValues={(f, k) => [facetText(f, k as FK)]}
+        groupDims={
+          kind === "contract"
+            ? [
+                { key: "customer", label: "Customer", hides: "customer", valuesOf: (f: Freight) => [cname(f.customer)] },
+                { key: "status", label: "Status", hides: "status", order: ["Active", "Deactivated"], valuesOf: (f: Freight) => [text(f, "status")] },
+              ]
+            : [
+                { key: "rates", label: "Rates by", order: [RATES_BY.gallons, RATES_BY.category, RATES_BY.one], valuesOf: (f: Freight) => [RATES_BY[f.rateMode]] },
+                { key: "carrier", label: "Carrier", hides: "carrier", valuesOf: (f: Freight) => (f.carrierOn ? [f.carrier] : []) },
+                { key: "status", label: "Status", hides: "status", order: ["Active", "Deactivated"], valuesOf: (f: Freight) => [text(f, "status")] },
+              ]
+        }
+        startViews={kind === "standard" ? [{ id: "by-rates", name: "Grouped by rates", groupBy: ["rates"] }] : undefined}
+        renderExpanded={kind === "standard" ? (f) => <FreightRateTable f={f} /> : undefined}
+        expandLabel={(f, open) => `${open ? "Hide" : "Show"} rates for ${f.name}`}
         storageKey={`pricing-setup-freight-${kind}`}
         noun={noun}
         nounOne={noun}

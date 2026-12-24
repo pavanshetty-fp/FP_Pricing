@@ -54,13 +54,13 @@ interface Col {
   key: string;
   label: string;
   value: (l: PriceLine) => number;
-  /** The fee or tax part it shows, when it is one. */
-  part?: "fee" | "tax";
+  /** The part it shows that a pass-through can leave to the order. */
+  part?: "fee" | "tax" | "freight";
   /** The freight, which a load with no rate leaves to the order. */
   freight?: boolean;
 }
 
-/* BILLED ON ORDER (Yash, 2026-12-22) — a passed-through fee or tax has no
+/* BILLED ON ORDER (Yash, 2026-12-22) — a passed-through fee, tax or freight has no
    amount until the order: its column says so, and where it would have been
    folded into the price, a line under Your price does. */
 const ON_ORDER = "Billed on order";
@@ -68,8 +68,9 @@ const QUOTED = "Quoted on order";
 /** What a column says when its amount waits for the order. */
 const waits = (c: Col, l: PriceLine) => (c.part && l.onOrder?.[c.part] ? ON_ORDER : c.freight && l.freightQuoted ? QUOTED : "");
 function onOrderText(tpl: NoticeTemplate, l: PriceLine): string {
-  const parts = (["fee", "tax"] as const).filter((p) => l.onOrder?.[p] && tpl.parts[p] === "include");
-  const billed = !parts.length ? "" : parts.length === 2 ? "Fees and tax billed on order" : parts[0] === "fee" ? "Fees billed on order" : "Tax billed on order";
+  const names = (["fee", "tax", "freight"] as const).filter((p) => l.onOrder?.[p] && tpl.parts[p] === "include").map((p) => (p === "fee" ? "fees" : p));
+  const list = names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}` : (names[0] ?? "");
+  const billed = list && `${list.charAt(0).toUpperCase()}${list.slice(1)} billed on order`;
   return [billed, l.freightQuoted && tpl.parts.freight === "include" && "Freight quoted on order"].filter(Boolean).join(" · ");
 }
 
@@ -98,7 +99,7 @@ function columnsOf(tpl: NoticeTemplate, lines: PriceLine[]): { price: (l: PriceL
       for (const name of [...new Set(lines.flatMap((l) => l.fees.map((f) => f.name)))]) cols.push({ key: `fee:${name}`, label: name, value: (l) => l.fees.find((f) => f.name === name)?.value ?? 0 });
     } else if (p === "tax" && tpl.taxColumns === "each" && !waiting) {
       for (const name of [...new Set(lines.flatMap((l) => l.taxes.map((t) => t.name)))]) cols.push({ key: `tax:${name}`, label: name, value: (l) => l.taxes.find((t) => t.name === name)?.value ?? 0 });
-    } else cols.push({ key: p, label: p === "tax" ? "Tax" : p === "fee" ? "Fee" : p === "adders" ? "Adders" : p === "freight" ? "Freight" : "Margin", value: partValue[p], part: p === "fee" || p === "tax" ? p : undefined, freight: p === "freight" });
+    } else cols.push({ key: p, label: p === "tax" ? "Tax" : p === "fee" ? "Fee" : p === "adders" ? "Adders" : p === "freight" ? "Freight" : "Margin", value: partValue[p], part: p === "fee" || p === "tax" || p === "freight" ? p : undefined, freight: p === "freight" });
   }
   return { price, total, cols };
 }

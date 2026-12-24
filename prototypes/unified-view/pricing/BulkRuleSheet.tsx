@@ -179,7 +179,7 @@ function WhatChanged({
   };
   const text = (c: ChangeRow) => {
     if (c.action === "add" || c.action === "remove" || c.action === "replace") return c.entityIds.map(withValue).join(", ");
-    if (c.setting === "rateType" || c.setting === "market") return changeValue(c, ents);
+    if (c.setting === "rateType" || c.setting === "market" || c.setting === "freight") return changeValue(c, ents);
     if (c.action === "set") return money(Number(c.amount));
     return changeValue(c, ents);
   };
@@ -1730,10 +1730,14 @@ function ChangeSection({ source, changes, onChange, entities }: { source: Source
                       const keys = labels.map(byLabel);
                       if (!keys.length) return setRow(i, blankChange());
                       const rest = [...others];
-                      const made: ChangeRow[] = keys.map((k) => {
-                        const keep = k === c.setting ? c : { ...blankChange(), setting: k, action: free(k, rest)[0] ?? "add" };
-                        rest.push(keep);
-                        return keep;
+                      /* FREIGHT LAST — beside another setting it can only pass
+                         through; one left with no action is not added. */
+                      const made = [...keys].sort((x, y) => Number(x === "freight") - Number(y === "freight")).flatMap((k): ChangeRow[] => {
+                        const can = free(k, rest);
+                        if (!can.length) return [];
+                        const row = k === c.setting && can.includes(c.action) ? c : { ...blankChange(), setting: k, action: can[0] };
+                        rest.push(row);
+                        return [row];
                       });
                       onChange([...changes.slice(0, i), ...made, ...changes.slice(i + 1)]);
                     }}
@@ -1754,12 +1758,12 @@ function ChangeSection({ source, changes, onChange, entities }: { source: Source
                   />
                 </td>
                 <td className="relative p-0">
-                  {kind === "rateType" ? (
+                  {kind === "rateType" && c.action !== "passThrough" ? (
                     /* ONE VALUE — a price has one rate type. */
                     <TableCellSelect
                       value={nameOf(c.entityIds[0] ?? "")}
                       options={choices.map((e) => e.name)}
-                      placeholder={c.setting === "market" ? "Select market" : "Select rate type"}
+                      placeholder={c.setting === "market" ? "Select market" : c.setting === "freight" ? "Select freight" : "Select rate type"}
                       aria-label={`Value, change ${i + 1}`}
                       onChange={(name) => setRow(i, { entityIds: [idOf(name)] })}
                     />
@@ -1858,7 +1862,7 @@ function Settings({ changes, ents }: { changes: ChangeRow[]; ents: EntityMap }) 
                 ) : (
                   <div className="flex items-baseline justify-between gap-3 text-sm">
                     <span className="min-w-0 truncate text-foreground">
-                      {c.setting === "freight"
+                      {c.setting === "freight" && c.action !== "passThrough"
                         ? c.entityIds[0] === NO_FREIGHT ? "No freight" : (freightById(c.entityIds[0])?.name ?? "—")
                         : c.setting === "rateType" || c.setting === "market" || c.action === "passThrough"
                         ? changeValue(c, ents) || "—"
@@ -2795,6 +2799,8 @@ function Breakdown({ row, ents, lines, priceAfter }: { row: ConfigRow; ents: Ent
     ["Fees", !row.configured ? "—" : passes(row, "fee") ? passText(row.passThrough!.fee) : money(readSetting(row, "fee", ents).value)],
     ["Taxes", !row.configured ? "—" : passes(row, "tax") ? passText(row.passThrough!.tax) : money(readSetting(row, "tax", ents).value)],
     ["Adders", row.configured ? money(readSetting(row, "adder", ents).value) : "—"],
+    /* FREIGHT ONLY WHEN THE RULE TOUCHES IT — it is outside the total. */
+    ...lines.filter((l) => l.label === settingLabel("freight")).map((l): [string, string] => [l.label, l.before]),
   ];
   const after = new Map(lines.map((l) => [l.label, l.after]));
   const total: [string, string, string] = ["Total", row.configured ? money(priceOf(row, ents)) : "—", priceAfter == null ? "—" : money(priceAfter)];

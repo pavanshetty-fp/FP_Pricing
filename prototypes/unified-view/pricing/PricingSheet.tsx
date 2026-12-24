@@ -241,7 +241,7 @@ function PricingSheetBody({
   const onVendor = draft.rateType[0] === VENDOR_RATE_ID;
   /** What the record's vendor rows were when the sheet opened. */
   const vendorBefore = React.useRef(found.configured ? found.record?.vendorMargins : undefined);
-  /* PASS-THROUGH (3PL, any rate type) — the vendor's fees or taxes, marked up,
+  /* PASS-THROUGH (3PL, any rate type) — the vendor's fees, taxes or freight, marked up,
      in place of the ones that apply here. */
   const [pass, setPass] = React.useState<PassThrough>(() =>
     found.configured ? (found.record?.passThrough ?? NO_PASS) : (PASS_DRAFTS.get(keyOf(target)) ?? NO_PASS)
@@ -431,20 +431,34 @@ function PricingSheetBody({
      replaces them sits on their section. */
   const feeLines = useFeeLines(configured || tpl ? feeTarget : null);
   const passed = (k: PassKind) => !!tpl && pass[k].on;
+  const freightSection = (bare?: boolean) => {
+    const ids = isRow && live ? [live.shiptoId] : [...places.values()].filter((p) => p.customerId === (target as { customerId: string }).customerId).map((p) => p.shiptoId);
+    const here = isRow && live ? placeOfRow(places, live, ents) : undefined;
+    return (
+      <FreightSection
+        bare={bare}
+        places={isRow && live ? new Map(here ? [[live.shiptoId, here]] : []) : places}
+        shiptoIds={ids}
+        who={isRow && live ? shiptoOf(live.shiptoId).name : customerOf((target as { customerId: string }).customerId).name}
+      />
+    );
+  };
   /* THE SUMMARY PRICES A LOAD (Yash, 2026-12-24) — 1,000 gal, as a price
      notice does: fees per delivery and by quantity are spread over it, after
      Multiple fees on one order, and a ship-to's freight is for it. */
   const load: Basis = { gallons: ASSUMED_GALLONS, terminal: "" };
   const freightOnLoad = live?.configured ? loadCosts(live, ents, load, NOW) : null;
+  /* PASSED THROUGH, the freight here is not charged. */
+  const freightPerGal = passed("freight") ? 0 : (freightOnLoad?.freight ?? 0);
   const feesOnLoad = loadFees(feeLines.filter((l) => !l.removed).map((l) => l.fee), load.gallons, live ? loadMiles(live, ents, load) : null, NOW, multiTarget ? multi : undefined);
   const feePerGal = feesOnLoad.reduce((t, x) => t + x.value, 0);
   const part = (s: Setting) => ((s === "fee" || s === "tax") && passed(s) ? 0 : s === "fee" ? feePerGal : readSetting(now, s, ents).value);
   /* No rate type, no base price. */
   const base = byContract ? byContract.price : isRow && now.rateType && !onVendor ? sample.base : null;
-  const effective = (base ?? 0) + part("margin") + part("fee") + part("tax") + part("adder") + (freightOnLoad?.freight ?? 0) - now.discount;
+  const effective = (base ?? 0) + part("margin") + part("fee") + part("tax") + part("adder") + freightPerGal - now.discount;
   /* VENDOR PRICING — the vendor's base, and a margin per vendor: a range. */
   const vRange = marginRange({ margin: draft.margin[0] ?? "", vendorMargins: vendorRows });
-  const vRest = part("fee") + part("tax") + part("adder") + (freightOnLoad?.freight ?? 0) - now.discount;
+  const vRest = part("fee") + part("tax") + part("adder") + freightPerGal - now.discount;
 
   /* A DEACTIVATED TAX IS NOT OFFERED (Yash, 2026-12-05) — Pricing setup › Tax. */
   /* A tenant's own tax is offered in that tenant only. */
@@ -895,14 +909,12 @@ function PricingSheetBody({
           )}
           {/* FREIGHT ON THE FORM (z97h2mpt6j) — what reaches this ship-to, or
               the customer's ship-tos, and how; added and removed here. */}
-          {isRow && live ? (
-            <FreightSection places={new Map(placeOfRow(places, live, ents) ? [[live.shiptoId, placeOfRow(places, live, ents)!]] : [])} shiptoIds={[live.shiptoId]} who={shiptoOf(live.shiptoId).name} />
+          {tpl ? (
+            <PassThroughSection kind="freight" title="Freight" value={pass} onChange={setPass}>
+              {freightSection(true)}
+            </PassThroughSection>
           ) : (
-            <FreightSection
-              places={places}
-              shiptoIds={[...places.values()].filter((p) => p.customerId === (target as { customerId: string }).customerId).map((p) => p.shiptoId)}
-              who={customerOf((target as { customerId: string }).customerId).name}
-            />
+            freightSection()
           )}
           {/* ADDERS AFTER THE MARGINS AND FEES — wherever those come from. */}
           {LISTS.filter((l) => l.setting === "adder").map(listSection)}
@@ -946,7 +958,8 @@ function PricingSheetBody({
                 value={passed("fee") ? passText(pass.fee) : perGal(part("fee"))}
                 breakdown={passed("fee") ? undefined : feesOnLoad.map((x) => ({ label: `${x.fee.name}${x.cut ? ` · ${x.cut.kind === "dropped" ? "Dropped" : "Reduced"}` : ""}`, value: perGal(x.value) }))}
               />
-              {freightOnLoad && (base !== null || onVendor) && <RailRow variant="line" label="Freight ($/gal)" value={freightOnLoad.quoted ? "Quoted on order" : perGal(freightOnLoad.freight)} />}
+              {passed("freight") && <RailRow variant="line" label="Freight" value={passText(pass.freight)} />}
+              {!passed("freight") && freightOnLoad && (base !== null || onVendor) && <RailRow variant="line" label="Freight ($/gal)" value={freightOnLoad.quoted ? "Quoted on order" : perGal(freightOnLoad.freight)} />}
               <RailRow variant="line" label="Adders ($/gal)" value={perGal(part("adder"))} />
               {now.discount > 0 && <RailRow variant="line" label="Discount ($/gal)" value={`−${perGal(now.discount)}`} />}
               {base !== null && <RailRow variant="total" label="Effective price ($/gal)" value={onVendor ? rangeText(base + vRange.min + vRest, base + vRange.max + vRest) : perGal(effective)} />}

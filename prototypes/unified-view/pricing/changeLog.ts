@@ -171,7 +171,7 @@ export interface ConfigRow {
   /** Vendor pricing only: margins for named vendors. `margin` is the
    *  default every other vendor gets. */
   vendorMargins?: VendorMarginRow[];
-  /** PASS-THROUGH (3PL, any rate type) — the vendor's fees or taxes billed on
+  /** PASS-THROUGH (3PL, any rate type) — the vendor's fees, taxes or freight billed on
    *  with a % markup, in place of the ones that apply here. */
   passThrough?: PassThrough;
   /** MULTIPLE FEES ON ONE ORDER (first party) — absent is off. */
@@ -187,9 +187,10 @@ export interface PassMarkup {
 export interface PassThrough {
   fee: PassMarkup;
   tax: PassMarkup;
+  freight: PassMarkup;
 }
 export type PassKind = keyof PassThrough;
-/** Whether this record bills the vendor's fees (or taxes) instead of ours. */
+/** Whether this record bills the vendor's fees (taxes, freight) instead of ours. */
 export const passes = (r: Pick<ConfigRow, "channel" | "passThrough">, kind: PassKind) => r.channel === "3pl" && !!r.passThrough?.[kind].on;
 
 export interface VendorMarginRow {

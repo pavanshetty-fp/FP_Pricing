@@ -5,18 +5,18 @@ import { Switch } from "@/components/ui/switch";
 import type { PassKind, PassMarkup, PassThrough } from "./changeLog";
 
 /*
-  PASS-THROUGH (Yash, 2026-12-22). On ANY 3PL record, whatever its rate type,
-  the vendor's own fees, its taxes, or both are billed on to the customer with
-  one % markup each. Two switches, off by default, each in the section it
-  replaces: on, the fees (or taxes) that apply here are not shown and not
-  charged; off, they come back as they were. 0% bills the vendor's figure as
+  PASS-THROUGH (Yash, 2026-12-22; freight 2026-12-24). On ANY 3PL record,
+  whatever its rate type, the vendor's own fees, taxes and freight are billed on
+  to the customer with one % markup each. Three switches, off by default, each
+  in the section it replaces: on, the fees (taxes, freight) that apply here are
+  not shown and not charged; off, they come back as they were. 0% bills the vendor's figure as
   it is. Percent only in phase 1 — no $ markup.
 */
 
-const KINDS: PassKind[] = ["fee", "tax"];
+const KINDS: PassKind[] = ["fee", "tax", "freight"];
 const OFF: PassMarkup = { on: false, value: "" };
-export const NO_PASS: PassThrough = { fee: OFF, tax: OFF };
-/** The filter value a passed-through fee or tax goes by. */
+export const NO_PASS: PassThrough = { fee: OFF, tax: OFF, freight: OFF };
+/** The filter value a passed-through fee, tax or freight goes by. */
 export const PASS_LABEL = "Pass-through";
 
 /** "Vendor + 10%", or "Vendor provided" with no markup. */
@@ -31,7 +31,7 @@ export function passNote(now: PassThrough | undefined, before: PassThrough | und
   const was = before ?? NO_PASS;
   const say = (m: PassMarkup) => (m.on ? passText(m) : "Off");
   if (KINDS.every((k) => say(p[k]) === say(was[k]))) return null;
-  return `Pass-through · Fee: ${say(p.fee)} · Tax: ${say(p.tax)}`;
+  return `Pass-through · Fee: ${say(p.fee)} · Tax: ${say(p.tax)} · Freight: ${say(p.freight)}`;
 }
 
 /** Digits and one decimal point. */
@@ -65,6 +65,11 @@ const EXAMPLE: Record<PassKind, { copy: string; head: string; lines: [string, nu
       ["Tax 2", 10],
     ],
   },
+  freight: {
+    copy: "Bills the vendor's freight plus your markup, instead of the freight here.",
+    head: "Freight",
+    lines: [["Freight", 120]],
+  },
 };
 const usd = (n: number) => `$${n.toFixed(2)}`;
 
@@ -91,11 +96,13 @@ export function PassNote({ kind }: { kind: PassKind }) {
                 <td className="py-1 text-right">{usd(n * 1.1)}</td>
               </tr>
             ))}
-            <tr className="border-t border-border font-medium text-foreground">
-              <td className="py-1">Total</td>
-              <td className="py-1 text-right">{usd(total)}</td>
-              <td className="py-1 text-right">{usd(total * 1.1)}</td>
-            </tr>
+            {lines.length > 1 && (
+              <tr className="border-t border-border font-medium text-foreground">
+                <td className="py-1">Total</td>
+                <td className="py-1 text-right">{usd(total)}</td>
+                <td className="py-1 text-right">{usd(total * 1.1)}</td>
+              </tr>
+            )}
           </tbody>
         </table>
       </div>
@@ -110,7 +117,7 @@ function MarkupInput({ kind, value, onChange, className }: PassProps & { classNa
         inputMode="decimal"
         value={value[kind].value}
         placeholder="0"
-        aria-label={`Markup on vendor ${kind === "fee" ? "fees" : "taxes"} (%)`}
+        aria-label={`Markup on vendor ${kind === "fee" ? "fees" : kind === "tax" ? "taxes" : "freight"} (%)`}
         onChange={(e) => onChange({ ...value, [kind]: { ...value[kind], value: cleanPercent(e.target.value) } })}
       />
       <InputGroupAddon align="inline-end">
@@ -129,7 +136,7 @@ type SectionProps = PassProps & {
   children: React.ReactNode;
 };
 
-/** A 3PL record's Fee or Tax section. */
+/** A 3PL record's Fee, Tax or Freight section. */
 export function PassThroughSection({ kind, title, action, value, onChange, children }: SectionProps) {
   const { on } = value[kind];
   const pass = { kind, value, onChange };

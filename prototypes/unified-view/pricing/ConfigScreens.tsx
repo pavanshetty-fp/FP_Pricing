@@ -347,6 +347,7 @@ export function ShiptoPricingScreen() {
         case "hub":
           return [hubOfShipto(r.shiptoId)];
         case "freight":
+          if (!dash && passes(r, "freight")) return [passText(r.passThrough!.freight)];
           return freightCellText(placeOfRow(places, r, ents));
         default:
           return [""];
@@ -379,7 +380,7 @@ export function ShiptoPricingScreen() {
     fee: (r) => r.configured && passes(r, "fee") ? [PASS_LABEL] : rowFees(feeRow(r)).filter((x) => x.state === "applied").map((x) => x.fee.name),
     tax: (r) => r.configured && passes(r, "tax") ? [PASS_LABEL] : readSetting(r, "tax", ents).ids.map((id) => ents.get(id)?.name ?? ""),
     hub: (r) => [hubOfShipto(r.shiptoId)],
-    freight: (r) => [freightCellText(placeOfRow(places, r, ents))[0]],
+    freight: (r) => r.configured && passes(r, "freight") ? [PASS_LABEL] : [freightCellText(placeOfRow(places, r, ents))[0]],
     state: (r) => [facts.get(r.id)!.state],
     county: (r) => [facts.get(r.id)!.county],
     applied: (r) => [appliedOf(r)],
@@ -400,8 +401,9 @@ export function ShiptoPricingScreen() {
   const renderCell = (r: ConfigRow, key: SKey) => {
     const l = lines(r, key);
     /* PASSED THROUGH (Yash, 2026-12-22) — the vendor's figure and the markup;
-       no fees or taxes of ours to open. */
-    if ((key === "fee" || key === "tax") && r.configured && passes(r, key)) return <span className="block truncate">{l[0]}</span>;
+       no fees, taxes or freight
+       of ours to open. */
+    if ((key === "fee" || key === "tax" || key === "freight") && r.configured && passes(r, key)) return <span className="block truncate">{l[0]}</span>;
     if (key === "fee" && r.configured) {
       const c = feeOf(r);
       return <FeeCellButton perGal={c.perGal} count={c.count} groups={c.groups} label={`${productOf(r.productId).name} at ${shiptoOf(r.shiptoId).name}`} onOpen={() => setFeeTarget({ kind: "row", rowId: fpIdOf(r.id) })} />;
@@ -668,6 +670,7 @@ export function CustomerPricingScreen() {
         case "status":
           return [statusOf(c)];
         case "freight": {
+          if (r && passes(r, "freight")) return [passText(r.passThrough!.freight)];
           const n = custFreight(c.customerId).length;
           return [n ? plural(n, "freight") : "None"];
         }
@@ -723,7 +726,7 @@ export function CustomerPricingScreen() {
     const l = lines(c, key);
     if (key === "channel") return <Pill>{l[0]}</Pill>;
     if (key === "margin" && l.length > 1 && c.record) return <VendorMarginCell row={c.record} title={l[0]} count={l[1]} />;
-    if ((key === "fee" || key === "tax") && c.record && passes(c.record, key)) return <span className="block truncate">{l[0]}</span>;
+    if ((key === "fee" || key === "tax" || key === "freight") && c.record && passes(c.record, key)) return <span className="block truncate">{l[0]}</span>;
     if (key === "fee" && c.record) {
       const x = custFees(c.customerId);
       return <FeeCellButton perGal={x.perGal} count={x.count} groups={x.groups} label={customerOf(c.customerId).name} onOpen={() => setFeeTarget({ kind: "customer", customerId: c.customerId })} />;

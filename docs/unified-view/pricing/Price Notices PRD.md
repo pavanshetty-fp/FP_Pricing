@@ -236,7 +236,7 @@ Disclaimers close the email.
 | Case | The email says |
 |---|---|
 | Freight has no rate for that load | "Quoted on order". The amount is not in Your price (Q2). |
-| 3PL fees or taxes passed through | "Billed on order". The amount is not in Your price. |
+| 3PL fees, taxes or freight passed through | "Billed on order". The amount is not in Your price. |
 
 ### 5.9 Holds
 
@@ -323,7 +323,8 @@ The UI must follow the FP design system (FP-DS-2026) and reuse its layouts and c
 | Base price not updated today | The latest base price is from an earlier day |
 | Vendor pricing, no base price | The price comes from the vendor at order time |
 
-12. An email with no lines left is not sent.
+12. An email with no lines left is not sent. A customer whose lines are all on Vendor pricing gets no email. *(Decided: Yash and Akshay, 2026-12-24.)*
+    - **Pass-through on any other rate type is still sent.** The base price is known, so the line goes out and the passed-through fees, tax or freight say "Billed on order". *(Decided: Yash, 2026-12-24.)*
 13. A line skipped at one send is checked again at the next one. It doesn't go out by itself in between (Q8).
 
 **Sending**

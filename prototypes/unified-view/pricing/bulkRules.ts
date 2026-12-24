@@ -78,9 +78,16 @@ export function syncSource<D extends RuleDef>(d: D): D {
     ...d,
     source: next,
     /* PASS-THROUGH IS 3PL ONLY — a first-party rule's row starts over. */
-    changes: next === "3pl" ? d.changes : d.changes.map((c) => (c.action === "passThrough" ? { ...blankChange(), setting: c.setting, action: "add" as const } : c)),
+    changes: next === "3pl" ? d.changes : dropPass(d.changes),
     groups: d.groups?.map((g) => g.map((c) => (c.field === "source" ? { ...c, values: [label(next)] } : c))),
   };
+}
+/** Freight's other action, Assign standard, stands alone — so beside other
+ *  changes its row goes rather than starting over. */
+function dropPass(changes: ChangeRow[]): ChangeRow[] {
+  return changes
+    .filter((c) => !(c.action === "passThrough" && c.setting === "freight" && changes.length > 1))
+    .map((c) => (c.action === "passThrough" ? { ...blankChange(), setting: c.setting, action: c.setting === "freight" ? ("set" as const) : ("add" as const) } : c));
 }
 /** A record's pricing source — its channel. */
 export const sourceOf = (r: ConfigRow): Source => (r.channel === "3pl" ? "3pl" : "first");
@@ -138,14 +145,14 @@ export const SETTINGS: { key: ChangeSetting; label: string; actions: ChangeActio
   { key: "adder", label: "Adders", actions: ["add", "replace", "remove"] },
   /* ASSIGN STANDARD FREIGHT (z97h2mq5fu) — the ship-to pin, in bulk; a
      standard freight or No freight. Contract freight is not offered. */
-  { key: "freight", label: "Standard freight", actions: ["set"] },
+  { key: "freight", label: "Freight", actions: ["set"] },
 ];
 export const settingLabel = (s: ChangeSetting) => SETTINGS.find((x) => x.key === s)!.label;
 
 export function actionLabel(s: ChangeSetting, a: ChangeAction) {
   switch (a) {
     case "set":
-      return s === "rateType" || s === "market" ? "Set to" : s === "freight" ? "Assign" : "Set to ($/gal)";
+      return s === "rateType" || s === "market" ? "Set to" : s === "freight" ? "Assign standard" : "Set to ($/gal)";
     case "adjustAmount":
       return "Adjust by ($/gal)";
     case "adjustPercent":
@@ -164,14 +171,18 @@ export function actionLabel(s: ChangeSetting, a: ChangeAction) {
 /** THE ACTIONS A CHANGE MAY TAKE beside the other rows (Yash, 2026-11-18): a
  *  value — rate type, base price, margin — is changed once; a list — fees,
  *  taxes, adders — takes Add and Remove together, one row each, but Set or
- *  Replace says it all and stands alone. A 3PL rule can pass the vendor's fees
- *  or taxes through with a markup (Yash, 2026-12-22), which stands alone too. */
+ *  Replace says it all and stands alone. A 3PL rule can pass the vendor's
+ *  fees, taxes (Yash, 2026-12-22) or freight (2026-12-24) through with a
+ *  markup, which stands alone for its setting too. */
+export const assignsFreight = (c: ChangeRow) => c.setting === "freight" && c.action === "set";
 export function actionsFor(s: ChangeSetting, others: ChangeRow[], source: Source = "first"): ChangeAction[] {
   const own = SETTINGS.find((x) => x.key === s)!.actions;
-  const all: ChangeAction[] = source === "3pl" && (s === "fee" || s === "tax") ? [...own, "passThrough"] : own;
-  /* FREIGHT STANDS ALONE — it is the ship-to's, written at the ship-to;
-     a price change is written where the price lives. */
-  if (others.some((o) => o.setting && (o.setting === "freight") !== (s === "freight"))) return [];
+  const all: ChangeAction[] = source === "3pl" && (s === "fee" || s === "tax" || s === "freight") ? [...own, "passThrough"] : own;
+  /* ASSIGNING FREIGHT STANDS ALONE — it is the ship-to's, written at the
+     ship-to; a price change is written where the price lives. Passing it
+     through is the price's, and sits beside the other changes. */
+  if (others.some(assignsFreight)) return [];
+  if (s === "freight" && others.some((o) => o.setting)) return others.some((o) => o.setting === s) ? [] : all.filter((a) => a !== "set");
   const mine = others.filter((o) => o.setting === s);
   if (!mine.length) return all;
   if (s === "rateType" || s === "market" || s === "base" || s === "margin" || s === "freight") return [];
@@ -576,7 +587,7 @@ export function rowFreight(r: ConfigRow, ents: EntityMap): { text: string; sourc
 const freightName = (id: string) => (id === NO_FREIGHT ? "No freight" : (freightById(id)?.name ?? id));
 /** Run a rule's freight change — the same pin the ship-to's own page writes. */
 function writeFreight(def: RuleDef, rows: ConfigRow[]) {
-  const c = def.changes.find((x) => changeReady(x) && x.setting === "freight");
+  const c = def.changes.find((x) => changeReady(x) && assignsFreight(x));
   if (!c || !rows.length) return;
   const id = c.entityIds[0];
   assignFreight(uniq(rows.map((r) => r.shiptoId)), id === NO_FREIGHT ? null : id);
@@ -584,7 +595,7 @@ function writeFreight(def: RuleDef, rows: ConfigRow[]) {
 
 function applyChange(r: ConfigRow, c: ChangeRow): ConfigRow {
   const s = c.setting;
-  if (!s || s === "freight") return r;
+  if (!s || assignsFreight(c)) return r;
   if (s === "rateType") return { ...r, rateType: c.entityIds[0] };
   if (s === "market") return { ...r, market: c.entityIds[0] === NEAREST_ID ? (nearestMarketFor(r.shiptoId) ?? r.market) : c.entityIds[0] };
   if (s === "base") {
@@ -596,6 +607,7 @@ function applyChange(r: ConfigRow, c: ChangeRow): ConfigRow {
   if (s === "margin") return { ...r, margin: marginOf(c.action === "set" ? num(c.amount) : marginValue(r.margin) + num(c.amount)) };
   if (s !== "adder" && c.action === "passThrough")
     return r.channel === "3pl" ? { ...r, passThrough: { ...NO_PASS, ...r.passThrough, [s]: { on: true, value: c.amount } } } : r;
+  if (s === "freight") return r;
   /* PASSED THROUGH, a record takes no fees (or taxes) of ours. */
   if (s !== "adder" && passes(r, s)) return r;
   const key = LIST_KEY[s];
@@ -607,7 +619,7 @@ function applyChange(r: ConfigRow, c: ChangeRow): ConfigRow {
 
 /** How one setting reads on a row. */
 export function settingText(s: ChangeSetting, r: ConfigRow, ents: EntityMap): string {
-  if (s === "freight") return rowFreight(r, ents).text;
+  if (s === "freight") return r.configured && passes(r, s) ? passText(r.passThrough![s]) : rowFreight(r, ents).text;
   if (!r.configured) return "Not set";
   switch (s) {
     case "rateType":
@@ -657,7 +669,8 @@ export function previewRow(def: RuleDef, r: ConfigRow, ents: EntityMap, adjusted
   if (!changes.length) return { ...base, outcome: "skipped", reason: "No change set" };
   /* FREIGHT IS THE SHIP-TO'S, not the price's: a contract keeps its lane,
      and a freight-only rule creates no price. */
-  const fc = changes.find((c) => c.setting === "freight");
+  const fc = changes.find(assignsFreight);
+  if (fc && r.configured && passes(r, "freight")) return { ...base, outcome: "unchanged", reason: "Pass-through is on" };
   if (fc && rowFreight(r, ents).contract) return { ...base, outcome: "skipped", reason: "Contract freight" };
   if (fc && changes.length === 1) {
     const after = freightName(fc.entityIds[0]);
@@ -793,7 +806,7 @@ export function previewRule(def: RuleDef, rows: ConfigRow[], ents: EntityMap, ad
       .filter((x) => !groupEmpty(x.g) && levelOf(x.g) === "shipto")
       .flatMap((x) => rows.filter((r) => groupHits(x.g, r, ents, matchOf(def, x.i))).map((r) => r.id))
   );
-  const freight = def.changes.some((c) => changeReady(c) && c.setting === "freight");
+  const freight = def.changes.some((c) => changeReady(c) && assignsFreight(c));
   const list = matched.map((r) => previewRow(def, r, ents, adjusted, freight || atShipto.has(r.id) ? "shipto" : "customer"));
   const updated = list.filter((p) => p.outcome === "updated");
   const willUpdate = new Set(updated.map((p) => p.row.id));
@@ -850,7 +863,7 @@ export function previewRule(def: RuleDef, rows: ConfigRow[], ents: EntityMap, ad
     /* WRITTEN TO CUSTOMER CONFIGURATION ONLY (Yash, 2026-11-20) — every
        record at customer level and no base price (base is per product). The
        screens then read customers, not ship-to × product records. */
-    customerMode: list.length > 0 && list.every((p) => p.level === "customer") && !def.changes.some((c) => changeReady(c) && (c.setting === "base" || c.setting === "freight")),
+    customerMode: list.length > 0 && list.every((p) => p.level === "customer") && !def.changes.some((c) => changeReady(c) && (c.setting === "base" || assignsFreight(c))),
     /* SHIP-TOS THIS RUN GIVES THEIR OWN PRICING — out of the ship-tos it updates. */
     overrides: {
       customer: uniq(updated.filter((p) => p.override === "customer").map((p) => p.row.shiptoId)).length,
@@ -1275,7 +1288,7 @@ export function changeValue(c: ChangeRow, ents: EntityMap) {
   const a = num(c.amount);
   switch (c.action) {
     case "set":
-      return c.setting === "rateType" || c.setting === "market" ? list : money(a);
+      return c.setting === "freight" ? freightName(c.entityIds[0]) : c.setting === "rateType" || c.setting === "market" ? list : money(a);
     case "adjustAmount":
       return `${a >= 0 ? "+" : "−"}${money(Math.abs(a))}`;
     case "adjustPercent":

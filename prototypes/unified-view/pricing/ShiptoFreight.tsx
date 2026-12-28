@@ -13,7 +13,7 @@ import { ShiptoCount } from "./customerShiptoParts";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
-import { contractOn, excludedFor, isNoFreight, matchesFor, rateSpan, ratesText, removeFromContract, setFreightOnShiptos, sourceText, useFreight, type Freight, type Level, type Place } from "./freight";
+import { contractOn, excludedFor, isNoFreight, lanesOn, laneSpan, matchForProduct, matchesFor, rateSpan, ratesText, removeFromContract, removedContracts, setFreightOnShiptos, sourceText, useFreight, type Freight, type Level, type Place } from "./freight";
 import { openFreight } from "./pricingNav";
 import { inTenant, useTenant } from "./tenant";
 
@@ -26,23 +26,28 @@ import { inTenant, useTenant } from "./tenant";
   Contract freight is set on the contract.
 */
 
-export function freightCellText(place: Place | undefined): string[] {
+/** The freight a ship-to's product gets — a contract can cover some categories only. */
+const firstFor = (place: Place, productId: string, store?: ReturnType<typeof useFreight>) => {
+  const all = matchesFor(place, null, store);
+  return all[0] && matchForProduct(all[0], all, productId, place);
+};
+export function freightCellText(place: Place | undefined, productId: string): string[] {
   if (!place) return ["—"];
-  const all = matchesFor(place, null);
-  if (!all.length) return [isNoFreight(place.shiptoId) ? "No freight" : "Not configured"];
-  return [all[0].freight.name, sourceText(all[0].level, place, all[0].freight)];
+  const m = firstFor(place, productId);
+  if (!m) return [isNoFreight(place.shiptoId) ? "No freight" : "Not configured"];
+  return [m.freight.name, sourceText(m.level, place, m.freight, m.lane)];
 }
 
 /** SHIP-TO › FREIGHT, IN THE LIST — what applies first and its source tag
  *  (z97h2mq5fu §3); pressing it opens the pricing form at its Freight
  *  section, where freight is added and removed. */
-export function ShiptoFreightCell({ place, onOpen }: { place: Place | undefined; onOpen: () => void }) {
+export function ShiptoFreightCell({ place, productId, onOpen }: { place: Place | undefined; productId: string; onOpen: () => void }) {
   const store = useFreight();
   if (!place) return <span className="text-muted-foreground">—</span>;
-  const all = matchesFor(place, null, store);
+  const m = firstFor(place, productId, store);
   const none = isNoFreight(place.shiptoId, store);
-  const title = all[0]?.freight.name ?? (none ? "No freight" : "Not configured");
-  const tag = all[0] ? sourceText(all[0].level, place, all[0].freight) : none ? "Added" : null;
+  const title = m?.freight.name ?? (none ? "No freight" : "Not configured");
+  const tag = m ? sourceText(m.level, place, m.freight, m.lane) : none ? "Added" : null;
   return (
     <button
       type="button"
@@ -53,7 +58,7 @@ export function ShiptoFreightCell({ place, onOpen }: { place: Place | undefined;
       aria-label={`Freight: ${title}`}
       className="flex w-full min-w-0 flex-col items-start gap-1 rounded-sm text-left outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
     >
-      <span className={cn("max-w-full truncate text-sm underline decoration-dotted underline-offset-2", all.length ? "text-foreground" : "text-muted-foreground")}>{title}</span>
+      <span className={cn("max-w-full truncate text-sm underline decoration-dotted underline-offset-2", m ? "text-foreground" : "text-muted-foreground")}>{title}</span>
       {tag && <Badge variant="secondary" className="max-w-full truncate">{tag}</Badge>}
     </button>
   );
@@ -94,16 +99,30 @@ export function FreightSection({ places, shiptoIds, who, bare }: { places: Map<s
   const by = new Map<string, Line>();
   for (const p of ps) {
     const name = shiptoOf(p.shiptoId)?.name ?? p.shiptoId;
-    matchesFor(p, null, store).forEach((m, i) => {
+    const all = matchesFor(p, null, store);
+    /* A CONTRACT FOR SOME CATEGORIES LEAVES THE REST TO STANDARD (z97h2mqc5z) — both are applied. */
+    const partly = all[0]?.level === "contract" && all.every((m) => (m.lanes ?? []).every((x) => x.categories.length));
+    const next = partly ? all.find((m) => m.level !== "contract") : undefined;
+    all.forEach((m, i) => {
+      const applied = i === 0 || m === next;
       const src = sourceText(m.level, p, m.freight);
       const l = by.get(m.freight.id) ?? { freight: m.freight, level: m.level, tag: src, shiptos: [], first: false };
-      l.shiptos.push({ id: p.shiptoId, name, source: src, first: i === 0 });
-      if (i === 0) l.first = true;
+      l.shiptos.push({ id: p.shiptoId, name, source: src, first: applied });
+      if (applied) l.first = true;
       by.set(m.freight.id, l);
     });
   }
-  if (one) for (const f of excludedFor(shiptoIds[0], store)) by.set(f.id, { freight: f, tag: "Excluded", shiptos: [], excluded: true, first: false });
-  const lines = [...by.values()].sort((a, b) => Number(b.first) - Number(a.first) || Number(!!a.excluded) - Number(!!b.excluded) || b.shiptos.length - a.shiptos.length);
+  if (one) for (const f of excludedFor(shiptoIds[0], store)) if (f.kind === "standard") by.set(f.id, { freight: f, tag: "Excluded", shiptos: [], excluded: true, first: false });
+  /* A REMOVED CONTRACT STAYS, LAST (Yash, 2026-12-28) — it still covers the
+     ship-to and says how, but is not applied; Include puts it back. */
+  for (const p of ps)
+    for (const f of removedContracts(p, store)) {
+      const src = sourceText("contract", p, f);
+      const l = by.get(`${f.id}:removed`) ?? { freight: f, tag: src, shiptos: [], excluded: true, first: false };
+      l.shiptos.push({ id: p.shiptoId, name: shiptoOf(p.shiptoId)?.name ?? p.shiptoId, source: src, first: false });
+      by.set(`${f.id}:removed`, l);
+    }
+  const lines = [...by.values()].sort((a, b) => Number(b.first) - Number(a.first) || Number(!!a.excluded) - Number(!!b.excluded) || Number(!!a.excluded && a.freight.kind === "contract") - Number(!!b.excluded && b.freight.kind === "contract") || b.shiptos.length - a.shiptos.length);
   const none = ps.length > 0 && ps.every((p) => isNoFreight(p.shiptoId, store));
   const addable = store.freights.filter((f) => f.kind === "standard" && f.active && !f.carrierOn && !by.has(f.id) && inTenant(f.tenant, tenant));
   /* THE ROW JUST ADDED TAKES FOCUS (its actions). */
@@ -207,7 +226,7 @@ export function FreightSection({ places, shiptoIds, who, bare }: { places: Map<s
             const contract = l.level === "contract";
             const pinned = l.level === "pinned";
             return (
-              <tr key={l.freight.id} className="h-12 border-b border-border last:border-b-0">
+              <tr key={`${l.freight.id}${l.excluded ? ":out" : ""}`} className="h-12 border-b border-border last:border-b-0">
                 <td className="px-3 py-2">
                   <span className="flex min-w-0 items-center gap-2">
                     <span className={cn("truncate", l.excluded ? "text-muted-foreground" : "text-foreground")}>{l.freight.name}</span>
@@ -216,11 +235,16 @@ export function FreightSection({ places, shiptoIds, who, bare }: { places: Map<s
                         Applied
                       </Pill>
                     )}
+                    {l.excluded && l.freight.kind === "contract" && <Pill className="shrink-0">Removed</Pill>}
                   </span>
                 </td>
                 <td className="px-3 py-2 tabular-nums">
                   <span className="flex min-w-0 flex-col items-start">
-                    <span className="max-w-full truncate">{rateSpan(l.freight)}</span>
+                    {/* A contract's own rate here — of the rows that cover this ship-to. */}
+                    <span className="max-w-full truncate">{one && ps[0] && l.freight.kind === "contract" ? laneSpan(l.freight, lanesOn(l.freight, ps[0])) : rateSpan(l.freight)}</span>
+                    {one && ps[0] && l.freight.kind === "contract" && !lanesOn(l.freight, ps[0]).some((x) => !x.categories.length) && (
+                      <span className="max-w-full truncate text-xs text-muted-foreground">{[...new Set(lanesOn(l.freight, ps[0]).flatMap((x) => x.categories.map((c) => categoryOf(c)?.name ?? c)))].join(", ")}</span>
+                    )}
                     {l.freight.kind === "standard" && l.freight.rateMode !== "one" && (
                       <span className="text-xs">
                         <RatesCount f={l.freight} />
@@ -271,7 +295,7 @@ export function FreightSection({ places, shiptoIds, who, bare }: { places: Map<s
                       )}
                       <DropdownMenuItem onSelect={() => openFreight(l.freight.id, l.freight.kind)}>
                         <ExternalLink />
-                        {contract ? "Open contract" : "Edit freight"}
+                        {l.freight.kind === "contract" ? "Open contract" : "Edit freight"}
                       </DropdownMenuItem>
                     </DropdownMenuContent>
                   </DropdownMenu>
@@ -306,7 +330,7 @@ export function FreightSection({ places, shiptoIds, who, bare }: { places: Map<s
               onClick={() => {
                 if (!blocked) return;
                 onContract.forEach((x) => removeFromContract(x.c.freight.id, x.p.shiptoId));
-                act(blocked, by.has(blocked.id) ? "apply" : "pin", `Removed from contract · ${blocked.name} applied`);
+                act(blocked, by.has(blocked.id) ? "apply" : "pin", `Contract removed · ${blocked.name} applied`);
                 setBlocked(null);
               }}
             >
@@ -315,13 +339,13 @@ export function FreightSection({ places, shiptoIds, who, bare }: { places: Map<s
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
-      {/* REMOVING THE CONTRACT ROW — takes the ship-to off the contract's lane. */}
+      {/* REMOVING THE CONTRACT ROW — it stays on the ship-to, last and marked Removed. */}
       <AlertDialog open={!!dropping} onOpenChange={(v) => !v && setDropping(null)}>
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>Remove contract freight?</AlertDialogTitle>
             <AlertDialogDescription>
-              {one ? "This ship-to" : "These ship-tos"} will be removed from the {dropping?.name.replace(/ contract$/i, "")} contract. Standard freight applies instead.
+              The {dropping?.name.replace(/ contract$/i, "")} contract stops applying on {one ? "this ship-to" : "these ship-tos"}. Standard freight applies instead.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
@@ -331,11 +355,11 @@ export function FreightSection({ places, shiptoIds, who, bare }: { places: Map<s
               onClick={() => {
                 if (!dropping) return;
                 dropContract(dropping);
-                toast.success(`Removed from ${dropping.name}`);
+                toast.success(`${dropping.name} removed`);
                 setDropping(null);
               }}
             >
-              Remove from contract
+              Remove contract
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>

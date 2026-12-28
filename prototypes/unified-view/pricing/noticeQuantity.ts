@@ -2,7 +2,7 @@ import type { ConfigRow, EntityMap } from "./changeLog";
 import { placeOfConfig } from "./bulkRules";
 import { marketPoint } from "./changeLogStore";
 import { amountOn, feesOnRow, isCharged, perGallon, ruleHolds, type Fee, type OrderFacts } from "./fees";
-import { matchesFor, originByName, rateFor, shortfallFor, type Match } from "./freight";
+import { matchForProduct, matchesFor, originByName, rateFor, shortfallFor, type Match } from "./freight";
 import { settleFees, type FeeCut, type MultiFee } from "./multiFee";
 import { cityOfMarket, roadMiles, townPoint, type Point } from "./nearestMarket";
 import { productOf, shiptoOf } from "./seed";
@@ -102,7 +102,8 @@ const onLoad = (f: Fee, miles: number | null, facts: OrderFacts) => loadDecides(
  *  freight's own start, else from its market; null when neither has a place. */
 function freightOf(r: ConfigRow, ents: EntityMap) {
   const place = placeOfConfig(r, ents);
-  const m = matchesFor(place, null)[0] as Match | undefined;
+  const all = matchesFor(place, null);
+  const m = all[0] ? matchForProduct(all[0], all, r.productId, place) : undefined;
   const from = pointOf(ownStart(m, place.hub)) ?? marketPoint(r.market);
   const to = townPoint(shiptoOf(r.shiptoId).address);
   return { hub: place.hub, m, miles: from && to ? roadMiles(from, to) : null };

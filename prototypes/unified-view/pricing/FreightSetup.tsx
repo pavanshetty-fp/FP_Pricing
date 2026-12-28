@@ -35,7 +35,8 @@ import { TableCellInput, TableCellMultiSelect, TableCellSelect, TableRequiredLab
 import { HangingAdd } from "../HangingAdd";
 import { HangingPick, addPicked } from "./HangingPick";
 import { TwoLineCell, type ListColumn } from "../ListTable";
-import type { ListFacet } from "../ListFilters";
+import { ScrollX } from "@/components/ui/scroll-x";
+import { ListFilters, type ListFacet } from "../ListFilters";
 import { RecordSheet, useDraftSaveState, DraftStatusChip } from "../RecordSheet";
 import { ActivityCard, RailCard, RailRow, SheetRail, SummaryCard, type TimelineEntry } from "../SheetCards";
 import { StandardList } from "../StandardList";
@@ -69,6 +70,16 @@ import {
   applyText,
   bandTotal,
   blankFreight,
+  blankLane,
+  countyName,
+  DEST_LABEL,
+  laneBands,
+  laneOverlap,
+  ALL_AREAS,
+  laneLevel,
+  laneSpan,
+  lanesOn,
+  spanText,
   RATES_BY,
   ratesText,
   createFreight,
@@ -88,7 +99,9 @@ import {
   updateOrigin,
   useFreight,
   type Band,
+  type DestType,
   type FeeType,
+  type FuelType,
   type Freight,
   type FreightKind,
   type FreightStart,
@@ -230,9 +243,9 @@ function CustomerFreightList({ onOpen }: { onOpen: (f: Freight) => void }) {
             freight: f,
             customer: f.customer,
             origin: l.origin || "—",
-            shiptos: l.shiptos.length || SHIPTOS.filter((s) => s.customerId === f.customer).length,
+            shiptos: l.destType === "geo" ? [...places.values()].filter((p) => p.customerId === f.customer && laneLevel(l, p)).length : l.shiptos.length || SHIPTOS.filter((s) => s.customerId === f.customer).length,
             carrier: "—",
-            rate: laneRateText(l),
+            rate: laneSpan(f, [l]),
           }),
         );
         continue;
@@ -318,14 +331,8 @@ function CustomerFreightList({ onOpen }: { onOpen: (f: Freight) => void }) {
   );
 }
 
-const laneRateText = (l: Lane) => {
-  if (l.rateType === "flat") return l.flat ? rateOf(l.flat) : "—";
-  if (!l.ranges.length) return "—";
-  const vals = l.ranges.map((r) => r.rate);
-  const lo = Math.min(...vals);
-  const hi = Math.max(...vals);
-  return lo === hi ? rateOf(lo) : `$${lo.toFixed(3)} – ${rateOf(hi)}`;
-};
+/** A lane's base rate, before its fees. */
+const laneRateText = (l: Lane) => spanText(laneBands(l).map((b) => b.base));
 
 // ------------------------------------------------------ contract / standard --
 
@@ -333,7 +340,7 @@ type FK = "name" | "customer" | "lanes" | "apply" | "rates" | "carrier" | "rate"
 const CONTRACT_COLUMNS: ListColumn<FK>[] = [
   { key: "name", label: "Freight group", width: 240, sortable: true },
   { key: "customer", label: "Customer", width: 220, sortable: true },
-  { key: "lanes", label: "Lanes", width: 110, sortable: true },
+  { key: "lanes", label: "Pricing", width: 110, sortable: true },
   { key: "rate", label: "Rate", width: 190, sortable: true },
   { key: "header", label: "Header fee", width: 180, sortable: true },
   { key: "status", label: "Status", width: 120, sortable: true },
@@ -374,7 +381,7 @@ function FreightList({
       case "customer":
         return cname(f.customer);
       case "lanes":
-        return `${f.lanes.length} ${f.lanes.length === 1 ? "lane" : "lanes"}`;
+        return `${f.lanes.length} ${f.lanes.length === 1 ? "rate" : "rates"}`;
       case "apply":
         return applyText(f);
       case "rates":
@@ -508,7 +515,7 @@ type OK = "name" | "plants" | "lanes" | "actions";
 const ORIGIN_COLUMNS: ListColumn<OK>[] = [
   { key: "name", label: "Origin group", width: 260, sortable: true },
   { key: "plants", label: "Terminals and bulk plants", width: 380, sortable: true },
-  { key: "lanes", label: "Contract lanes", width: 160, sortable: true },
+  { key: "lanes", label: "Contract rates", width: 160, sortable: true },
   { key: "actions", label: "", width: 44 },
 ];
 const lanesFrom = (freights: Freight[], name: string) => freights.reduce((n, f) => n + f.lanes.filter((l) => l.origin === name).length, 0);
@@ -656,7 +663,9 @@ function FreightSheet({ kind, id, from, onClose }: { kind: FreightKind; id: stri
   const [start] = React.useState<Freight>(() => {
     const src = store.freights.find((f) => f.id === (id ?? from));
     if (!src) return blankFreight(kind, tenant);
-    return id ? src : { ...src, id: "", name: `${src.name} (copy)` };
+    /* SHIP-TO ROWS FIRST, THEN STATE/COUNTY (z97h2mqc5z) — as the sheet opens; rows hold still while it is edited. */
+    const own = { ...src, lanes: [...src.lanes].sort((a, b) => DEST_TYPES.indexOf(a.destType) - DEST_TYPES.indexOf(b.destType)) };
+    return id ? own : { ...own, id: "", name: `${src.name} (copy)` };
   });
   const [d, setD] = React.useState<Freight>(start);
   const saveState = useDraftSaveState(d);
@@ -668,7 +677,7 @@ function FreightSheet({ kind, id, from, onClose }: { kind: FreightKind; id: stri
   const valid = (f: Freight) =>
     !!f.name.trim() &&
     (contract
-      ? !!f.customer && f.lanes.length > 0 && f.lanes.every((l) => l.origin && (l.rateType === "flat" ? l.flat > 0 : l.ranges.length > 0))
+      ? !!f.customer && f.lanes.length > 0 && f.lanes.every((l) => l.origin && (l.destType === "shipto" || l.areas.length > 0) && (l.rateType === "flat" ? l.flat > 0 : l.ranges.length > 0))
       : applyText(f) !== "Not set" && (!f.carrierOn || !!f.carrier) && (f.start !== "benchmark" || !!f.benchmark) && (f.rateMode === "one" ? f.bands.length > 0 : f.rateMode === "gallons" ? f.groups.some((g) => g.bands.length) && gallonsRise(f.groups) : f.groups.some((g) => g.categories.length)));
 
   /* AUTOSAVE — an existing freight, 600ms after an edit settles, when whole.
@@ -686,8 +695,9 @@ function FreightSheet({ kind, id, from, onClose }: { kind: FreightKind; id: stri
   const missing = [
     !d.name.trim() && { key: "name", label: "Enter a freight group name", target: "fr-details" },
     contract && !d.customer && { key: "customer", label: "Choose a customer", target: "fr-details" },
-    contract && d.lanes.some((l) => !l.origin) && { key: "origin", label: "Choose an origin", target: "fr-lanes" },
-    contract && d.lanes.some((l) => (l.rateType === "flat" ? !(l.flat > 0) : !l.ranges.length)) && { key: "rate", label: "Enter a rate", target: "fr-lanes" },
+    contract && d.lanes.some((l) => !l.origin) && { key: "origin", label: "Choose an origin", target: "fr-rates" },
+    contract && d.lanes.some((l) => l.destType === "geo" && !l.areas.length) && { key: "dest", label: "Choose a destination", target: "fr-rates" },
+    contract && d.lanes.some((l) => (l.rateType === "flat" ? !(l.flat > 0) : !l.ranges.length)) && { key: "rate", label: "Enter a rate", target: "fr-rates" },
     !contract && d.carrierOn && !d.carrier && { key: "carrier", label: "Choose a carrier", target: "fr-details" },
     !contract && d.start === "benchmark" && !d.benchmark && { key: "bench", label: "Choose a benchmark terminal", target: "fr-distance" },
     !contract && d.rateMode === "category" && !d.groups.some((g) => g.categories.length) && { key: "groups", label: "Choose categories", target: "fr-rates" },
@@ -707,7 +717,7 @@ function FreightSheet({ kind, id, from, onClose }: { kind: FreightKind; id: stri
     for (const p of places.values()) {
       if (!customerIn(p.customerId, tenant)) continue;
       let level: Level | null = null;
-      if (contract) level = d.customer === p.customerId && d.lanes.some((l) => !l.shiptos.length || l.shiptos.includes(p.shiptoId)) ? "contract" : null;
+      if (contract) level = lanesOn(d, p).length && !(store.excluded[p.shiptoId] ?? []).includes(d.id) ? "contract" : null;
       else if ((store.excluded[p.shiptoId] ?? []).includes(d.id) || store.noFreight[p.shiptoId]) level = null;
       else level = (store.pinned[p.shiptoId] ?? []).includes(d.id) ? "pinned" : applyLevel(d, p);
       if (!level) continue;
@@ -737,7 +747,7 @@ function FreightSheet({ kind, id, from, onClose }: { kind: FreightKind; id: stri
       onOpenChange={(v) => !v && onClose()}
       mode={creating ? "create" : "edit"}
       size="data"
-      fit={{ tables: contract ? [[200, 220, 140, 160, 52]] : [[90, 90, 110, 110, 110, 110, 52]], rail: true }}
+      fit={{ tables: contract ? [laneWidths(d)] : [[90, 90, 110, 110, 110, 110, 52]], rail: true }}
       createTitle={`Add ${title}`}
       editTitle={d.name || "Freight"}
       createAction={`Create ${title}`}
@@ -797,14 +807,24 @@ function FreightSheet({ kind, id, from, onClose }: { kind: FreightKind; id: stri
           </SheetSection>
 
           {contract ? (
-            <LaneSection d={d} patch={patch} />
+            <>
+              {/* FEES FIRST, AS ON STANDARD (Yash, 2026-12-28) — they add columns to the table below. */}
+              <FeesSection d={d} patch={patch} />
+              <LaneSection d={d} patch={patch} />
+              {/* RANGE BASED ROWS ONLY (z97h2mqd7a) — a flat row has no use for miles. */}
+              {d.lanes.some((l) => l.rateType === "range") && (
+                <SheetSection title="Distance and calculation" id="fr-distance">
+                  <MilesField d={d} patch={patch} />
+                </SheetSection>
+              )}
+            </>
           ) : (
             <>
               <ApplyToSection d={d} patch={patch} />
               <DistanceSection d={d} patch={patch} />
             </>
           )}
-          <FeesSection d={d} patch={patch} />
+          {!contract && <FeesSection d={d} patch={patch} />}
           {!contract && <RateSection d={d} patch={patch} tab={tab} setTab={setTab} />}
         </div>
         <SheetRail>
@@ -895,35 +915,100 @@ function NumCell({ value, prefix, suffix, label, placeholder, blank, autoFocus, 
 
 const RATE_TYPE: Record<Lane["rateType"], string> = { flat: "Flat", range: "Range based" };
 
+const DEST_TYPES: DestType[] = ["shipto", "geo"];
+const ALL_C = "All categories";
+/** THE STATES AND COUNTIES A LANE CAN GO TO — "TX", "TX|Harris". */
+const AREA_ABOUT: Record<string, { label: string; lines: string[] }> = Object.fromEntries(
+  STATE_CODES.flatMap((st) => [
+    [st, { label: STATE_NAME[st], lines: ["All counties"] }],
+    ...COUNTIES[st].map((c) => [`${st}|${c}`, { label: countyName(c, st), lines: [STATE_NAME[st]] }]),
+  ]),
+);
+const areaIds = (areas: JurisdictionRow[]) => areas.flatMap((j) => (j.state === ALL_STATES ? [ALL_AREAS] : j.counties.length ? j.counties.map((c) => `${j.state}|${c}`) : [j.state]));
+/** A STATE TICKED TAKES IN ITS COUNTIES — they are dropped beside it. */
+const areasOf = (ids: string[]): JurisdictionRow[] =>
+  ids.includes(ALL_AREAS) ? [{ state: ALL_STATES, counties: [] }] : STATE_CODES.filter((st) => ids.some((x) => x === st || x.startsWith(`${st}|`))).map((state) => ({
+    state,
+    counties: ids.includes(state) ? [] : ids.filter((x) => x.startsWith(`${state}|`)).map((x) => x.split("|")[1]),
+  }));
+/** Origin · destination type · destination · category · rate type · rate · fuel · pump · total · bin. */
+const laneWidths = (d: Freight) => [170, 160, 220, 170, 150, 180, ...(d.fuelOn ? [150] : []), ...(d.pumpOn ? [140] : []), ...(d.fuelOn || d.pumpOn ? [180] : []), 52];
+
 function LaneSection({ d, patch }: { d: Freight; patch: Patch }) {
   const store = useFreight();
   const setLane = (i: number, p: Partial<Lane>) => patch({ lanes: d.lanes.map((l, k) => (k === i ? { ...l, ...p } : l)) });
   const [added, setAdded] = React.useState<number | null>(null);
   const [ranges, setRanges] = React.useState<number | null>(null);
+  /* A NEW DESTINATION TYPE CLEARS WHAT WAS PICKED — it asks first (z97h2mqc5z). */
+  const [retype, setRetype] = React.useState<{ i: number; to: DestType } | null>(null);
+  const [sel, setSel] = React.useState<ReadonlySet<string>>(new Set());
   const ships = SHIPTOS.filter((s) => s.customerId === d.customer);
-  const origins = [...store.origins.map((o) => o.name), ...PLANTS];
+  /* THE CUSTOMER'S OWN STATES LEAD THE LIST. */
+  const mine = new Set(ships.map(stateOf));
+  const areaOptions = [...STATE_CODES].sort((a, b) => Number(mine.has(b)) - Number(mine.has(a))).flatMap((st) => [st, ...COUNTIES[st].map((c) => `${st}|${c}`)]);
+  const groups = store.origins.map((o) => o.name);
+  const origins = [...groups, ...PLANTS];
+  const originKinds = [
+    { label: "Origin groups", options: groups },
+    { label: "Terminals", options: PLANTS.filter((p) => plantType(p) === "Terminal") },
+    { label: "Bulk plants", options: PLANTS.filter((p) => plantType(p) === "Bulk plant") },
+  ];
+  const facetOf: Record<string, (l: Lane) => string[]> = { type: (l) => [DEST_LABEL[l.destType]], category: (l) => (l.categories.length ? l.categories.map(catName) : [ALL_C]), origin: (l) => (l.origin ? [l.origin] : []) };
+  const facets: ListFacet[] = [
+    { key: "type", label: "Destination type", options: uniq(d.lanes.flatMap(facetOf.type)) },
+    { key: "category", label: "Product category", options: uniq(d.lanes.flatMap(facetOf.category)) },
+    { key: "origin", label: "Origin", options: uniq(d.lanes.flatMap(facetOf.origin)) },
+  ];
+  const kept = (l: Lane, on: ReadonlySet<string>) => facets.every((f) => ![...on].some((x) => x.startsWith(`${f.key}:`)) || facetOf[f.key](l).some((v) => on.has(`${f.key}:${v}`)));
+  /* THE ROWS SHOWN ARE FIXED BY APPLY — editing one never takes it out of view. */
+  const [shown, setShown] = React.useState<ReadonlySet<number> | null>(null);
+  const setType = (i: number, to: DestType) => {
+    setLane(i, { destType: to, shiptos: [], areas: [] });
+    setRetype(null);
+  };
+  const w = laneWidths(d);
+  const fees = d.fuelOn || d.pumpOn;
+  /** A fee worked out for the row — read-only, as on standard freight. */
+  const feeText = (l: Lane, of: typeof fuelOf) => spanText(laneBands(l).map((b) => of(d, b))).replace("/gal", "");
   return (
     <SheetSection
-      title="Lanes"
-      id="fr-lanes"
+      title="Pricing"
+      id="fr-rates"
       flush
+      action={
+        d.lanes.length > 1 && (
+          <ListFilters
+            facets={facets}
+            value={sel}
+            align="end"
+            historyKey="freight-contract-rates"
+            countFor={(on) => d.lanes.filter((l) => kept(l, on)).length}
+            onApply={(on) => {
+              setSel(on);
+              setShown(on.size ? new Set(d.lanes.flatMap((l, i) => (kept(l, on) ? [i] : []))) : null);
+            }}
+          />
+        )
+      }
       hanging={
         <HangingAdd
-          label="Add lane"
+          label="Add rate"
           onClick={() => {
+            /* THE NEW ROW IS ALWAYS IN VIEW. */
+            setSel(new Set());
+            setShown(null);
             setAdded(d.lanes.length);
-            patch({ lanes: [...d.lanes, { origin: "", shiptos: [], rateType: "flat", flat: 0, ranges: [] }] });
+            patch({ lanes: [...d.lanes, blankLane()] });
           }}
         />
       }
     >
-      <table className="w-full table-fixed border-collapse">
+      <ScrollX>
+      <table className="w-full table-fixed border-collapse text-sm" style={{ minWidth: w.reduce((a, b) => a + b, 0) }}>
         <colgroup>
-          <col className="w-[28%]" />
-          <col />
-          <col className="w-[18%]" />
-          <col className="w-[22%]" />
-          <col className="w-[52px]" />
+          {w.map((x, i) => (
+            <col key={i} style={{ width: x }} />
+          ))}
         </colgroup>
         <thead>
           <tr className="border-b border-border bg-fp-table-header">
@@ -931,41 +1016,97 @@ function LaneSection({ d, patch }: { d: Freight; patch: Patch }) {
               <TableRequiredLabel required>Origin</TableRequiredLabel>
             </th>
             <th className={TH}>
+              <TableRequiredLabel required>Destination type</TableRequiredLabel>
+            </th>
+            <th className={TH}>
               <TableRequiredLabel required>Destination</TableRequiredLabel>
+            </th>
+            <th className={TH}>
+              <TableRequiredLabel required>Product category</TableRequiredLabel>
             </th>
             <th className={TH}>
               <TableRequiredLabel required>Rate type</TableRequiredLabel>
             </th>
             <th className={TH}>
-              <TableRequiredLabel required>Rate per gal</TableRequiredLabel>
+              <TableRequiredLabel required>{fees ? "Base rate" : "Rate per gal"}</TableRequiredLabel>
             </th>
+            {d.fuelOn && <th className={TH}>Fuel surcharge</th>}
+            {d.pumpOn && <th className={TH}>Pump fee</th>}
+            {fees && <th className={TH}>Total freight</th>}
             <th aria-hidden className={BIN_TH} />
           </tr>
         </thead>
         <tbody>
-          {d.lanes.map((l, i) => (
-            <tr key={i} className={TR}>
+          {d.lanes.map((l, i) => {
+            if (shown && !shown.has(i)) return null;
+            const overlap = laneOverlap(d.lanes, i);
+            return (
+            <React.Fragment key={i}>
+            <tr className={cn(TR, overlap && "border-b-0")}>
               <td className="relative p-0">
-                {/* ONE VALUE — a lane starts from one origin; another origin is another lane. */}
-                <TableCellSelect
+                {/* ONE VALUE — a rate starts from one origin; an origin group holds several. */}
+                <SelectionTabsMultiSelect
+                  single
+                  wide
+                  kinds={originKinds}
                   autoFocus={i === added}
-                  value={l.origin}
+                  values={l.origin ? [l.origin] : []}
                   placeholder="Select origin"
                   options={origins}
-                  aria-label={`Origin, lane ${i + 1}`}
-                  onChange={(origin) => setLane(i, { origin })}
+                  aria-label={`Origin, row ${i + 1}`}
+                  onChange={([origin]) => setLane(i, { origin })}
                 />
               </td>
               <td className="relative p-0">
+                {/* ONE VALUE — it decides what the destination lists. */}
+                <TableCellSelect
+                  value={DEST_LABEL[l.destType]}
+                  options={DEST_TYPES.map((t) => DEST_LABEL[t])}
+                  aria-label={`Destination type, row ${i + 1}`}
+                  onChange={(v) => {
+                    const to = DEST_TYPES.find((t) => DEST_LABEL[t] === v)!;
+                    if (to === l.destType) return;
+                    if (l.shiptos.length || l.areas.length) return setRetype({ i, to });
+                    setType(i, to);
+                  }}
+                />
+              </td>
+              <td className="relative p-0">
+                {l.destType === "shipto" ? (
+                  <SelectionTabsMultiSelect
+                    values={d.customer ? toAll(l.shiptos.map(sname), ALL_S) : []}
+                    options={ships.map((s) => s.name)}
+                    allOption={ALL_S}
+                    disabled={!d.customer}
+                    placeholder="Select ship-tos"
+                    unitLabel="ship-to"
+                    about={Object.fromEntries(ships.map((s) => [s.name, { label: s.name, lines: [s.address] }]))}
+                    aria-label={`Destination, row ${i + 1}`}
+                    onChange={(v) => setLane(i, { shiptos: fromAll(v, ALL_S).map((n) => ships.find((s) => s.name === n)!.id) })}
+                  />
+                ) : (
+                  <SelectionTabsMultiSelect
+                    values={areaIds(l.areas)}
+                    options={areaOptions}
+                    about={AREA_ABOUT}
+                    allOption={ALL_AREAS}
+                    parentOf={(o) => (o.includes("|") ? o.split("|")[0] : undefined)}
+                    noBulk
+                    placeholder="Select states or counties"
+                    unitLabel="area"
+                    aria-label={`Destination, row ${i + 1}`}
+                    onChange={(v) => setLane(i, { areas: areasOf(v) })}
+                  />
+                )}
+              </td>
+              <td className="relative p-0">
                 <SelectionTabsMultiSelect
-                  values={d.customer ? toAll(l.shiptos.map(sname), ALL_S) : []}
-                  options={ships.map((s) => s.name)}
-                  allOption={ALL_S}
-                  disabled={!d.customer}
-                  placeholder="Select ship-tos"
-                  unitLabel="ship-to"
-                  aria-label={`Destination, lane ${i + 1}`}
-                  onChange={(v) => setLane(i, { shiptos: fromAll(v, ALL_S).map((n) => ships.find((s) => s.name === n)!.id) })}
+                  values={toAll(l.categories.map(catName), ALL_C)}
+                  options={CATEGORIES.map((c) => c.name)}
+                  allOption={ALL_C}
+                  unitLabel="category"
+                  aria-label={`Product category, row ${i + 1}`}
+                  onChange={(v) => setLane(i, { categories: fromAll(v, ALL_C).map((n) => CATEGORIES.find((c) => c.name === n)!.id) })}
                 />
               </td>
               <td className="relative p-0">
@@ -973,34 +1114,91 @@ function LaneSection({ d, patch }: { d: Freight; patch: Patch }) {
                 <TableCellSelect
                   value={RATE_TYPE[l.rateType]}
                   options={[RATE_TYPE.flat, RATE_TYPE.range]}
-                  aria-label={`Rate type, lane ${i + 1}`}
+                  aria-label={`Rate type, row ${i + 1}`}
                   onChange={(v) => setLane(i, { rateType: v === RATE_TYPE.range ? "range" : "flat" })}
                 />
               </td>
               <td className="relative p-0">
                 {l.rateType === "flat" ? (
-                  <NumCell value={l.flat} blank prefix="$" suffix="/gal" placeholder="0.000" label={`Rate per gal, lane ${i + 1}`} onChange={(v) => setLane(i, { flat: v ?? 0 })} />
+                  <NumCell value={l.flat} blank prefix="$" suffix="/gal" placeholder="0.000" label={`Rate per gal, row ${i + 1}`} onChange={(v) => setLane(i, { flat: v ?? 0 })} />
                 ) : (
-                  <button
-                    type="button"
-                    className="flex h-11 w-full items-center px-3 text-left text-sm underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-ring"
-                    onClick={() => setRanges(i)}
-                  >
+                  <RangeCell label={`Rates, row ${i + 1}`} onClick={() => setRanges(i)}>
                     {l.ranges.length ? laneRateText(l) : "Configure rates"}
-                  </button>
+                  </RangeCell>
                 )}
               </td>
+              {d.fuelOn && (
+                <td className="relative p-0">
+                  {d.fuelType === "fixed" && l.rateType === "range" ? (
+                    <RangeCell label={`Fuel surcharge, row ${i + 1}`} onClick={() => setRanges(i)}>
+                      {l.ranges.length ? feeText(l, fuelOf) : "—"}
+                    </RangeCell>
+                  ) : d.fuelType === "fixed" ? (
+                    <NumCell value={l.fuel} blank prefix="$" placeholder="0.000" label={`Fuel surcharge, row ${i + 1}`} onChange={(v) => setLane(i, { fuel: v ?? 0 })} />
+                  ) : (
+                    <span className={cn(RO, "whitespace-nowrap")}>{feeText(l, fuelOf)}</span>
+                  )}
+                </td>
+              )}
+              {d.pumpOn && (
+                <td className="relative p-0">
+                  {d.pumpType === "fixed" && l.rateType === "range" ? (
+                    <RangeCell label={`Pump fee, row ${i + 1}`} onClick={() => setRanges(i)}>
+                      {l.ranges.length ? feeText(l, pumpOf) : "—"}
+                    </RangeCell>
+                  ) : d.pumpType === "fixed" ? (
+                    <NumCell value={l.pump} blank prefix="$" placeholder="0.000" label={`Pump fee, row ${i + 1}`} onChange={(v) => setLane(i, { pump: v ?? 0 })} />
+                  ) : (
+                    <span className={cn(RO, "whitespace-nowrap")}>{feeText(l, pumpOf)}</span>
+                  )}
+                </td>
+              )}
+              {fees && <td className="px-3 text-sm tabular-nums">{laneSpan(d, [l])}</td>}
               <td className={BIN_TD}>
-                {d.lanes.length > 1 && <TableRowRemove aria-label={`Remove lane ${i + 1}`} onRemove={() => patch({ lanes: d.lanes.filter((_, k) => k !== i) })} />}
+                {d.lanes.length > 1 && (
+                  <TableRowRemove
+                    aria-label={`Remove rate ${i + 1}`}
+                    onRemove={() => {
+                      setSel(new Set());
+                      setShown(null);
+                      patch({ lanes: d.lanes.filter((_, k) => k !== i) });
+                    }}
+                  />
+                )}
               </td>
             </tr>
-          ))}
+            {/* THE OVERLAP UNDER THE LATER ROW — it says which one is used. Nothing is
+                blocked, so it is a plain line, no tint (Yash, 2026-12-28). */}
+            {overlap && (
+              <tr className={"border-b border-border last:border-b-0"}>
+                <td colSpan={w.length} className="px-3 pb-2 text-xs text-muted-foreground">
+                  {`${[overlap.what, overlap.categories.map(catName).join(", ") || ALL_C].join(" · ")} is on two rows. This one applies.`}
+                </td>
+              </tr>
+            )}
+            </React.Fragment>
+            );
+          })}
         </tbody>
       </table>
+      </ScrollX>
+      <AlertDialog open={!!retype} onOpenChange={(v) => !v && setRetype(null)}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Change destination type?</AlertDialogTitle>
+            <AlertDialogDescription>The destinations picked on this row will be cleared.</AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogAction onClick={() => retype && setType(retype.i, retype.to)}>Change type</AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
       {ranges !== null && (
         <RangeDialog
-          title={d.lanes[ranges]?.origin || `Lane ${ranges + 1}`}
-          ranges={d.lanes[ranges]?.ranges ?? []}
+          d={d}
+          lane={d.lanes[ranges]}
+          title={d.lanes[ranges]?.origin || `Row ${ranges + 1}`}
           onClose={() => setRanges(null)}
           onSave={(r) => {
             setLane(ranges, { ranges: r });
@@ -1012,61 +1210,42 @@ function LaneSection({ d, patch }: { d: Freight; patch: Patch }) {
   );
 }
 
-/** CONFIGURE RATES — a lane's mileage ranges, each start one past the last end. */
-function RangeDialog({ title, ranges, onClose, onSave }: { title: string; ranges: LaneRange[]; onClose: () => void; onSave: (r: LaneRange[]) => void }) {
-  const [rows, setRows] = React.useState<LaneRange[]>(ranges.length ? ranges : [{ start: 0, end: null, rate: 0 }]);
-  const chain = (rs: LaneRange[]) => rs.map((r, i) => (i === 0 ? { ...r, start: 0 } : { ...r, start: (rs[i - 1].end ?? rs[i - 1].start) + 1 }));
-  const ok = rows.every((r, i) => r.rate > 0 && (i === rows.length - 1 || (r.end !== null && r.end > r.start)));
+/** A cell of a range based row — its span; pressing it opens the ranges. */
+function RangeCell({ label, onClick, children }: { label: string; onClick: () => void; children: React.ReactNode }) {
+  return (
+    <button
+      type="button"
+      aria-label={label}
+      className="flex h-11 w-full items-center px-3 text-left text-sm whitespace-nowrap tabular-nums underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-ring"
+      onClick={onClick}
+    >
+      {children}
+    </button>
+  );
+}
+
+/** CONFIGURE RATES — a row's mileage ranges, in standard freight's own table:
+ *  the fees that are on are set per range too (Yash, 2026-12-28). */
+function RangeDialog({ d, lane, title, onClose, onSave }: { d: Freight; lane: Lane; title: string; onClose: () => void; onSave: (r: LaneRange[]) => void }) {
+  const [rows, setRows] = React.useState<Band[]>(lane.ranges.length ? laneBands(lane) : [{ ...blankBand(), fuel: lane.fuel, pump: lane.pump }]);
+  const ok = rows.every((r, i) => r.base > 0 && (i === rows.length - 1 || (r.end !== null && r.end > r.start)));
   return (
     <Dialog open onOpenChange={(v) => !v && onClose()}>
-      <DialogContent className="sm:max-w-xl">
+      <DialogContent className={d.fuelOn || d.pumpOn ? "sm:max-w-4xl" : "sm:max-w-2xl"}>
         <DialogHeader>
           <DialogTitle>Configure rates · {title}</DialogTitle>
         </DialogHeader>
         <div className="flex flex-col items-start">
-        <div data-table-variant="T2" className="w-full overflow-hidden rounded-md rounded-bl-none border border-border">
-          <table className="w-full table-fixed border-collapse text-sm">
-            <colgroup>
-              <col />
-              <col />
-              <col />
-              <col className="w-[52px]" />
-            </colgroup>
-            <thead>
-              <tr className="border-b border-border bg-fp-table-header">
-                <th className={TH}>Start (mi)</th>
-                <th className={TH}>End (mi)</th>
-                <th className={TH}>
-                  <TableRequiredLabel required>Rate per gal</TableRequiredLabel>
-                </th>
-                <th aria-hidden className={TH} />
-              </tr>
-            </thead>
-            <tbody>
-              {rows.map((r, i) => (
-                <tr key={i} className={TR}>
-                  <td className="relative p-0">
-                    <span className={RO}>{r.start}</span>
-                  </td>
-                  <td className="relative p-0">
-                    <NumCell value={r.end} placeholder="No limit" label={`End, range ${i + 1}`} onChange={(v) => setRows(chain(rows.map((x, k) => (k === i ? { ...x, end: v } : x))))} />
-                  </td>
-                  <td className="relative p-0">
-                    <NumCell value={r.rate} blank prefix="$" suffix="/gal" placeholder="0.000" label={`Rate, range ${i + 1}`} onChange={(v) => setRows(rows.map((x, k) => (k === i ? { ...x, rate: v ?? 0 } : x)))} />
-                  </td>
-                  <td className="relative p-0 text-center">{rows.length > 1 && <TableRowRemove aria-label={`Remove range ${i + 1}`} onRemove={() => setRows(chain(rows.filter((_, k) => k !== i)))} />}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-        <HangingAdd label="Add range" disabled={rows[rows.length - 1].end === null} onClick={() => setRows(chain([...rows, { start: 0, end: null, rate: 0 }]))} />
+          <div data-table-variant="T2" className="w-full overflow-hidden rounded-md rounded-bl-none border border-border">
+            <BandTable d={d} bands={rows} onChange={setRows} label={title} noQuote />
+          </div>
+          <HangingAdd label="Add range" disabled={rows[rows.length - 1].end === null} onClick={() => setRows(chainBands([...rows, blankBand()]))} />
         </div>
         <DialogFooter>
           <Button variant="outline" onClick={onClose}>
             Cancel
           </Button>
-          <Button disabled={!ok} onClick={() => onSave(rows)}>
+          <Button disabled={!ok} onClick={() => onSave(rows.map((b) => ({ start: b.start, end: b.end, rate: b.base, fuel: b.fuel, pump: b.pump })))}>
             Save rates
           </Button>
         </DialogFooter>
@@ -1398,6 +1577,14 @@ const stateCode = (n: string) => (n === ALL_STATES ? ALL_STATES : n === ALL_ST ?
 
 /* --------------------------------------------------------------- distance -- */
 
+function MilesField({ d, patch }: { d: Freight; patch: Patch }) {
+  return (
+    <SheetField label={tip("Miles calculation", "How mileage is counted for freight.")}>
+      <OptionCards<MilesCalc> id="fr-miles" value={d.miles} options={(["oneway", "round"] as MilesCalc[]).map((v) => ({ value: v, title: MILES_LABEL[v] }))} onChange={(miles) => patch({ miles })} />
+    </SheetField>
+  );
+}
+
 function DistanceSection({ d, patch }: { d: Freight; patch: Patch }) {
   return (
     <SheetSection title="Distance and calculation" id="fr-distance">
@@ -1414,9 +1601,7 @@ function DistanceSection({ d, patch }: { d: Freight; patch: Patch }) {
           <Combobox className="w-full" value={d.benchmark} placeholder="Select terminal" options={PLANTS.filter((p) => plantType(p) === "Terminal")} onValueChange={(benchmark) => patch({ benchmark })} aria-label="Benchmark terminal" />
         </SheetField>
       )}
-      <SheetField label={tip("Miles calculation", "How mileage is counted for freight.")}>
-        <OptionCards<MilesCalc> id="fr-miles" value={d.miles} options={(["oneway", "round"] as MilesCalc[]).map((v) => ({ value: v, title: MILES_LABEL[v] }))} onChange={(miles) => patch({ miles })} />
-      </SheetField>
+      <MilesField d={d} patch={patch} />
       <SheetField label={tip("Multiple deliveries", "How freight is calculated when an order has multiple deliveries.")}>
         <OptionCards<MultiDrop>
           id="fr-multi"
@@ -1440,37 +1625,33 @@ const ALL_OF = (cat: string) => `All ${catName(cat)}`;
  *  (standard only), header fee (both). */
 function FeesSection({ d, patch }: { d: Freight; patch: Patch }) {
   const contract = d.kind === "contract";
-  const charge = (id: string, type: FeeType, pct: number, set: (p: { type?: FeeType; pct?: number }) => void, label: string) => (
+  const charge = <T extends FuelType>(id: string, type: T, options: Opt<T>[], pct: number, set: (p: { type?: T; pct?: number }) => void, label: string) => (
     <div className="flex flex-col gap-4">
-      <OptionCards<FeeType>
-        id={id}
-        value={type}
-        options={[
-          { value: "fixed", title: "Fixed" },
-          { value: "percent", title: "% of base rate" },
-        ]}
-        onChange={(t) => set({ type: t })}
-      />
+      <OptionCards<T> id={id} value={type} options={options} onChange={(t) => set({ type: t })} />
       {type === "percent" && (
         <SheetField label="Percentage of base rate" required className="w-1/2 pr-2">
           <NumField value={pct} unit="%" label={`${label} percentage of base rate`} onChange={(v) => set({ pct: v })} />
         </SheetField>
       )}
+      {type === "same" && (
+        <SheetField label={`${label} for all rows`} required className="w-1/2 pr-2">
+          <NumField value={d.fuelSame} unit="$/gal" label={`${label} for all rows`} onChange={(fuelSame) => patch({ fuelSame })} />
+        </SheetField>
+      )}
     </div>
   );
+  const fixed = { value: "fixed" as const, title: contract ? "Fixed per row" : "Fixed" };
+  const percent = { value: "percent" as const, title: "% of base rate" };
   return (
     <SheetSection title="Fees and adjustments" id="fr-fees">
       <div className="flex flex-col gap-6">
-        {!contract && (
-          <>
-            <ToggleRow title="Fuel surcharge" text="Additional charge applied on top of the base rate." on={d.fuelOn} onChange={(fuelOn) => patch({ fuelOn })}>
-              {charge("fr-fuel", d.fuelType, d.fuelPct, (p) => patch({ fuelType: p.type ?? d.fuelType, fuelPct: p.pct ?? d.fuelPct }), "Fuel surcharge")}
-            </ToggleRow>
-            <ToggleRow title="Pump fee" text="Additional handling fee per gallon." on={d.pumpOn} onChange={(pumpOn) => patch({ pumpOn })}>
-              {charge("fr-pump", d.pumpType, d.pumpPct, (p) => patch({ pumpType: p.type ?? d.pumpType, pumpPct: p.pct ?? d.pumpPct }), "Pump fee")}
-            </ToggleRow>
-          </>
-        )}
+        <ToggleRow title="Fuel surcharge" text="Additional charge applied on top of the base rate." on={d.fuelOn} onChange={(fuelOn) => patch({ fuelOn })}>
+          {/* ONE VALUE FOR EVERY ROW — contract only, for a surcharge that moves weekly (z97h2mqd78). */}
+          {charge<FuelType>("fr-fuel", d.fuelType, contract ? [fixed, { value: "same", title: "Fixed, same for all rows" }, percent] : [fixed, percent], d.fuelPct, (p) => patch({ fuelType: p.type ?? d.fuelType, fuelPct: p.pct ?? d.fuelPct }), "Fuel surcharge")}
+        </ToggleRow>
+        <ToggleRow title="Pump fee" text="Additional handling fee per gallon." on={d.pumpOn} onChange={(pumpOn) => patch({ pumpOn })}>
+          {charge<FeeType>("fr-pump", d.pumpType, [fixed, percent], d.pumpPct, (p) => patch({ pumpType: p.type ?? d.pumpType, pumpPct: p.pct ?? d.pumpPct }), "Pump fee")}
+        </ToggleRow>
         <HeaderFee d={d} patch={patch} />
       </div>
     </SheetSection>
@@ -1934,7 +2115,8 @@ const RO = "flex h-11 items-center px-3 tabular-nums text-muted-foreground";
 
 /** MILEAGE RANGES — the first starts at 0, each next one past the last end;
  *  the last may run on (No limit). Every column left-aligned (FPDS). */
-function BandTable({ d, bands, onChange, label }: { d: Freight; bands: Band[]; onChange: (b: Band[]) => void; label: string }) {
+function BandTable({ d, bands, onChange, label, noQuote }: { d: Freight; bands: Band[]; onChange: (b: Band[]) => void; label: string; /** A contract's ranges are never quoted. */ noQuote?: boolean }) {
+  const canQuote = (i: number) => !noQuote && i === bands.length - 1;
   const setBand = (i: number, p: Partial<Band>) => onChange(chainBands(bands.map((b, k) => (k === i ? { ...b, ...p } : b))));
   const fixedFuel = d.fuelOn && d.fuelType === "fixed";
   const fixedPump = d.pumpOn && d.pumpType === "fixed";
@@ -1970,10 +2152,10 @@ function BandTable({ d, bands, onChange, label }: { d: Freight; bands: Band[]; o
               </td>
             ) : (
             <>
-            <td className={cn("relative p-0", i === bands.length - 1 && "[&>label]:right-[72px]")}>
+            <td className={cn("relative p-0", canQuote(i) && "[&>label]:right-[72px]")}>
               {/* QUOTED IS PICKED IN THE LAST RANGE'S RATE — its unit reads /gal. */}
               <NumCell value={b.base} blank prefix="$" placeholder="0.000" label={`Base rate, ${label} range ${i + 1}`} onChange={(v) => setBand(i, { base: v ?? 0 })} />
-              {i === bands.length - 1 && <RateKind quoted={false} onChange={(quoted) => setBand(i, { quoted, base: 0, fuel: 0, pump: 0 })} />}
+              {canQuote(i) && <RateKind quoted={false} onChange={(quoted) => setBand(i, { quoted, base: 0, fuel: 0, pump: 0 })} />}
             </td>
             {d.fuelOn && (
               <td className="relative p-0">

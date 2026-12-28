@@ -23,7 +23,7 @@ import { ALL_STATES, useTaxes, type Tax } from "./taxes";
 import { customerTenant } from "./tenant";
 import { exemptionFor, orderCharged, reaches, reasonText, setOrderExemption, useExemptions } from "./exemptions";
 import { holidayOn, periodText, reliefFactor, reliefText, useHolidays, type TaxHoliday } from "./holidays";
-import { bandTotal, bandsFor, gallonRangeText, entryAmounts, entryOf, orderFreight, orderHasEntries, orderOrigin, rangeText, rateFor, rateOf, rateParts, setOrderFreight, setOrderFreightRate, setOrderOrigin, shortfallFor, sourceText, useFreight, type Match, type OriginOption, type Place, type RateEntry } from "./freight";
+import { laneFor, laneBands, matchForProduct, bandTotal, bandsFor, gallonRangeText, entryAmounts, entryOf, orderFreight, orderHasEntries, orderOrigin, rangeText, rateFor, rateOf, rateParts, setOrderFreight, setOrderFreightRate, setOrderOrigin, shortfallFor, sourceText, useFreight, type Match, type OriginOption, type Place, type RateEntry } from "./freight";
 import { BannerCallout, bannerSoftAction } from "@/components/ui/banner";
 import { InputGroup, InputGroupAddon, InputGroupInput, InputGroupText } from "@/components/ui/input-group";
 import { attend } from "../PendingStrip";
@@ -158,8 +158,9 @@ export function salesTaxesOn(taxes: Tax[], row: ConfigRow, located: boolean): Ta
 /** The freight on a delivered order, as charges: the freight, then any shortfall. */
 function freightLines(orderId: string, row: ConfigRow, delivered: number | null | undefined, miles: number, vendor: string | null, place: Place | undefined) {
   if (!place || !delivered) return [];
-  const { match } = orderFreight(orderId, place, vendor);
-  if (!match) return [];
+  const { match: top, all } = orderFreight(orderId, place, vendor);
+  if (!top) return [];
+  const match = matchForProduct(top, all, row.productId, place);
   const from = orderOrigin(orderId, match, place, miles);
   const r = rateFor(match, from.miles, row.productId, delivered);
   const gal = gallonRangeText(match.freight, delivered);
@@ -412,10 +413,17 @@ export function useOrderBill() {
     /* BY GALLONS (Yash, 2026-12-17) — the order's gallons pick the range. A
        QUOTE, or a rate adjusted by hand, is put in per product. */
     const shares = prods.map((x) => {
-      const rate = fm ? rateFor(fm, fMiles, x.productId, totalGal) : null;
+      /* THE PRODUCT'S OWN FREIGHT (z97h2mqc5z) — a contract row can price one
+         category; the others go to the next freight that does. */
+      const lm = fm && place ? matchForProduct(fm, fr?.all ?? [], x.productId, place) : fm;
+      const from = lm && place ? orderOrigin(o.id, lm, place, o.miles) : null;
+      const lMiles = from?.miles ?? fMiles;
+      const rate = lm ? rateFor(lm, lMiles, x.productId, totalGal) : null;
+      const reach = lm && (fr?.all.find((y) => y.freight.id === lm.freight.id)?.level ?? lm.level);
+      const source = lm && reach ? (reach === "override" ? "Applied on order" : [sourceText(reach, place, lm.freight, lm.lane), !!lm.lane?.categories.length && CATEGORIES.find((c) => c.id === productOf(x.productId).categoryId)?.name].filter(Boolean).join(" · ")) : "";
       const entry = entryOf(o.id, x.productId, fstate);
       const put = entry ? entryAmounts(entry, x.gallons) : null;
-      return { ...x, rate, entry, put, parts: fm && !entry ? rateParts(fm, fMiles, x.productId, totalGal) : [], freight: put ? put.amount : rate ? rate.rate * x.gallons : 0 };
+      return { ...x, fm: lm, from, fMiles: lMiles, fSource: source, rate, entry, put, parts: lm && !entry ? rateParts(lm, lMiles, x.productId, totalGal) : [], freight: put ? put.amount : rate ? rate.rate * x.gallons : 0 };
     });
     /* QUOTED AND NOT YET PUT IN — the sheet says so on top; never blocks. */
     const toQuote = fm ? shares.filter((x) => x.rate?.quoted && !x.entry) : [];
@@ -424,12 +432,9 @@ export function useOrderBill() {
     /* MANUALLY ADJUSTED — another freight or origin; the original value stays in view. */
     const fAdjusted = !!(fr?.picked || fo?.changed);
     const fFirst = fr?.all[0];
-    const fOriginal = fAdjusted && fFirst ? prods.reduce((t, x) => t + rateFor(fFirst, o.miles, x.productId, totalGal).rate * x.gallons, 0) : null;
+    const fOriginal = fAdjusted && fFirst ? prods.reduce((t, x) => t + rateFor(place ? matchForProduct(fFirst, fr?.all ?? [], x.productId, place) : fFirst, o.miles, x.productId, totalGal).rate * x.gallons, 0) : null;
     /* THE TERMINAL CHANGES ONLY ON A STANDARD FREIGHT (Yash, 2026-12-10). */
     const canMove = fm?.freight.kind === "standard";
-    /* HOW IT CAME — a freight picked on the order that does not reach the ship-to says so. */
-    const fLevel = fm ? (fr?.all.find((x) => x.freight.id === fm.freight.id)?.level ?? fm.level) : null;
-    const fSource = fm && fLevel ? (fLevel === "override" ? "Applied on order" : sourceText(fLevel, place, fm.freight)) : "";
     const fShort = fm && row && !scheduled ? shortfallFor(fm.freight, totalGal, row.productId) : null;
     const freightTotal = (fAmount ?? 0) + (fShort?.amount ?? 0);
     const orderLevel =
@@ -438,7 +443,7 @@ export function useOrderBill() {
       perDelivery.reduce((t, x) => t + x.rate * factorOf(holidayOf(x.id)), 0) +
       (fShort?.amount ?? 0);
     const productWithFreight = productsAmount + (fAmount ?? 0);
-    return { billed, toReview, taxes, taxIdOf, exemptOf, chargedOf, holidayOf, lineHoliday, factorOf, holidayPill, isExempt, taxAmount, perDelivery, fr, fm, fo, fMiles, prods, totalGal, productsAmount, shares, toQuote, fAdjusted, fFirst, fOriginal, canMove, fSource, fShort, freightTotal, orderLevel, productWithFreight, total: productWithFreight + orderLevel };
+    return { billed, toReview, taxes, taxIdOf, exemptOf, chargedOf, holidayOf, lineHoliday, factorOf, holidayPill, isExempt, taxAmount, perDelivery, place, fr, fm, fo, fMiles, prods, totalGal, productsAmount, shares, toQuote, fAdjusted, fFirst, fOriginal, canMove, fShort, freightTotal, orderLevel, productWithFreight, total: productWithFreight + orderLevel };
   }, [log, store, hub, allTaxes, fstate, places, ex, hol]);
 }
 
@@ -483,7 +488,7 @@ export function OrderDetailsSheet({ order: o, onClose, level }: { order: PricedO
   const row = log.rows.find((r) => r.id === o.rowId);
   const n = orderLabel(o);
   const scheduled = o.status === "Scheduled";
-  const { billed, toReview, taxes, taxIdOf, exemptOf, chargedOf, holidayOf, lineHoliday, factorOf, holidayPill, isExempt, taxAmount, perDelivery, fr, fm, fo, fMiles, prods, totalGal, productsAmount, shares, toQuote, fAdjusted, fFirst, fOriginal, canMove, fSource, fShort, freightTotal, orderLevel, productWithFreight, total } = billFor(o);
+  const { billed, toReview, taxes, taxIdOf, exemptOf, chargedOf, holidayOf, lineHoliday, factorOf, holidayPill, isExempt, taxAmount, perDelivery, place, fr, fm, fo, fMiles, prods, totalGal, productsAmount, shares, toQuote, fAdjusted, fFirst, fOriginal, canMove, fShort, freightTotal, orderLevel, productWithFreight, total } = billFor(o);
   const setRate = (x: OrderFee, rate: number | null) => setOrderFeeRate(o.id, x.fee.id, rate, x.fee.amount.unit);
   const apply = (xs: OrderFee[], rates: Record<string, number>) => {
     xs.forEach((x) => {
@@ -688,7 +693,7 @@ export function OrderDetailsSheet({ order: o, onClose, level }: { order: PricedO
                         <td />
                       </tr>
                     ))}
-                    {!shut.has(x.key) && fm && x.rate && fo && (() => { const fRate = x.rate; const fParts = x.parts; const fGal = gallonRangeText(fm.freight, totalGal); const cat = CATEGORIES.find((c) => c.id === productOf(x.productId).categoryId)?.name ?? "this category"; const quoted = !!fRate.quoted; const e = x.entry; const plain = quoted || !!e; const save = (v: RateEntry | null) => { setOrderFreightRate(o.id, x.productId, v, x.name, quoted); if (v) toast.success(quoted ? `${x.name} freight quoted` : `${x.name} freight rate adjusted`); }; return (
+                    {!shut.has(x.key) && x.fm && x.rate && x.from && (() => { const fm = x.fm; const fo = x.from; const { fMiles, fSource } = x; const fRate = x.rate; const fParts = x.parts; const fGal = gallonRangeText(fm.freight, totalGal); const cat = CATEGORIES.find((c) => c.id === productOf(x.productId).categoryId)?.name ?? "this category"; const quoted = !!fRate.quoted; const e = x.entry; const plain = quoted || !!e; const save = (v: RateEntry | null) => { setOrderFreightRate(o.id, x.productId, v, x.name, quoted); if (v) toast.success(quoted ? `${x.name} freight quoted` : `${x.name} freight rate adjusted`); }; return (
                       /* FREIGHT — this product's rate × its gallons. The origin
                          sits under the rate: the distance from it gives the
                          rate, and on a standard freight it can be changed. */
@@ -772,7 +777,7 @@ export function OrderDetailsSheet({ order: o, onClose, level }: { order: PricedO
                               </span>
                             ) : (
                               <span className="max-w-full truncate text-xs text-muted-foreground">
-                                {fo.origin} · {fRate.miles} mi
+                                {fo.origin} · {fRate.miles} mi{fRate.miles !== fMiles ? " RT" : ""}
                               </span>
                             )}
                           </span>
@@ -1082,6 +1087,7 @@ export function OrderDetailsSheet({ order: o, onClose, level }: { order: PricedO
             ...fr.all,
             ...fstate.freights.filter((f) => f.active && f.kind === "standard" && !fr.all.some((m) => m.freight.id === f.id)).map((f) => ({ freight: f, level: "override" as const })),
           ]}
+          place={place}
           current={fm?.freight.id ?? null}
           miles={fMiles}
           lines={prods.map((x) => ({ productId: x.productId, gallons: x.gallons }))}
@@ -1351,6 +1357,7 @@ function OriginDialog({
 
 function ApplicableFreightDialog({
   matches,
+  place,
   current,
   miles,
   lines,
@@ -1359,6 +1366,7 @@ function ApplicableFreightDialog({
   onApply,
 }: {
   matches: Match[];
+  place: Place | undefined;
   current: string | null;
   miles: number;
   lines: { productId: string; gallons: number }[];
@@ -1371,6 +1379,8 @@ function ApplicableFreightDialog({
   /* CHANGING THE FREIGHT ASKS FIRST — it changes every product's freight. */
   const [confirm, setConfirm] = React.useState<Match | null>(null);
   const cat = productOf(productId).categoryId;
+  /** What a product would pay with this freight picked — a contract with no row for it falls to the next. */
+  const lineRate = (m: Match, pid: string) => rateFor(place ? matchForProduct({ ...m, level: "override" }, matches, pid, place) : m, miles, pid, gal).rate;
   return (
     <Dialog open onOpenChange={(v) => !v && onClose()}>
       <DialogContent className="sm:max-w-3xl">
@@ -1400,10 +1410,11 @@ function ApplicableFreightDialog({
                 const r = rateFor(m, miles, productId, gal);
                 const unfolded = open === m.freight.id;
                 const f = m.freight;
+                const lane = laneFor(m, productId);
                 const ranges =
                   f.kind === "contract"
-                    ? m.lane?.rateType === "range"
-                      ? m.lane.ranges.map((x) => ({ label: rangeText(x), rate: x.rate }))
+                    ? lane?.rateType === "range"
+                      ? laneBands(lane).map((x) => ({ label: rangeText(x), rate: bandTotal(f, x) }))
                       : []
                     : bandsFor(f, cat, gal).map((b) => ({ label: rangeText(b), rate: b.quoted ? 0 : bandTotal(f, b), quoted: !!b.quoted }));
                 return (
@@ -1420,13 +1431,13 @@ function ApplicableFreightDialog({
                         <span className="flex min-w-0 flex-col">
                           <span className="truncate">{f.name}</span>
                           <span className="truncate text-xs text-muted-foreground">
-                            {m.level === "override" ? "Standard freight" : sourceText(m.level, undefined, m.freight)}
+                            {m.level === "override" ? "Standard freight" : sourceText(m.level, place, m.freight, lane)}
                             {f.carrierOn ? ` · ${f.carrier}` : ""}
                           </span>
                         </span>
                       </td>
                       <td className="px-3 tabular-nums">{r.quoted ? <span className="text-muted-foreground">Quoted</span> : r.band ? rateOf(r.rate) : <span className="text-muted-foreground">No range</span>}</td>
-                      <td className="px-3 text-right tabular-nums">{r.quoted ? <span className="text-muted-foreground">—</span> : money2(lines.reduce((t, x) => t + rateFor(m, miles, x.productId, gal).rate * x.gallons, 0))}</td>
+                      <td className="px-3 text-right tabular-nums">{r.quoted ? <span className="text-muted-foreground">—</span> : money2(lines.reduce((t, x) => t + lineRate(m, x.productId) * x.gallons, 0))}</td>
                       <td className="px-3 text-right">
                         {current === f.id ? (
                           <Pill kind="success">Applied</Pill>

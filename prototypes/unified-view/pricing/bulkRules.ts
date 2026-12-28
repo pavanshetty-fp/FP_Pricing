@@ -19,7 +19,7 @@ import {
 } from "./changeLog";
 import { NO_PASS, passText } from "./PassThrough";
 import { marketViaOf, nearestMarketFor, useChangeLog } from "./changeLogStore";
-import { LEVEL_LABEL, shownLevel, assignFreight, freightById, standardFreightNames, isNoFreight, matchesFor, type Place } from "./freight";
+import { LEVEL_LABEL, shownLevel, assignFreight, freightById, standardFreightNames, isNoFreight, matchForProduct, matchesFor, type Place } from "./freight";
 import { factsOf } from "./pricingConfig";
 import { LINES_OF_SERVICE } from "../customers";
 import { PRODUCTS, SHIPTOS, categoryOf, registerVolume, stateOf, type Customer, type ShipTo } from "./seed";
@@ -580,7 +580,9 @@ export const placeOfConfig = (r: ConfigRow, ents: EntityMap): Place => {
 };
 /** The freight a price's orders get first, and how it got there. */
 export function rowFreight(r: ConfigRow, ents: EntityMap): { text: string; source: string; contract: boolean } {
-  const m = matchesFor(placeOfConfig(r, ents), null)[0];
+  const place = placeOfConfig(r, ents);
+  const all = matchesFor(place, null);
+  const m = all[0] && matchForProduct(all[0], all, r.productId, place);
   if (!m) return isNoFreight(r.shiptoId) ? { text: "No freight", source: "No freight", contract: false } : { text: "Not configured", source: "Not configured", contract: false };
   return { text: m.freight.name, source: LEVEL_LABEL[shownLevel(m.level, m.freight)], contract: m.level === "contract" };
 }

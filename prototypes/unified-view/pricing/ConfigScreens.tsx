@@ -348,7 +348,7 @@ export function ShiptoPricingScreen() {
           return [hubOfShipto(r.shiptoId)];
         case "freight":
           if (!dash && passes(r, "freight")) return [passText(r.passThrough!.freight)];
-          return freightCellText(placeOfRow(places, r, ents));
+          return freightCellText(placeOfRow(places, r, ents), r.productId);
         default:
           return [""];
       }
@@ -380,7 +380,7 @@ export function ShiptoPricingScreen() {
     fee: (r) => r.configured && passes(r, "fee") ? [PASS_LABEL] : rowFees(feeRow(r)).filter((x) => x.state === "applied").map((x) => x.fee.name),
     tax: (r) => r.configured && passes(r, "tax") ? [PASS_LABEL] : readSetting(r, "tax", ents).ids.map((id) => ents.get(id)?.name ?? ""),
     hub: (r) => [hubOfShipto(r.shiptoId)],
-    freight: (r) => r.configured && passes(r, "freight") ? [PASS_LABEL] : [freightCellText(placeOfRow(places, r, ents))[0]],
+    freight: (r) => r.configured && passes(r, "freight") ? [PASS_LABEL] : [freightCellText(placeOfRow(places, r, ents), r.productId)[0]],
     state: (r) => [facts.get(r.id)!.state],
     county: (r) => [facts.get(r.id)!.county],
     applied: (r) => [appliedOf(r)],
@@ -413,6 +413,7 @@ export function ShiptoPricingScreen() {
     if (key === "freight")
       return (
         <ShiptoFreightCell
+          productId={r.productId}
           place={placeOfRow(places, r, ents)}
           onOpen={() => {
             setPricing({ kind: "row", rowId: r.id, shiptoId: r.shiptoId });

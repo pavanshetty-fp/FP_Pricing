@@ -24,7 +24,7 @@ import { Checkbox } from "@/components/ui/checkbox";
   · Ticks are a draft; Apply commits; closing without it changes nothing.
 */
 
-type Tab = "all" | "sel" | "not";
+type Tab = "all" | "sel" | "not" | `kind:${number}`;
 
 export interface SelectionTabsMultiSelectProps {
   values: string[];
@@ -58,6 +58,12 @@ export interface SelectionTabsMultiSelectProps {
    *  ("No freight") heads the list while something is picked. */
   single?: boolean;
   clearLabel?: string;
+  /** ONE PICK FROM SEVERAL KINDS (Yash, 2026-12-28) — a tab per kind after All:
+   *  origin groups, terminals, bulk plants. With `single` only. */
+  kinds?: { label: string; options: string[] }[];
+  /** AN OPTION INSIDE ANOTHER (Yash, 2026-12-28) — a county's state. Ticking
+   *  the state unticks its counties; ticking a county unticks its state. */
+  parentOf?: (option: string) => string | undefined;
   /** A ROW PICKER (picking makes rows, FPDS §10f): the cell shows its own
    *  row's value, not the summary; "" shows the placeholder. */
   display?: string;
@@ -111,6 +117,8 @@ export function SelectionTabsMultiSelect({
   end,
   single,
   clearLabel,
+  kinds,
+  parentOf,
   display,
   wide,
   emptyText = "No options.",
@@ -183,7 +191,8 @@ export function SelectionTabsMultiSelect({
   const isOn = (d: string[], o: string) => d.includes(o);
   /** The rows a tab holds, fixed at the moment it opens. */
   /* With "All …" ticked, Selected holds that one row and Unselected is empty. */
-  const freeze = (t: Tab, d: string[]) => (t === "all" ? [...options.filter((o) => isOn(d, o)), ...options.filter((o) => !isOn(d, o))] : allPicked(d) ? [] : free.filter((o) => isOn(d, o) === (t === "sel")));
+  const kindOf = (t: Tab) => (t.startsWith("kind:") ? kinds?.[Number(t.slice(5))] : undefined);
+  const freeze = (t: Tab, d: string[]) => (kindOf(t) ? options.filter((o) => kindOf(t)!.options.includes(o)) : t === "all" ? [...options.filter((o) => isOn(d, o)), ...options.filter((o) => !isOn(d, o))] : allPicked(d) ? [] : free.filter((o) => isOn(d, o) === (t === "sel")));
   const go = (t: Tab, d = draft) => {
     setTab(t);
     setView(freeze(t, d));
@@ -194,8 +203,9 @@ export function SelectionTabsMultiSelect({
   const selN = allPicked(draft) ? free.length : free.filter((o) => draft.includes(o)).length;
   const tabs: [Tab, string, number][] = [
     ["all", "All", free.length],
-    ["sel", "Selected", selN],
-    ["not", "Unselected", free.length - selN],
+    ...(kinds
+      ? kinds.map((k, i): [Tab, string, number] => [`kind:${i}`, k.label, k.options.length])
+      : ([["sel", "Selected", selN], ["not", "Unselected", free.length - selN]] as [Tab, string, number][])),
   ];
   /* TABS IN EVERY STATE (Yash, 2026-12-09). */
   const cur: Tab = tab;
@@ -234,7 +244,8 @@ export function SelectionTabsMultiSelect({
       if (bulkOn) return [...d.filter((v) => !shown.includes(v)), opt];
       /* A single tick replaces "All …". */
       const from = allPicked(d) ? [] : d;
-      return from.includes(opt) ? from.filter((v) => v !== opt) : [...from, opt];
+      if (from.includes(opt)) return from.filter((v) => v !== opt);
+      return [...(parentOf ? from.filter((v) => v !== parentOf(opt) && parentOf(v) !== opt) : from), opt];
     });
   };
   const setShown = (on: boolean) =>
@@ -312,7 +323,7 @@ export function SelectionTabsMultiSelect({
               setDrawn(PAGE);
             }}
           />
-          {!single && (
+          {(!single || kinds) && (
           <div role="tablist" aria-label="Show" className="flex shrink-0 gap-1 border-b border-border px-1">
             {tabs.map(([t, label, n]) => (
               <button

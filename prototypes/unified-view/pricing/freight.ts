@@ -2,7 +2,7 @@ import * as React from "react";
 import { CURRENT_USER, DAY, NOW } from "./changeLog";
 import { PRODUCTS, SHIPTOS } from "./seed";
 import { customerTenant, type TenantId } from "./tenant";
-import { HUBS } from "./pricingConfig";
+import { HUBS, countyOfShipto } from "./pricingConfig";
 import { ALL_STATES, type JurisdictionRow } from "./taxes";
 
 /*
@@ -12,8 +12,9 @@ import { ALL_STATES, type JurisdictionRow } from "./taxes";
   the 7-level precedence, order-level override).
 
   · Contract freight — one customer, lane by lane: an origin (terminal, bulk
-    plant or origin group), the customer's ship-tos, a rate per gallon (flat
-    or by mileage range).
+    plant or origin group), the customer's ship-tos by name or by state and
+    county, a product category, a rate per gallon (flat or by mileage range)
+    plus fuel surcharge and pump fee (z97h2mqc5z, z97h2mqd78, z97h2mqd7a).
   · Standard freight — mileage bands (base + fuel surcharge + pump fee), for
     the hubs and states/counties it applies to; one table or a table
     per group of product categories; a carrier narrows it to that carrier's
@@ -61,16 +62,32 @@ export interface LaneRange {
   start: number;
   end: number | null;
   rate: number;
+  /** $/gal on this range, when the fee is fixed per row — as standard freight's ranges (Yash, 2026-12-28). */
+  fuel?: number;
+  pump?: number;
 }
 export type LaneRate = "flat" | "range";
+/** WHERE A LANE GOES (z97h2mqc5z) — picked ship-tos, or the customer's ship-tos
+ *  in a state or county. Market is left out for now (Akshay, 2026-12-23). */
+export type DestType = "shipto" | "geo";
+export const DEST_LABEL: Record<DestType, string> = { shipto: "Ship-to", geo: "State/County" };
 export interface Lane {
   origin: string;
+  destType: DestType;
   /** Ship-to ids of the contract's customer; [] = all of them. */
   shiptos: string[];
+  /** State/County: each state, its counties narrowing it (none = the whole state). */
+  areas: JurisdictionRow[];
+  /** Category ids; [] = all. Several share the row's rate (Yash, 2026-12-28). */
+  categories: string[];
   rateType: LaneRate;
   flat: number;
   ranges: LaneRange[];
+  /** $/gal on a flat rate, when the fee is fixed per row; a range has its own. */
+  fuel: number;
+  pump: number;
 }
+export const blankLane = (l: Partial<Lane> = {}): Lane => ({ origin: "", destType: "shipto", shiptos: [], areas: [], categories: [], rateType: "flat", flat: 0, ranges: [], fuel: 0, pump: 0, ...l });
 export type HeaderLevel = "order" | "product";
 export interface HeaderRow {
   category: string;
@@ -98,6 +115,8 @@ export const MULTI_LABEL: Record<MultiDrop, string> = { each: "Treat each delive
 export type Scope = "none" | "market" | "hub" | "geo";
 export const SCOPE_LABEL: Record<Scope, string> = { none: "No scope", market: "Market", hub: "Hub", geo: "State and county" };
 export type FeeType = "fixed" | "percent";
+/** A contract's fuel surcharge can also be one $/gal for every row (z97h2mqd78). */
+export type FuelType = FeeType | "same";
 export type RateMode = "one" | "category" | "gallons";
 
 export interface Freight {
@@ -127,8 +146,10 @@ export interface Freight {
   miles: MilesCalc;
   multi: MultiDrop;
   fuelOn: boolean;
-  fuelType: FeeType;
+  fuelType: FuelType;
   fuelPct: number;
+  /** $/gal on every row, when `fuelType` is "same". */
+  fuelSame: number;
   pumpOn: boolean;
   pumpType: FeeType;
   pumpPct: number;
@@ -165,12 +186,12 @@ export const HUB_NAMES = HUBS.filter((h) => h.endsWith(" hub"));
 // ------------------------------------------------------------------- seed --
 
 const NO_HEADER: HeaderFee = { on: false, level: "order", minGal: 0, fee: 0, rows: [] };
-const base = (f: Partial<Freight> & Pick<Freight, "id" | "name" | "kind">, i: number): Freight => ({
+type FreightSeed = Omit<Partial<Freight>, "lanes"> & Pick<Freight, "id" | "name" | "kind"> & { lanes?: Partial<Lane>[] };
+const base = (f: FreightSeed, i: number): Freight => ({
   active: true,
   savedAt: NOW - (60 - i * 4) * DAY,
   header: NO_HEADER,
   customer: "",
-  lanes: [],
   carrierOn: false,
   carrier: "",
   markets: [],
@@ -183,6 +204,7 @@ const base = (f: Partial<Freight> & Pick<Freight, "id" | "name" | "kind">, i: nu
   fuelOn: false,
   fuelType: "fixed",
   fuelPct: 20,
+  fuelSame: 0,
   pumpOn: false,
   pumpType: "fixed",
   pumpPct: 10,
@@ -190,6 +212,7 @@ const base = (f: Partial<Freight> & Pick<Freight, "id" | "name" | "kind">, i: nu
   bands: [],
   groups: [],
   ...f,
+  lanes: (f.lanes ?? []).map(blankLane),
   /* A SEED'S SCOPE FOLLOWS ITS VALUES — markets, hubs, counties or states. */
   scope:
     f.scope ??
@@ -220,7 +243,9 @@ const shiptosOf = (customer: string, n: number) =>
     .slice(0, n)
     .map((s) => s.id);
 
-const SEED_ITEMS: (Partial<Freight> & Pick<Freight, "id" | "name" | "kind">)[] = [
+/** A customer's ship-tos in a county. */
+const shiptosIn = (customer: string, county: string) => SHIPTOS.filter((s) => s.customerId === customer && countyOfShipto(s) === county).map((s) => s.id);
+const SEED_ITEMS: FreightSeed[] = [
   {
     id: "fr-gulf-coast",
     name: "Gulf Coast standard",
@@ -426,12 +451,13 @@ const SEED_ITEMS: (Partial<Freight> & Pick<Freight, "id" | "name" | "kind">)[] =
         rateType: "range",
         flat: 0,
         ranges: [
-          { start: 0, end: 50, rate: 0.048 },
-          { start: 51, end: 100, rate: 0.079 },
-          { start: 101, end: null, rate: 0.112 },
+          { start: 0, end: 50, rate: 0.048, fuel: 0.01 },
+          { start: 51, end: 100, rate: 0.079, fuel: 0.015 },
+          { start: 101, end: null, rate: 0.112, fuel: 0.02 },
         ],
       },
     ],
+    fuelOn: true,
     header: { on: true, level: "product", minGal: 0, fee: 0, rows: [{ category: "diesel", product: "", minGal: 1500, fee: 0.12 }] },
   },
   {
@@ -446,19 +472,29 @@ const SEED_ITEMS: (Partial<Freight> & Pick<Freight, "id" | "name" | "kind">)[] =
     name: "Mustang Well Service contract",
     kind: "contract",
     customer: "mustang",
+    /* BY COUNTY (z97h2mqc5z) — Lea County with diesel cheaper at one ship-to, two
+       Permian counties by miles, and diesel and gasoline only across the rest of Texas. */
     lanes: [
-      { origin: "Odessa terminal", shiptos: shiptosOf("mustang", 5), rateType: "flat", flat: 0.064, ranges: [] },
+      { origin: "Odessa terminal", shiptos: shiptosIn("mustang", "Lea").slice(0, 1), categories: ["diesel"], rateType: "flat", flat: 0.052 },
+      { origin: "Odessa terminal", destType: "geo", areas: [{ state: "NM", counties: ["Lea"] }], rateType: "flat", flat: 0.064 },
       {
         origin: "Permian plants",
-        shiptos: shiptosOf("mustang", 9).slice(5),
+        destType: "geo",
+        areas: [{ state: "TX", counties: ["Andrews", "Ector"] }],
         rateType: "range",
-        flat: 0,
         ranges: [
           { start: 0, end: 60, rate: 0.052 },
           { start: 61, end: null, rate: 0.081 },
         ],
       },
+      { origin: "Odessa terminal", destType: "geo", areas: [{ state: "TX", counties: [] }], categories: ["diesel", "gasoline"], rateType: "flat", flat: 0.07 },
     ],
+    fuelOn: true,
+    fuelType: "same",
+    fuelSame: 0.03,
+    pumpOn: true,
+    pumpType: "percent",
+    pumpPct: 10,
   },
   {
     id: "fr-gulf-fleet-contract",
@@ -727,9 +763,15 @@ export function shownLevel(level: Level, f?: Freight): Level {
   return f.scope === "none" ? "pinned" : f.scope === "geo" ? "state" : f.scope;
 }
 /** "via Market: Houston", "via County: Harris", "Added". */
-export function sourceText(raw: Level, p: Place | undefined, f?: Freight): string {
+export function sourceText(raw: Level, p: Place | undefined, f?: Freight, row?: Lane): string {
   const level = shownLevel(raw, f);
   if (!p) return LEVEL_LABEL[level];
+  /* A CONTRACT SAYS WHICH ROW (z97h2mqc5z) — "Contract · via County: Lea". */
+  if (level === "contract" && f) {
+    const lane = row ?? lanesOn(f, p)[0];
+    const by = lane ? laneLevel(lane, p) : null;
+    return by === "county" ? `Contract · via County: ${p.county}` : by === "state" ? `Contract · via State: ${p.state}` : LEVEL_LABEL.contract;
+  }
   const what = level === "market" ? p.market : level === "hub" ? p.hub : level === "county" ? p.county : level === "state" ? p.state : "";
   return what ? `${LEVEL_LABEL[level]}: ${what}` : LEVEL_LABEL[level];
 }
@@ -738,7 +780,9 @@ export function sourceText(raw: Level, p: Place | undefined, f?: Freight): strin
 export interface Match {
   freight: Freight;
   level: Level;
+  /** Contract: the row that prices the ship-to, and every row that covers it, the most specific first. */
   lane?: Lane;
+  lanes?: Lane[];
 }
 
 const sameCounty = (a: string, b: string) => a.replace(/ (County|Parish)$/, "") === b.replace(/ (County|Parish)$/, "");
@@ -762,6 +806,82 @@ export function applyLevel(f: Freight, p: Place): Level | null {
   }
 }
 
+/** HOW A LANE TAKES IN A SHIP-TO — by name, its county, its state, or every state. */
+export function laneLevel(l: Lane, p: Place): "shipto" | "county" | "state" | "all" | null {
+  if (l.destType === "shipto") return !l.shiptos.length || l.shiptos.includes(p.shiptoId) ? "shipto" : null;
+  if (l.areas.some((x) => x.state === ALL_STATES)) return "all";
+  const j = l.areas.find((x) => x.state === p.state);
+  return !j ? null : !j.counties.length ? "state" : j.counties.some((c) => sameCounty(c, p.county)) ? "county" : null;
+}
+/* DESTINATION FIRST, THEN CATEGORY (z97h2mqc5z) — named ship-tos, all ship-tos,
+   county, state, all states; within one, a row for some categories before a row for all.
+   County over state is open with Akshay. */
+const LANE_RANK = ["county", "state", "all"];
+const laneRank = (l: Lane, p: Place) => (l.destType === "shipto" ? (l.shiptos.length ? 0 : 1) : 2 + LANE_RANK.indexOf(laneLevel(l, p) ?? "state")) * 2 + (l.categories.length ? 0 : 1);
+/** The contract's rows covering a ship-to, the most specific first; two as
+ *  specific as each other, the later one (Yash, 2026-12-28 — to confirm with Akshay). */
+export const lanesOn = (f: Freight, p: Place): Lane[] =>
+  f.customer !== p.customerId ? [] : f.lanes.filter((l) => laneLevel(l, p)).reverse().sort((a, b) => laneRank(a, p) - laneRank(b, p));
+const categoryOfProduct = (productId: string) => PRODUCTS.find((x) => x.id === productId)?.categoryId ?? "";
+const laneHas = (l: Lane, cat: string) => !l.categories.length || l.categories.includes(cat);
+/** The row of a contract that prices a product. */
+export const laneFor = (m: Match, productId: string): Lane | undefined => (m.lanes ?? (m.lane ? [m.lane] : [])).find((l) => laneHas(l, categoryOfProduct(productId)));
+/**
+ * THE FREIGHT ONE PRODUCT GETS — the order's freight, or, where its contract
+ * has no row for the product, the next that does: another contract, else
+ * standard freight (z97h2mqc5z). Between contracts the most specific row wins,
+ * then the latest saved — open with Akshay. One picked on the order goes first.
+ */
+export function matchForProduct(m: Match, all: Match[], productId: string, p: Place): Match {
+  if (m.freight.kind !== "contract") return m;
+  const own = laneFor(m, productId);
+  if (m.level === "override" && own) return { ...m, lane: own };
+  const best = all
+    .filter((x) => x.freight.kind === "contract")
+    .map((x) => ({ x, lane: laneFor(x, productId) }))
+    .filter((x): x is { x: Match; lane: Lane } => !!x.lane)
+    .sort((a, b) => laneRank(a.lane, p) - laneRank(b.lane, p) || b.x.freight.savedAt - a.x.freight.savedAt)[0];
+  return best ? { ...best.x, lane: best.lane } : (all.find((x) => x.freight.kind === "standard") ?? m);
+}
+/** Every state and county, now and later (Yash, 2026-12-28). */
+export const ALL_AREAS = "All states and counties";
+/** A STATE/COUNTY DESTINATION, NAMED — "Lea County, New Mexico", "Texas". */
+export const areaNames = (areas: JurisdictionRow[]): string[] =>
+  areas.flatMap((j) => (j.state === ALL_STATES ? [ALL_AREAS] : j.counties.length ? j.counties.map((c) => `${countyName(c, j.state)}, ${STATE_SHORT[j.state] ?? j.state}`) : [STATE_SHORT[j.state] ?? j.state]));
+export const countyName = (c: string, state: string) => (/ (County|Parish)$/.test(c) ? c : `${c} ${state === "LA" ? "Parish" : "County"}`);
+/**
+ * TWO ROWS EQUALLY SPECIFIC FOR THE SAME LOAD (z97h2mqc5z) — same origin and
+ * destination type, a destination and a category in common. A county inside a
+ * state row, or a ship-to beside "All ship-tos", is an exception, not an
+ * overlap. Names what an earlier row (`with`) already covers; null = nothing.
+ */
+export function laneOverlap(lanes: Lane[], i: number): { with: number; what: string; categories: string[] } | null {
+  const b = lanes[i];
+  if (!b.origin) return null;
+  for (let k = i - 1; k >= 0; k--) {
+    const a = lanes[k];
+    if (a.origin !== b.origin || a.destType !== b.destType || !a.categories.length !== !b.categories.length) continue;
+    const categories = b.categories.filter((c) => a.categories.includes(c));
+    if (b.categories.length && !categories.length) continue;
+    let what = "";
+    if (b.destType === "shipto") {
+      if (!a.shiptos.length !== !b.shiptos.length) continue;
+      const both = b.shiptos.filter((x) => a.shiptos.includes(x));
+      what = !b.shiptos.length ? "All ship-tos" : both.length > 1 ? `${both.length} ship-tos` : both.length ? shiptoName(both[0]) : "";
+    } else {
+      const both = b.areas.flatMap((x) =>
+        a.areas
+          .filter((y) => y.state === x.state && !y.counties.length === !x.counties.length)
+          .map((y) => ({ state: x.state, counties: x.counties.filter((c) => y.counties.some((z) => sameCounty(c, z))) }))
+          .filter((y) => !x.counties.length || y.counties.length),
+      );
+      what = areaNames(both).join(", ");
+    }
+    if (what) return { with: k, what, categories };
+  }
+  return null;
+}
+
 /**
  * Every active freight reaching a ship-to, best first: contract, then pinned,
  * then by Apply to level. A carrier's freight only for that carrier's loads
@@ -774,9 +894,10 @@ export function matchesFor(p: Place, carrier: string | null, s: State = state): 
   for (const f of s.freights) {
     if (!f.active) continue;
     if (f.kind === "contract") {
-      if (f.customer !== p.customerId) continue;
-      const lane = f.lanes.find((l) => !l.shiptos.length || l.shiptos.includes(p.shiptoId));
-      if (lane) out.push({ freight: f, level: "contract", lane });
+      /* REMOVED ON THE SHIP-TO (Yash, 2026-12-28) — the contract still covers it, but is not applied. */
+      if (outs.includes(f.id)) continue;
+      const lanes = lanesOn(f, p);
+      if (lanes.length) out.push({ freight: f, level: "contract", lane: lanes[0], lanes });
       continue;
     }
     if (f.carrierOn && f.carrier !== carrier) continue;
@@ -794,6 +915,7 @@ export function matchesFor(p: Place, carrier: string | null, s: State = state): 
     (a, b) =>
       top(a) - top(b) ||
       RANK.indexOf(a.level) - RANK.indexOf(b.level) ||
+      (a.lane && b.lane ? laneRank(a.lane, p) - laneRank(b.lane, p) : 0) ||
       /* AMONG ADDED, THE ONE APPLIED LAST WINS. */
       (a.level === "pinned" ? pins.indexOf(b.freight.id) - pins.indexOf(a.freight.id) : 0) ||
       Number(b.freight.carrierOn) - Number(a.freight.carrierOn) ||
@@ -805,19 +927,17 @@ export function matchesFor(p: Place, carrier: string | null, s: State = state): 
 export function contractOn(p: Place, s: State = state): Match | undefined {
   return matchesFor(p, null, s).find((m) => m.level === "contract");
 }
-/** TAKE A SHIP-TO OFF ITS CONTRACT LANE — so a standard freight can reach
- *  it. A lane on all the customer's ship-tos is written out without this
- *  one; a lane left with none goes. */
+/** TAKE A CONTRACT OFF A SHIP-TO (Yash, 2026-12-28) — the contract's rows stay
+ *  as they are (a county row has no list to take it out of); it is marked
+ *  removed on the ship-to and can be put back. */
 export function removeFromContract(freightId: string, shiptoId: string) {
   const f = freightById(freightId);
-  if (!f || f.kind !== "contract") return;
-  const all = SHIPTOS.filter((x) => x.customerId === f.customer).map((x) => x.id);
-  const lanes = f.lanes
-    .map((l) => (l.shiptos.length && !l.shiptos.includes(shiptoId) ? l : { ...l, shiptos: (l.shiptos.length ? l.shiptos : all).filter((x) => x !== shiptoId) }))
-    .filter((l) => l.shiptos.length > 0);
-  const name = shiptoName(shiptoId);
-  log([freightId, `shipto:${shiptoId}`], `${name} removed from ${f.name}`, "Updated", { freights: state.freights.map((x) => (x.id === freightId ? { ...x, lanes } : x)) });
+  if (!f || f.kind !== "contract" || (state.excluded[shiptoId] ?? []).includes(freightId)) return;
+  log([freightId, `shipto:${shiptoId}`], `${f.name} removed on ${shiptoName(shiptoId)}`, "Updated", { excluded: { ...state.excluded, [shiptoId]: [...(state.excluded[shiptoId] ?? []), freightId] } });
 }
+/** The contracts that still cover a ship-to but were removed on it. */
+export const removedContracts = (p: Place, s: State = state): Freight[] =>
+  excludedFor(p.shiptoId, s).filter((f) => f.kind === "contract" && f.active && lanesOn(f, p).length > 0);
 
 /** The standard freights a ship-to left out — to include again. */
 export const isNoFreight = (shiptoId: string, s: State = state) => !!s.noFreight[shiptoId];
@@ -827,10 +947,26 @@ export function excludedFor(shiptoId: string, s: State = state): Freight[] {
 
 // ------------------------------------------------------------------ rates --
 
-export const bandTotal = (f: Freight, b: Band) =>
-  b.base + (f.fuelOn ? (f.fuelType === "percent" ? (b.base * f.fuelPct) / 100 : b.fuel) : 0) + (f.pumpOn ? (f.pumpType === "percent" ? (b.base * f.pumpPct) / 100 : b.pump) : 0);
-export const fuelOf = (f: Freight, b: Band) => (f.fuelOn ? (f.fuelType === "percent" ? (b.base * f.fuelPct) / 100 : b.fuel) : 0);
-export const pumpOf = (f: Freight, b: Band) => (f.pumpOn ? (f.pumpType === "percent" ? (b.base * f.pumpPct) / 100 : b.pump) : 0);
+/** A base rate and its fixed fees — a mileage band, or a contract row. */
+type RateRow = Pick<Band, "base" | "fuel" | "pump">;
+export const fuelOf = (f: Freight, b: RateRow) => (!f.fuelOn ? 0 : f.fuelType === "percent" ? (b.base * f.fuelPct) / 100 : f.fuelType === "same" ? f.fuelSame : b.fuel);
+export const pumpOf = (f: Freight, b: RateRow) => (!f.pumpOn ? 0 : f.pumpType === "percent" ? (b.base * f.pumpPct) / 100 : b.pump);
+export const bandTotal = (f: Freight, b: RateRow) => b.base + fuelOf(f, b) + pumpOf(f, b);
+/** A contract row's rates — one, or one per mileage range, each with its own fixed fees. */
+export const laneBands = (l: Lane): Band[] =>
+  l.rateType === "flat"
+    ? l.flat
+      ? [{ start: 0, end: null, base: l.flat, fuel: l.fuel, pump: l.pump }]
+      : []
+    : l.ranges.map((x) => ({ start: x.start, end: x.end, base: x.rate, fuel: x.fuel ?? l.fuel, pump: x.pump ?? l.pump }));
+export const spanText = (vals: number[]) => {
+  if (!vals.length) return "—";
+  const lo = Math.min(...vals);
+  const hi = Math.max(...vals);
+  return lo === hi ? rateOf(lo) : `$${lo.toFixed(3)} – ${rateOf(hi)}`;
+};
+/** The span of the contract rows' totals. */
+export const laneSpan = (f: Freight, lanes: Lane[]) => spanText(lanes.flatMap((l) => laneBands(l).map((b) => bandTotal(f, b))));
 
 const covers = (r: { start: number; end: number | null }, mi: number) => mi >= r.start && (r.end === null || mi <= r.end);
 /** The gallon range an order's gallons fall in (rateMode "gallons"). */
@@ -867,11 +1003,13 @@ export function rateFor(m: Match | Freight, miles: number, productId: string, ga
   const f = "freight" in m ? m.freight : m;
   const cat = PRODUCTS.find((p) => p.id === productId)?.categoryId ?? "";
   if (f.kind === "contract") {
-    const lane = "freight" in m && m.lane ? m.lane : f.lanes[0];
-    if (!lane) return { rate: 0, band: null, miles, why: "distance" };
-    if (lane.rateType === "flat") return { rate: lane.flat, band: "Flat", miles };
-    const r = lane.ranges.find((x) => covers(x, miles));
-    return r ? { rate: r.rate, band: rangeText(r), miles } : { rate: 0, band: null, miles, why: "distance" };
+    const lane = "freight" in m ? laneFor(m, productId) : f.lanes[0];
+    if (!lane) return { rate: 0, band: null, miles, why: "category" };
+    if (lane.rateType === "flat") return { rate: laneBands(lane).reduce((t, b) => t + bandTotal(f, b), 0), band: "Flat", miles };
+    /* ONLY RANGES GO BY MILES — one-way or round trip (z97h2mqd7a). */
+    const mi = f.miles === "round" ? miles * 2 : miles;
+    const r = laneBands(lane).find((x) => covers(x, mi));
+    return r ? { rate: bandTotal(f, r), band: rangeText(r), miles: mi } : { rate: 0, band: null, miles: mi, why: "distance" };
   }
   const mi = f.miles === "round" ? miles * 2 : miles;
   /* PAST THE LAST GALLON RANGE — quoted, as past the last mileage range. */
@@ -922,14 +1060,10 @@ export const rateOf = (v: number) => `$${v.toFixed(3)}/gal`;
 
 /** "$0.045 – $0.135/gal" — the span a freight's rates cover. */
 export function rateSpan(f: Freight): string {
-  const vals =
-    f.kind === "contract"
-      ? f.lanes.flatMap((l) => (l.rateType === "flat" ? [l.flat] : l.ranges.map((r) => r.rate)))
-      : (f.rateMode === "one" ? f.bands : f.groups.flatMap((g) => g.bands)).filter((b) => !b.quoted).map((b) => bandTotal(f, b));
-  if (!vals.length) return "—";
-  const lo = Math.min(...vals);
-  const hi = Math.max(...vals);
-  return lo === hi ? rateOf(lo) : `$${lo.toFixed(3)} – ${rateOf(hi)}`;
+  if (f.kind === "contract") return laneSpan(f, f.lanes);
+  return spanText(
+    (f.rateMode === "one" ? f.bands : f.groups.flatMap((g) => g.bands)).filter((b) => !b.quoted).map((b) => bandTotal(f, b)),
+  );
 }
 
 const STATE_SHORT: Record<string, string> = { AL: "Alabama", LA: "Louisiana", MS: "Mississippi", NM: "New Mexico", TX: "Texas" };
@@ -982,15 +1116,15 @@ export function freightEdits(a: Freight, b: Freight): string[] {
   const pair = (label: string, x: string, y: string) => x !== y && out.push(`${label}: ${x || "Not set"} → ${y || "Not set"}`);
   pair("Name", a.name, b.name);
   pair("Customer", a.customer, b.customer);
-  if (JSON.stringify(a.lanes) !== JSON.stringify(b.lanes)) out.push("Lanes changed");
+  if (JSON.stringify(a.lanes) !== JSON.stringify(b.lanes)) out.push("Pricing changed");
   pair("Carrier", a.carrierOn ? a.carrier : "", b.carrierOn ? b.carrier : "");
   pair("Apply to", applyText(a), applyText(b));
   pair("Freight starts from", START_LABEL[a.start], START_LABEL[b.start]);
   pair("Benchmark terminal", a.benchmark, b.benchmark);
   pair("Miles calculation", MILES_LABEL[a.miles], MILES_LABEL[b.miles]);
   pair("Multiple deliveries", MULTI_LABEL[a.multi], MULTI_LABEL[b.multi]);
-  const fee = (on: boolean, t: FeeType, pct: number) => (!on ? "Off" : t === "percent" ? `${pct}% of base rate` : "Fixed");
-  pair("Fuel surcharge", fee(a.fuelOn, a.fuelType, a.fuelPct), fee(b.fuelOn, b.fuelType, b.fuelPct));
+  const fee = (on: boolean, t: FuelType, pct: number, same = 0) => (!on ? "Off" : t === "percent" ? `${pct}% of base rate` : t === "same" ? `${rateOf(same)}, same for all rows` : "Fixed");
+  pair("Fuel surcharge", fee(a.fuelOn, a.fuelType, a.fuelPct, a.fuelSame), fee(b.fuelOn, b.fuelType, b.fuelPct, b.fuelSame));
   pair("Pump fee", fee(a.pumpOn, a.pumpType, a.pumpPct), fee(b.pumpOn, b.pumpType, b.pumpPct));
   if (JSON.stringify(a.header) !== JSON.stringify(b.header)) pair("Header fee", headerText(a.header), headerText(b.header));
   if (a.rateMode !== b.rateMode || JSON.stringify(a.bands) !== JSON.stringify(b.bands) || JSON.stringify(a.groups) !== JSON.stringify(b.groups)) out.push("Rates changed");
@@ -1004,7 +1138,7 @@ export const blankFreight = (kind: FreightKind, tenant: TenantId): Freight =>
       id: "",
       name: "",
       kind,
-      lanes: kind === "contract" ? [{ origin: "", shiptos: [], rateType: "flat", flat: 0, ranges: [] }] : [],
+      lanes: kind === "contract" ? [blankLane()] : [],
       bands: kind === "standard" ? [{ start: 0, end: null, base: 0, fuel: 0, pump: 0 }] : [],
       /* NO SCOPE until one is chosen. */
       scope: "none",
@@ -1025,7 +1159,7 @@ const hashOf = (s: string) => {
  *  lifting terminal is a stand-in picked from the order id. */
 export function configuredOrigin(m: Match, p: Place, orderId: string): string {
   const f = m.freight;
-  if (f.kind === "contract") return m.lane?.origin || "Lane origin";
+  if (f.kind === "contract") return m.lane?.origin || "Origin";
   if (f.start === "benchmark" && f.benchmark) return f.benchmark;
   if (f.start === "hub" && p.hub) return p.hub;
   return TERMINALS[Math.floor(hashOf(orderId) * TERMINALS.length)];
@@ -1056,10 +1190,12 @@ export function orderOrigin(orderId: string, m: Match, p: Place, miles: number, 
 /** A band's parts per gallon, for showing how a rate is built. */
 export function rateParts(m: Match, miles: number, productId: string, gallons = 0): { label: string; rate: number }[] {
   const f = m.freight;
-  if (f.kind === "contract") return [];
-  const cat = PRODUCTS.find((x) => x.id === productId)?.categoryId ?? "";
   const mi = f.miles === "round" ? miles * 2 : miles;
-  const b = bandsFor(f, cat, gallons).find((x) => covers(x, mi));
+  const lane = f.kind === "contract" ? laneFor(m, productId) : undefined;
+  if (f.kind === "contract" && !lane) return [];
+  const b = lane
+    ? laneBands(lane).find((x) => lane.rateType === "flat" || covers(x, mi))
+    : bandsFor(f, categoryOfProduct(productId), gallons).find((x) => covers(x, mi));
   if (!b || b.quoted) return [];
   return [
     { label: "Base", rate: b.base },

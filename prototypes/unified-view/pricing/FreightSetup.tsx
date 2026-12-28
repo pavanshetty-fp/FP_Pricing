@@ -1043,7 +1043,7 @@ function LaneSection({ d, patch }: { d: Freight; patch: Patch }) {
             const overlap = laneOverlap(d.lanes, i);
             return (
             <React.Fragment key={i}>
-            <tr className={cn(TR, overlap && "border-b-0")}>
+            <tr className={TR}>
               <td className="relative p-0">
                 {/* ONE VALUE — a rate starts from one origin; an origin group holds several. */}
                 <SelectionTabsMultiSelect
@@ -1173,7 +1173,7 @@ function LaneSection({ d, patch }: { d: Freight; patch: Patch }) {
                 row's own text edge (Yash, 2026-12-28). */}
             {overlap && (
               <tr className="border-b border-border last:border-b-0">
-                <td colSpan={w.length} className="px-3 pb-3">
+                <td colSpan={w.length} className="px-3 py-2.5">
                   <BannerInline status="caution" icon={<TriangleAlert />} className="sticky left-3 h-auto w-fit bg-transparent px-0">
                     {`${[overlap.what, overlap.categories.map(catName).join(", ") || ALL_C].join(" · ")} is on two rows. This one applies.`}
                   </BannerInline>

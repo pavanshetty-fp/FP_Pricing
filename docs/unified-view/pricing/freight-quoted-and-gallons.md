@@ -54,7 +54,7 @@ Yash, 2026-12-17. Branch `freight-quoted`.
 - **Sections:** Details, Fees and adjustments, Pricing, Distance and calculation. Fees come first as they add columns to the table. "Lanes" is now "Pricing" and each row is a rate, as on standard freight (Yash, 2026-12-28).
 - **Rate row:** Origin, Destination type (Ship-to or State/County), Destination, Product category (several, or All), Rate type, Base rate. One origin; its list has tabs All, Origin groups, Terminals, Bulk plants. Market is skipped for now (Akshay, on the ticket). Import and the coverage report are skipped (Yash).
 - **Which row applies:** named ship-tos, then "All ship-tos", then county, then state, then "All states and counties". Within one, a row for the product's category goes before All categories. Two as specific as each other: the later row. A product no row covers goes to standard freight.
-- **Overlap:** nothing is blocked. A small grey line under the later row says it applies (Yash; to confirm with Akshay and Gursimar).
+- **Overlap:** nothing is blocked. An inline alert (BannerInline, caution, no background) under the later row says it applies (Yash; to confirm with Akshay and Gursimar).
 - **Fees:** fuel surcharge is fixed per row, one amount for all rows, or a % of base. Pump fee is fixed per row or a %. On a range based row, a fixed fee is set per mileage range, as on standard freight (Yash; the ticket has one value per row). Total freight shows when either is on.
 - **Miles calculation:** One-way or Round trip, below the table, shown only when a row is range based.
 - **Removing a contract on a ship-to (Yash, 2026-12-28):** the contract moves to the end of the Freight section, marked Removed, and stops applying. "Include" puts it back. The contract's rates do not change.

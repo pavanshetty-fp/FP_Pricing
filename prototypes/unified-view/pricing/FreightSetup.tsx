@@ -1,6 +1,7 @@
 import * as React from "react";
 import { toast } from "sonner";
-import { ChevronDown, Copy, History, MoreHorizontal, Pencil, Plus, Power, Sparkles, Trash2, Truck } from "lucide-react";
+import { ChevronDown, Copy, History, MoreHorizontal, Pencil, Plus, Power, Sparkles, Trash2, TriangleAlert, Truck } from "lucide-react";
+import { BannerInline } from "@/components/ui/banner";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -1167,12 +1168,15 @@ function LaneSection({ d, patch }: { d: Freight; patch: Patch }) {
                 )}
               </td>
             </tr>
-            {/* THE OVERLAP UNDER THE LATER ROW — it says which one is used. Nothing is
-                blocked, so it is a plain line, no tint (Yash, 2026-12-28). */}
+            {/* THE OVERLAP UNDER THE LATER ROW — it says which one is used; nothing is
+                blocked. The DS's inline alert without its fill, on the
+                row's own text edge (Yash, 2026-12-28). */}
             {overlap && (
-              <tr className={"border-b border-border last:border-b-0"}>
-                <td colSpan={w.length} className="px-3 pb-2 text-xs text-muted-foreground">
-                  {`${[overlap.what, overlap.categories.map(catName).join(", ") || ALL_C].join(" · ")} is on two rows. This one applies.`}
+              <tr className="border-b border-border last:border-b-0">
+                <td colSpan={w.length} className="px-3 pb-3">
+                  <BannerInline status="caution" icon={<TriangleAlert />} className="sticky left-3 h-auto w-fit bg-transparent px-0">
+                    {`${[overlap.what, overlap.categories.map(catName).join(", ") || ALL_C].join(" · ")} is on two rows. This one applies.`}
+                  </BannerInline>
                 </td>
               </tr>
             )}

@@ -50,6 +50,22 @@ import { VENDOR_RATE_ID } from "./vendorPricing";
   custom value, the template's rate or range, read-only, when it is linked.
 */
 
+/** ONLY A NUMBER CAN BE TYPED (Yash, 2026-12-29) — goes on what holds the cell:
+ *  the shared cell shows every keystroke until it is left, so a letter is
+ *  stopped before it lands. A gallon figure is whole and never below zero. */
+export const numbersOnly = (whole = false) => {
+  const check = (e: React.SyntheticEvent, data: string | null | undefined) => {
+    const el = e.target;
+    if (!(el instanceof HTMLInputElement) || !data) return;
+    const next = el.value.slice(0, el.selectionStart ?? 0) + data + el.value.slice(el.selectionEnd ?? 0);
+    if (!(whole ? /^\d*$/ : /^-?\d*\.?\d*$/).test(next)) e.preventDefault();
+  };
+  return {
+    onBeforeInput: (e: React.FormEvent<HTMLElement>) => check(e, (e.nativeEvent as InputEvent).data),
+    onPaste: (e: React.ClipboardEvent<HTMLElement>) => check(e, e.clipboardData.getData("text").trim()),
+  };
+};
+
 const UNITS = ["$/gal", "%"] as const;
 
 interface Props {
@@ -221,8 +237,9 @@ function TemplateAmount({ e, label }: { e: Entity | undefined; label: string }) 
   const rate = templateRate(e);
   const unit = rate.endsWith("%") ? "%" : rate.endsWith("/order") ? "$/order" : "$/gal";
   return (
-    <InputGroup data-disabled>
-      <InputGroupInput disabled value={rate.replace(/[$%]|\/order/g, "")} aria-label={`${label}, template rate`} />
+    /* THE WHOLE FIELD AT 50%, border too — the DS input's disabled state. */
+    <InputGroup className="opacity-50">
+      <InputGroupInput className="disabled:opacity-100" disabled value={rate.replace(/[$%]|\/order/g, "")} aria-label={`${label}, template rate`} />
       <InputGroupAddon align="inline-end">
         <InputGroupText>{unit}</InputGroupText>
       </InputGroupAddon>
@@ -285,7 +302,7 @@ export function MarginCellInput({ typed, ...p }: Omit<Props, "autoFocus" | "onEn
   if (typed)
     return (
       <>
-        <div className="absolute inset-0" onBlur={() => isUnusualMargin(value) && setAsk(value)}>
+        <div className="absolute inset-0" {...numbersOnly()} onBlur={() => isUnusualMargin(value) && setAsk(value)}>
           <TableCellInput numeric prefix="$" value={value} placeholder="0.0000" aria-label={label} onChange={(x) => onChange(cleanMargin(x))} />
         </div>
         <UnusualMargin

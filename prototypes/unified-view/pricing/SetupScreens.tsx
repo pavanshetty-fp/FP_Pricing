@@ -52,6 +52,7 @@ import {
   type SetupMeta,
 } from "./changeLogStore";
 import { fitColumns } from "./fitColumns";
+import { numbersOnly } from "./MarginInput";
 import { HUBS } from "./pricingConfig";
 import { LocationMap } from "../../customer-portal/LocationMap";
 import { CATEGORIES, PRODUCTS } from "./seed";
@@ -584,11 +585,11 @@ function TierTable({ tiers, order, focus, onChange }: { tiers: VolumeTier[]; ord
             <td className="relative p-0">
               <span className="flex h-11 items-center px-3 text-sm text-muted-foreground tabular-nums">{t.from}</span>
             </td>
-            <td className="group/end relative p-0">
+            <td className="group/end relative p-0" {...numbersOnly(true)}>
               {!tierOk(tiers, i) && <span aria-hidden className="pointer-events-none absolute inset-0 z-10 ring-1 ring-destructive ring-inset group-focus-within/end:hidden" />}
               <TableCellInput numeric autoFocus={focus === i} placeholder="No end" value={t.to === null ? "" : String(t.to)} aria-label={`End ${what}, tier ${i + 1}`} onChange={(v) => set(i, { to: v.trim() === "" ? null : num(v) })} />
             </td>
-            <td className="relative p-0">
+            <td className="relative p-0" {...numbersOnly()}>
               <TableCellInput numeric value={String(t.rate)} aria-label={`Rate, tier ${i + 1}`} onChange={(v) => set(i, { rate: num(v) })} />
             </td>
             <td className="sticky right-0 z-10 border-l border-border bg-popover p-0 text-center">
@@ -766,7 +767,7 @@ function MarginRate({
                         onChange={(kind) => setRow(i, { kind: kind as MarginProductRow["kind"] })}
                       />
                     </td>
-                    <td className="relative p-0">
+                    <td className="relative p-0" {...numbersOnly()}>
                       {r.kind === "Volume based" ? (
                         <RangeCell label={`Rates, row ${i + 1}`} onClick={() => setRowTiers(i)}>
                           {r.tiers?.length ? tierSpan(r.tiers) : "Configure rates"}

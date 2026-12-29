@@ -1,6 +1,6 @@
 import * as React from "react";
 import { toast } from "sonner";
-import { Building2, Copy, History, MoreHorizontal, Pencil, Percent, Power, Tag } from "lucide-react";
+import { Building2, Copy, History, MoreHorizontal, Pencil, Percent, Plus, Power, Tag } from "lucide-react";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -17,6 +17,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigge
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Pill } from "@/components/ui/pill";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
@@ -97,7 +98,7 @@ const COLUMNS: Record<Kind, ListColumn<K>[]> = {
   margin: [
     { key: "name", label: "Name", width: 220, sortable: true },
     { key: "desc", label: "Description", width: 240, sortable: true },
-    { key: "applies", label: "Applied to products", width: 170, sortable: true },
+    { key: "applies", label: "Applied to", width: 170, sortable: true },
     { key: "type", label: "Type", width: 120, sortable: true },
     { key: "rate", label: "Rate", width: 120, sortable: true },
     { key: "status", label: "Status", width: 120, sortable: true },
@@ -123,9 +124,9 @@ function cellText(e: Entity, m: SetupMeta, key: K): string {
     case "hubs":
       return m.hubs?.join(", ") || "—";
     case "applies":
-      return m.appliesTo === "specific" ? `${new Set((m.productRows ?? []).flatMap((r) => r.products)).size} products` : "All products";
+      return m.basis === "order" ? LEVEL.order : m.appliesTo === "specific" ? `${new Set((m.productRows ?? []).flatMap((r) => r.products)).size} products` : "All products";
     case "type":
-      return m.appliesTo !== "specific" && m.rateKind === "volume" ? (m.basis === "order" ? "Order level" : "Volume based") : "Fixed";
+      return m.appliesTo !== "specific" && m.rateKind === "volume" ? "Volume based" : "Fixed";
     case "rate":
       return templateRate(e);
     case "status":
@@ -269,8 +270,8 @@ const blankMeta = (kind: Kind): SetupMeta =>
       ? { active: true, address: "", point: null, hubs: [] }
       : { active: true, appliesTo: "all", rateKind: "fixed", unit: "$/gal", basis: "line", tiers: [{ from: 0, to: null, rate: 0 }], productRows: [] };
 
-/** What picks a volume margin's tier. */
-const BASIS = { line: "Each line's gallons", order: "Order total gallons" } as const;
+/** What a margin is applied on. */
+const LEVEL = { line: "Product level", order: "Order level" } as const;
 
 const list = (xs: string[] | undefined) => (xs?.length ? xs.join(", ") : "none");
 
@@ -289,7 +290,7 @@ function diffOf(a: Draft, b: Draft): string[] {
   if (list(m0.hubs) !== list(m1.hubs)) out.push(`Hubs: ${list(m1.hubs)}`);
   if (m0.appliesTo !== m1.appliesTo) out.push(`Applied to: ${m1.appliesTo === "specific" ? "specific products" : "all products"}`);
   if (m0.rateKind !== m1.rateKind) out.push(`Type: ${m1.rateKind === "volume" ? "volume based" : "fixed"}`);
-  if (m0.basis !== m1.basis && m1.rateKind === "volume") out.push(`Tier based on: ${BASIS[m1.basis ?? "line"].toLowerCase()}`);
+  if ((m0.basis ?? "line") !== (m1.basis ?? "line")) out.push(`Applied on: ${LEVEL[m1.basis ?? "line"].toLowerCase()}`);
   if (m0.unit !== m1.unit) out.push(`Unit: ${m1.unit}`);
   if (JSON.stringify(m0.tiers) !== JSON.stringify(m1.tiers) && m1.rateKind === "volume") out.push("Volume tiers changed");
   if (JSON.stringify(m0.productRows) !== JSON.stringify(m1.productRows) && m1.appliesTo === "specific") out.push("Product rates changed");
@@ -535,6 +536,94 @@ function Choice<T extends string>({ id, value, options, onChange }: { id: string
 
 const TH = "px-3 py-2.5 text-left";
 
+const num = (v: string) => (v.trim() === "" ? 0 : Number(v) || 0);
+const nextTier = (tiers: VolumeTier[]): VolumeTier => ({ from: (tiers[tiers.length - 1]?.to ?? 0) + 1, to: null, rate: 0 });
+
+/** Volume tiers — start, end and $/gal; an order-level margin's are the order's gallons. */
+function TierTable({ tiers, order, focus, onChange }: { tiers: VolumeTier[]; order?: boolean; focus: number | null; onChange: (t: VolumeTier[]) => void }) {
+  const set = (i: number, patch: Partial<VolumeTier>) => onChange(tiers.map((t, j) => (j === i ? { ...t, ...patch } : t)));
+  const what = order ? "order quantity" : "volume";
+  return (
+    <table className="w-full table-fixed border-collapse">
+      <colgroup>
+        <col />
+        <col />
+        <col />
+        <col className="w-[52px]" />
+      </colgroup>
+      <thead>
+        <tr className="border-b border-border bg-fp-table-header">
+          <th className={TH}>
+            <TableRequiredLabel required>{`Start ${what} (gal)`}</TableRequiredLabel>
+          </th>
+          <th className={TH}>
+            <TableRequiredLabel>{`End ${what} (gal)`}</TableRequiredLabel>
+          </th>
+          <th className={TH}>
+            <TableRequiredLabel required>Rate ($/gal)</TableRequiredLabel>
+          </th>
+          <th aria-hidden className="sticky right-0 z-10 border-l border-border bg-fp-table-header" />
+        </tr>
+      </thead>
+      <tbody>
+        {tiers.map((t, i) => (
+          <tr key={i} className="group/row h-11 border-b border-border last:border-b-0">
+            <td className="relative p-0">
+              <TableCellInput numeric autoFocus={focus === i} value={String(t.from)} aria-label={`Start ${what}, tier ${i + 1}`} onChange={(v) => set(i, { from: num(v) })} />
+            </td>
+            <td className="relative p-0">
+              <TableCellInput numeric placeholder="No end" value={t.to === null ? "" : String(t.to)} aria-label={`End ${what}, tier ${i + 1}`} onChange={(v) => set(i, { to: v.trim() === "" ? null : num(v) })} />
+            </td>
+            <td className="relative p-0">
+              <TableCellInput numeric value={String(t.rate)} aria-label={`Rate, tier ${i + 1}`} onChange={(v) => set(i, { rate: num(v) })} />
+            </td>
+            <td className="sticky right-0 z-10 border-l border-border bg-popover p-0 text-center">
+              {tiers.length > 1 && <TableRowRemove aria-label={`Remove tier ${i + 1}`} onRemove={() => onChange(tiers.filter((_, j) => j !== i))} />}
+            </td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  );
+}
+
+/** A product row's own tiers (as dev's Configure rates) — the cell opens them. */
+function RowTiers({ tiers, label, onChange }: { tiers: VolumeTier[]; label: string; onChange: (t: VolumeTier[]) => void }) {
+  const [focus, setFocus] = React.useState<number | null>(null);
+  const rates = tiers.map((t) => t.rate);
+  const [lo, hi] = [Math.min(...rates), Math.max(...rates)];
+  return (
+    <Popover>
+      <PopoverTrigger asChild>
+        <button
+          type="button"
+          aria-label={label}
+          className="absolute inset-0 flex items-center justify-between gap-2 px-3 text-left text-sm outline-none transition-colors hover:bg-accent focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/50"
+        >
+          <span className="truncate tabular-nums">{lo === hi ? `$${lo}` : `$${lo} – $${hi}`}</span>
+          <span className="shrink-0 text-xs text-muted-foreground tabular-nums">{plural(tiers.length, "tier")}</span>
+        </button>
+      </PopoverTrigger>
+      <PopoverContent align="end" className="w-[480px] p-0">
+        <TierTable tiers={tiers} focus={focus} onChange={onChange} />
+        <div className="border-t border-border p-2">
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={() => {
+              setFocus(tiers.length);
+              onChange([...tiers, nextTier(tiers)]);
+            }}
+          >
+            <Plus />
+            Add tier
+          </Button>
+        </div>
+      </PopoverContent>
+    </Popover>
+  );
+}
+
 function MarginRate({
   d,
   setD,
@@ -548,14 +637,24 @@ function MarginRate({
   const rows = m.productRows ?? [];
   const tiers = m.tiers ?? [];
   const setRow = (i: number, patch: Partial<MarginProductRow>) => setMeta({ productRows: rows.map((r, j) => (j === i ? { ...r, ...patch } : r)) });
-  const setTier = (i: number, patch: Partial<VolumeTier>) => setMeta({ tiers: tiers.map((t, j) => (j === i ? { ...t, ...patch } : t)) });
-  const num = (v: string) => (v.trim() === "" ? 0 : Number(v) || 0);
+  const order = m.basis === "order";
   /* THE ROW JUST ADDED takes focus (DS ui §10f "Rows"). */
   const [added, setAdded] = React.useState<{ table: "rows" | "tiers"; i: number } | null>(null);
 
   return (
     <>
-      <SheetSection title="Apply margin to">
+      <SheetSection title="Apply margin on">
+        {/* THE LEVEL FIRST, as dev (Yash, 2026-12-29). Order level is one margin
+            for the whole order, so it has no products to choose. */}
+        <Choice
+          id="level"
+          value={m.basis ?? "line"}
+          options={Object.entries(LEVEL) as ["line" | "order", string][]}
+          onChange={(basis) => setMeta({ basis, ...(basis === "order" ? { appliesTo: "all" as const } : {}) })}
+        />
+      </SheetSection>
+      {!order && (
+      <SheetSection title="Apply to products">
         <Choice
           id="applies"
           value={m.appliesTo ?? "all"}
@@ -566,6 +665,7 @@ function MarginRate({
           onChange={(appliesTo) => setMeta({ appliesTo, productRows: appliesTo === "specific" && !rows.length ? [{ category: "", products: [], kind: "Fixed", rate: 0 }] : rows })}
         />
       </SheetSection>
+      )}
 
       {m.appliesTo === "specific" ? (
         <SheetSection
@@ -640,11 +740,15 @@ function MarginRate({
                         value={r.kind}
                         options={["Fixed", "Volume based"]}
                         aria-label={`Type, row ${i + 1}`}
-                        onChange={(kind) => setRow(i, { kind: kind as MarginProductRow["kind"] })}
+                        onChange={(kind) => setRow(i, { kind: kind as MarginProductRow["kind"], ...(kind === "Volume based" && !r.tiers?.length ? { tiers: [{ from: 0, to: null, rate: r.rate }] } : {}) })}
                       />
                     </td>
                     <td className="relative p-0">
-                      <TableCellInput numeric value={String(r.rate)} aria-label={`Rate, row ${i + 1}`} onChange={(v) => setRow(i, { rate: num(v) })} />
+                      {r.kind === "Volume based" ? (
+                        <RowTiers tiers={r.tiers ?? []} label={`Volume tiers, row ${i + 1}`} onChange={(t) => setRow(i, { tiers: t, rate: t[0]?.rate ?? 0 })} />
+                      ) : (
+                        <TableCellInput numeric value={String(r.rate)} aria-label={`Rate, row ${i + 1}`} onChange={(v) => setRow(i, { rate: num(v) })} />
+                      )}
                     </td>
                     <td className="sticky right-0 z-10 border-l border-border bg-popover p-0 text-center">
                       {rows.length > 1 && <TableRowRemove aria-label={`Remove ${r.category || `product rate ${i + 1}`}`} onRemove={() => setMeta({ productRows: rows.filter((_, j) => j !== i) })} />}
@@ -667,18 +771,17 @@ function MarginRate({
               ]}
               onChange={(rateKind) => setMeta({ rateKind, tiers: rateKind === "volume" && !tiers.length ? [{ from: 0, to: null, rate: 0 }] : tiers })}
             />
-            {m.rateKind === "volume" && (
-              <SheetField label="Tier based on">
-                <Choice id="basis" value={m.basis ?? "line"} options={Object.entries(BASIS) as ["line" | "order", string][]} onChange={(basis) => setMeta({ basis })} />
-              </SheetField>
-            )}
             {m.rateKind !== "volume" && (
               <div className="grid grid-cols-[minmax(0,1fr)_140px] gap-4">
                 <SheetField label="Rate" required>
                   <Input inputMode="decimal" value={d.value} onChange={(e) => setD((x) => ({ ...x, value: cleanMargin(e.target.value) }))} placeholder="0.0000" />
                 </SheetField>
                 <SheetField label="Unit">
-                  <Combobox className="w-full" value={m.unit ?? "$/gal"} options={["$/gal", "%"]} onValueChange={(u) => setMeta({ unit: u as SetupMeta["unit"] })} aria-label="Unit" />
+                  <Combobox
+                    className="w-full"
+                    value={order && m.unit !== "%" ? "$/order" : (m.unit ?? "$/gal")}
+                    options={[order ? "$/order" : "$/gal", "%"]}
+                    onValueChange={(u) => setMeta({ unit: u === "%" ? "%" : "$/gal" })} aria-label="Unit" />
                 </SheetField>
               </div>
             )}
@@ -692,57 +795,12 @@ function MarginRate({
                   label="Add tier"
                   onClick={() => {
                     setAdded({ table: "tiers", i: tiers.length });
-                    setMeta({ tiers: [...tiers, { from: (tiers[tiers.length - 1]?.to ?? 0) + 1, to: null, rate: 0 }] });
+                    setMeta({ tiers: [...tiers, nextTier(tiers)] });
                   }}
                 />
               }
             >
-              <table className="w-full table-fixed border-collapse">
-                <colgroup>
-                  <col />
-                  <col />
-                  <col />
-                  <col className="w-[52px]" />
-                </colgroup>
-                <thead>
-                  <tr className="border-b border-border bg-fp-table-header">
-                    <th className={TH}>
-                      <TableRequiredLabel required>Start volume (gal)</TableRequiredLabel>
-                    </th>
-                    <th className={TH}>
-                      <TableRequiredLabel>End volume (gal)</TableRequiredLabel>
-                    </th>
-                    <th className={TH}>
-                      <TableRequiredLabel required>Rate ($/gal)</TableRequiredLabel>
-                    </th>
-                    <th aria-hidden className="sticky right-0 z-10 border-l border-border bg-fp-table-header" />
-                  </tr>
-                </thead>
-                <tbody>
-                  {tiers.map((t, i) => (
-                    <tr key={i} className="group/row h-11 border-b border-border last:border-b-0">
-                      <td className="relative p-0">
-                        <TableCellInput numeric autoFocus={added?.table === "tiers" && added.i === i} value={String(t.from)} aria-label={`Start volume, tier ${i + 1}`} onChange={(v) => setTier(i, { from: num(v) })} />
-                      </td>
-                      <td className="relative p-0">
-                        <TableCellInput
-                          numeric
-                          placeholder="No end"
-                          value={t.to === null ? "" : String(t.to)}
-                          aria-label={`End volume, tier ${i + 1}`}
-                          onChange={(v) => setTier(i, { to: v.trim() === "" ? null : num(v) })}
-                        />
-                      </td>
-                      <td className="relative p-0">
-                        <TableCellInput numeric value={String(t.rate)} aria-label={`Rate, tier ${i + 1}`} onChange={(v) => setTier(i, { rate: num(v) })} />
-                      </td>
-                      <td className="sticky right-0 z-10 border-l border-border bg-popover p-0 text-center">
-                        {tiers.length > 1 && <TableRowRemove aria-label={`Remove tier ${i + 1}`} onRemove={() => setMeta({ tiers: tiers.filter((_, j) => j !== i) })} />}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+              <TierTable tiers={tiers} order={order} focus={added?.table === "tiers" ? added.i : null} onChange={(next) => setMeta({ tiers: next })} />
             </SheetSection>
           )}
         </>

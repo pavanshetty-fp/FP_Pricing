@@ -510,7 +510,7 @@ function ProductRatesTable({ t, patch, productIds }: { t: Terms; patch: (p: Part
                 <TableCellInput numeric value={r.opening ? String(r.opening) : ""} placeholder="0" aria-label={`${name} opening delivered`} onChange={(v) => set(id, { opening: num(v) })} />
               </td>
               <td className="relative p-0">
-                <MarginCellInput value={marginIn(r.artifacts)} aria-label={`${name} margin`} onChange={(v) => set(id, { artifacts: marginAs(v) })} />
+                <MarginCellInput perProduct value={marginIn(r.artifacts)} aria-label={`${name} margin`} onChange={(v) => set(id, { artifacts: marginAs(v) })} />
               </td>
             </tr>
           );

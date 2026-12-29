@@ -419,6 +419,7 @@ export function ShiptoPricingScreen() {
         <MarginListCell
           lines={l}
           value={r.margin}
+          perProduct={isVendorRate(r)}
           label={`${productOf(r.productId).name} at ${shiptoOf(r.shiptoId).name}`}
           locked={!!bulkLock || !!jobFor(r.customerId, log)}
           priceOf={(v) => (isVendorRate(r) ? onTop({ ...r, margin: v }) : perGal(effective(r) - now + (marginRate(v, b, ents) ?? 0)))}
@@ -750,6 +751,7 @@ export function CustomerPricingScreen() {
         <MarginListCell
           lines={l}
           value={c.record.margin}
+          perProduct={isVendorRate(c.record)}
           label={customerOf(c.customerId).name}
           locked={!!bulkLock || !!jobFor(c.customerId, log)}
           onSave={(v) => saveMargin({ customerId: c.customerId, channel: c.channel, rowIds: c.rowIds }, v)}

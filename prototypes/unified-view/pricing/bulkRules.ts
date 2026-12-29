@@ -17,6 +17,7 @@ import {
   marginText,
   marginValue,
   isPercentMargin,
+  isOrderLevel,
   isTemplate,
   passes,
 } from "./changeLog";
@@ -142,7 +143,7 @@ export const SETTINGS: { key: ChangeSetting; label: string; actions: ChangeActio
   { key: "rateType", label: "Rate type", actions: ["set"] },
   { key: "market", label: "Market", actions: ["set"] },
   { key: "base", label: "Base price", actions: ["set", "adjustAmount", "adjustPercent"] },
-  { key: "margin", label: "Margin", actions: ["set", "adjustAmount"] },
+  { key: "margin", label: "Margin", actions: ["set", "adjustAmount", "add", "replace"] },
   { key: "fee", label: "Fees", actions: ["add", "replace", "remove"] },
   { key: "tax", label: "Taxes", actions: ["add", "replace", "remove"] },
   { key: "adder", label: "Adders", actions: ["add", "replace", "remove"] },
@@ -160,10 +161,12 @@ export function actionLabel(s: ChangeSetting, a: ChangeAction) {
       return "Adjust by ($/gal)";
     case "adjustPercent":
       return "Adjust by (%)";
+    /* ONE MARGIN PER CONFIGURATION (Yash, 2026-12-29): Add fills the records
+       that have none; Replace with puts it on every one. */
     case "add":
-      return "Add";
+      return s === "margin" ? "Add template" : "Add";
     case "replace":
-      return "Replace with";
+      return s === "margin" ? "Replace with template" : "Replace with";
     case "remove":
       return "Remove";
     case "passThrough":
@@ -194,9 +197,10 @@ export function actionsFor(s: ChangeSetting, others: ChangeRow[], source: Source
 }
 
 /** What the value cell takes for a setting. */
-export function valueKind(s: ChangeSetting | ""): "none" | "rateType" | "amount" | "entities" {
+export function valueKind(s: ChangeSetting | "", a?: ChangeAction): "none" | "rateType" | "amount" | "entities" {
   if (!s) return "none";
   if (s === "rateType" || s === "market" || s === "freight") return "rateType";
+  if (s === "margin" && (a === "add" || a === "replace")) return "entities";
   if (s === "base" || s === "margin") return "amount";
   return "entities";
 }
@@ -211,7 +215,7 @@ export interface ChangeRow {
 
 /** A change is filled when it has what its setting and action need. */
 export function changeReady(c: ChangeRow) {
-  const k = valueKind(c.setting);
+  const k = valueKind(c.setting, c.action);
   if (k === "none") return false;
   /* No markup bills the vendor's figure as it is. */
   if (c.action === "passThrough") return true;
@@ -609,6 +613,7 @@ function applyChange(r: ConfigRow, c: ChangeRow): ConfigRow {
     if (c.action === "adjustAmount") return { ...r, base: round4(r.base + a) };
     return { ...r, base: round4(r.base * (1 + a / 100)) };
   }
+  if (s === "margin" && (c.action === "add" || c.action === "replace")) return c.action === "add" && r.margin ? r : { ...r, margin: c.entityIds[0] };
   if (s === "margin") return { ...r, margin: marginOf(c.action === "set" ? num(c.amount) : round4(marginValue(r.margin) + num(c.amount))) };
   if (s !== "adder" && c.action === "passThrough")
     return r.channel === "3pl" ? { ...r, passThrough: { ...NO_PASS, ...r.passThrough, [s]: { on: true, value: c.amount } } } : r;
@@ -663,7 +668,7 @@ export interface Preview {
 }
 
 /** WHY AN AMOUNT CANNOT BE ADDED TO A MARGIN — said beside the record. */
-const MARGIN_SKIP = { order: "Margin is an order-level template", template: "Margin is linked to a template", percent: "Margin is a percent" } as const;
+const MARGIN_SKIP = { order: "Margin is an order-level template", template: "Margin is linked to a template", percent: "Margin is a percent", has: "Already has a margin" } as const;
 export const isMarginSkip = (reason?: string) => (Object.values(MARGIN_SKIP) as string[]).includes(reason ?? "");
 
 /** What one rule does to one price. */
@@ -706,9 +711,10 @@ export function previewRow(def: RuleDef, r: ConfigRow, ents: EntityMap, adjusted
      keeps its own; one Not set takes the amount, up or down (Yash, 2026-12-29). */
   if (changes.some((c) => c.setting === "margin" && c.action === "adjustAmount") && r.configured) {
     const t = isTemplate(r.margin) ? ents.get(r.margin) : undefined;
-    const reason = t ? (t.margin?.rateKind === "volume" && t.margin.basis === "order" ? MARGIN_SKIP.order : MARGIN_SKIP.template) : isPercentMargin(r.margin) ? MARGIN_SKIP.percent : null;
+    const reason = t ? (isOrderLevel(t) ? MARGIN_SKIP.order : MARGIN_SKIP.template) : isPercentMargin(r.margin) ? MARGIN_SKIP.percent : null;
     if (reason) return { ...base, outcome: "skipped", reason };
   }
+  if (r.configured && r.margin && changes.some((c) => c.setting === "margin" && c.action === "add")) return { ...base, outcome: "skipped", reason: MARGIN_SKIP.has };
   let next: ConfigRow = { ...r, configured: true };
   for (const c of changes) next = applyChange(next, c);
   if (next.base < 0) return { ...base, outcome: "skipped", reason: "Base price would fall below zero" };

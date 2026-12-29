@@ -75,6 +75,8 @@ export interface MarginProductRow {
   products: string[];
   kind: "Fixed" | "Volume based";
   rate: number;
+  /** Volume based: this row's own tiers. */
+  tiers?: VolumeTier[];
 }
 export interface VolumeTier {
   from: number;
@@ -86,7 +88,9 @@ export interface MarginShape {
   appliesTo: "all" | "specific";
   rateKind: "fixed" | "volume";
   unit: "$/gal" | "%";
-  /** Volume based: the tier is picked by each line's gallons, or the order's. */
+  /** WHAT IT IS APPLIED ON (as dev, Yash 2026-12-29): "line" is the product
+   *  level, "order" the order level — a fixed amount is then for the whole
+   *  order, and a volume tier is picked by the order's gallons. */
   basis: "line" | "order";
   tiers: VolumeTier[];
   productRows: MarginProductRow[];
@@ -104,6 +108,7 @@ const MARGIN_SEED: [string, number, string, Partial<MarginShape>?][] = [
   ["Rack Plus Margin", 5, "Percent over the rack price", { unit: "%" }],
   ["Tank Wagon Volume Margin", 0.3, "Tank wagon drops, by gallons on the line", { rateKind: "volume", tiers: [{ from: 0, to: 500, rate: 0.3 }, { from: 501, to: 1500, rate: 0.24 }, { from: 1501, to: null, rate: 0.18 }] }],
   ["Order Total Margin", 0.32, "Mixed drops, by gallons on the whole order", { rateKind: "volume", basis: "order", tiers: [{ from: 0, to: 300, rate: 0.32 }, { from: 301, to: 1500, rate: 0.25 }, { from: 1501, to: null, rate: 0.16 }] }],
+  ["Delivery Stop Margin", 45, "One amount for the whole order", { basis: "order" }],
 ];
 /** The gallons a volume margin is read at where there is no order. */
 const MARGIN_GALLONS = 1000;
@@ -131,13 +136,25 @@ export const setLiveEntities = (list: Entity[]) => {
   LIVE = new Map(list.map((e) => [e.id, e]));
 };
 const dollars = (n: number) => `${n < 0 ? "−" : ""}$${Math.abs(n).toFixed(Math.max(2, (String(Math.abs(n)).split(".")[1] ?? "").length))}`;
-/** A template's rate, as the lists print it: "$0.18", "5%", "$0.16 – $0.32". */
+/** Applied on the whole order; not offered where a margin is for one product,
+ *  vendor or hub. */
+export const isOrderLevel = (e: Entity | undefined) => e?.margin?.basis === "order";
+/** A fixed amount for the whole order, in $. */
+export const isOrderAmount = (e: Entity | undefined) => isOrderLevel(e) && e!.margin!.rateKind === "fixed" && e!.margin!.unit !== "%";
+/** A product row's rates — its tiers', or its one. */
+const rowRates = (r: MarginProductRow) => (r.kind === "Volume based" && r.tiers?.length ? r.tiers.map((t) => t.rate) : [r.rate]);
+/** Every rate a template holds. */
+export function templateRates(e: Entity | undefined): number[] {
+  const m = e?.margin ?? FIXED_MARGIN;
+  return m.appliesTo === "specific" ? m.productRows.flatMap(rowRates) : m.rateKind === "volume" ? m.tiers.map((t) => t.rate) : [e?.value ?? 0];
+}
+/** A template's rate, as the lists print it: "$0.18", "5%", "$45.00/order", "$0.16 – $0.32". */
 export function templateRate(e: Entity | undefined): string {
   const m = e?.margin ?? FIXED_MARGIN;
-  const rates = m.appliesTo === "specific" ? m.productRows.map((r) => r.rate) : m.rateKind === "volume" ? m.tiers.map((t) => t.rate) : [e?.value ?? 0];
+  const rates = templateRates(e);
   if (!rates.length) return NO_MARGIN;
   const [lo, hi] = [Math.min(...rates), Math.max(...rates)];
-  const one = (n: number) => (m.unit === "%" && m.appliesTo === "all" && m.rateKind === "fixed" ? `${n}%` : dollars(n));
+  const one = (n: number) => (m.unit === "%" && m.appliesTo === "all" && m.rateKind === "fixed" ? `${n}%` : isOrderAmount(e) ? `${dollars(n)}/order` : dollars(n));
   return lo === hi ? one(lo) : `${one(lo)} – ${one(hi)}`;
 }
 /** …by its id, as it stands. */
@@ -158,13 +175,20 @@ export interface MarginBasis {
   gallons?: number;
   orderGallons?: number;
 }
+const productRowOf = (m: MarginShape, b: MarginBasis) => {
+  const name = b.productId ? productOf(b.productId).name : "";
+  return m.productRows.find((r) => r.products.includes(name));
+};
 /** The tier a volume margin lands on. */
 export function marginTier(e: Entity | undefined, b: MarginBasis): VolumeTier | null {
   const m = e?.margin;
-  if (!m || m.rateKind !== "volume" || m.appliesTo === "specific" || !m.tiers.length) return null;
+  if (!m) return null;
+  const row = m.appliesTo === "specific" ? productRowOf(m, b) : undefined;
+  const tiers = m.appliesTo === "specific" ? (row?.kind === "Volume based" ? (row.tiers ?? []) : []) : m.rateKind === "volume" ? m.tiers : [];
+  if (!tiers.length) return null;
   const line = b.gallons ?? MARGIN_GALLONS;
   const g = m.basis === "order" ? (b.orderGallons ?? line) : line;
-  return m.tiers.find((t) => g >= t.from && (t.to === null || g <= t.to)) ?? m.tiers[m.tiers.length - 1];
+  return tiers.find((t) => g >= t.from && (t.to === null || g <= t.to)) ?? tiers[tiers.length - 1];
 }
 /** A margin in $/gal; null when none applies here (never $0.00). */
 export function marginRate(v: string | undefined, b: MarginBasis, ents: EntityMap = LIVE): number | null {
@@ -174,10 +198,11 @@ export function marginRate(v: string | undefined, b: MarginBasis, ents: EntityMa
   if (!e) return null;
   const m = e.margin ?? FIXED_MARGIN;
   if (m.appliesTo === "specific") {
-    const name = b.productId ? productOf(b.productId).name : "";
-    return m.productRows.find((r) => r.products.includes(name))?.rate ?? null;
+    return marginTier(e, b)?.rate ?? productRowOf(m, b)?.rate ?? null;
   }
   if (m.rateKind === "volume") return marginTier(e, b)?.rate ?? null;
+  /* ONE AMOUNT FOR THE ORDER, spread over its gallons. */
+  if (isOrderAmount(e)) return (e.value ?? 0) / (b.orderGallons || b.gallons || MARGIN_GALLONS);
   return m.unit === "%" ? round4((b.base * (e.value ?? 0)) / 100) : (e.value ?? 0);
 }
 /** SET, INHERITED OR NOT SET (PRI-265) — a ship-to on its customer's pricing

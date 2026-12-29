@@ -2,11 +2,13 @@ import {
   DAY,
   IS_LIST,
   NO_MARGIN,
+  isOrderAmount,
   isPercentMargin,
   isTemplate,
   marginRate,
   marginTier,
   marginText,
+  templateRate,
   type MarginBasis,
   type VolumeTier,
   NOW,
@@ -189,14 +191,15 @@ export function buildOrders(
     const later = e && (edits.get(v) ?? []).filter((x) => x.c.effectiveAt > t).sort((x, y) => x.c.effectiveAt - y.c.effectiveAt)[0];
     /* One fixed rate then: "$0.15" or "5%". */
     const then = later?.l.before.split(" · ")[1]?.replace("$", "").replace("−", "-");
-    const rate = then && !then.includes("–") && then !== NO_MARGIN ? marginRate(then, b, ents) : marginRate(v, b, ents);
+    const thenOrder = then?.endsWith("/order") ? Number(then.replace("/order", "")) / (b.orderGallons || b.gallons || 1) : null;
+    const rate = thenOrder !== null ? thenOrder : then && !then.includes("–") && then !== NO_MARGIN ? marginRate(then, b, ents) : marginRate(v, b, ents);
     const tier = marginTier(e, b);
     const pct = isPercentMargin(v) ? marginText(v) : then?.endsWith("%") ? then : e?.margin?.unit === "%" && e.margin.rateKind === "fixed" && e.margin.appliesTo === "all" ? `${e.value ?? 0}%` : null;
     return {
       rate: rate ?? 0,
       missing: rate === null,
       name: rate === null ? NO_MARGIN : (e?.name ?? "Margin"),
-      by: tier ? `${tierText(tier)} ${e!.margin!.basis === "order" ? "on the order" : "on the line"}` : pct ? `${pct} of base price` : "Fixed",
+      by: tier ? `${tierText(tier)} ${e!.margin!.basis === "order" ? "on the order" : "on the line"}` : thenOrder !== null ? `$${then}` : isOrderAmount(e) && !then ? templateRate(e) : pct ? `${pct} of base price` : "Fixed",
     };
   };
 

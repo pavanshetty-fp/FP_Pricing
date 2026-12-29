@@ -29,8 +29,8 @@ import { HangingPick, addPicked } from "./HangingPick";
 import { PendingStrip, attend } from "../PendingStrip";
 import { CELL, RecordSheet } from "../RecordSheet";
 import { ActivityCard, RailCard, SheetRail, type TimelineEntry } from "../SheetCards";
-import { NOW, customerOf, fmtWhen, money, passes, plural, productOf, readSetting, shiptoOf, uniq, type ConfigRow, type EntityMap } from "./changeLog";
-import { MarginCellInput } from "./MarginInput";
+import { NOW, customerOf, fmtWhen, money, passes, plural, productOf, readSetting, shiptoOf, templateRate, uniq, type ConfigRow, type EntityMap } from "./changeLog";
+import { MarginCellInput, MarginTemplateCell } from "./MarginInput";
 import { cleanPercent, passText } from "./PassThrough";
 import { CATEGORIES, CUSTOMERS, PRODUCTS, SHIPTOS } from "./seed";
 import { RecordViews, type ViewRow, type ViewTab } from "../masterdata/RecordViews";
@@ -178,6 +178,7 @@ function WhatChanged({
   if (!ready.length || !rows.length) return null;
   const withValue = (id: string) => {
     const e = ents.get(id);
+    if (e?.setting === "margin") return `${e.name}: ${templateRate(e)}`;
     return typeof e?.value === "number" ? `${e.name}: ${money(e.value)}` : (e?.name ?? id);
   };
   const text = (c: ChangeRow) => {
@@ -1702,7 +1703,7 @@ function ChangeSection({ source, changes, onChange, entities }: { source: Source
         <tbody>
           {changes.map((c, i) => {
             const others = changes.filter((_, k) => k !== i);
-            const kind = valueKind(c.setting);
+            const kind = valueKind(c.setting, c.action);
             const own = c.setting && c.setting !== "base" && c.setting !== "margin" ? entities.filter((e) => e.setting === ENTITY_SETTING[c.setting as Exclude<ChangeSetting, "base" | "margin">]) : [];
             /* A MARKET IS SET TO ONE MARKET, OR TO NEAREST MARKET — first. */
             const choices = c.setting === "market" ? [{ id: NEAREST_ID, setting: "market", name: NEAREST_MARKET }, ...own] : own;
@@ -1770,6 +1771,8 @@ function ChangeSection({ source, changes, onChange, entities }: { source: Source
                       aria-label={`Value, change ${i + 1}`}
                       onChange={(name) => setRow(i, { entityIds: [idOf(name)] })}
                     />
+                  ) : c.setting === "margin" && kind === "entities" ? (
+                    <MarginTemplateCell value={c.entityIds[0] ?? ""} perProduct={source === "3pl"} aria-label={`Value, change ${i + 1}`} onChange={(id) => setRow(i, { entityIds: id ? [id] : [] })} />
                   ) : kind === "entities" && c.action !== "passThrough" ? (
                     <TableCellMultiSelect
                       values={c.entityIds.map(nameOf)}
@@ -1859,7 +1862,7 @@ function Settings({ changes, ents }: { changes: ChangeRow[]; ents: EntityMap }) 
                       <div key={id} className="flex items-baseline justify-between gap-3 text-sm">
                         <span className="min-w-0 truncate text-foreground">{e?.name ?? id}</span>
                         <span className="shrink-0 tabular-nums text-muted-foreground">
-                          {e?.value === undefined ? "" : c.action === "replace" ? money(e.value) : signed(c.action === "remove" ? -e.value : e.value)}
+                          {e?.setting === "margin" ? templateRate(e) : e?.value === undefined ? "" : c.action === "replace" ? money(e.value) : signed(c.action === "remove" ? -e.value : e.value)}
                         </span>
                       </div>
                     );

@@ -51,7 +51,7 @@ import { NO_PASS, PassThroughSection, passNote, passText } from "./PassThrough";
 import { BreakdownPopover } from "../BreakdownCard";
 import { SelectionTabsMultiSelect } from "./SelectionTabsMultiSelect";
 import { addEntity, configureTplShiptos, configureShiptos, metaOf, existingOff, jobFor, MARGIN_FROM_LABEL, jobMessage, modeOf, nearestFrom, saveDraftMarket, saveMarginSource, multiFeeRows, saveMultiFee, type MultiFeeTarget, type MarginFrom, type MarginSource, shiptoPoint, savePricing, setShiptoMode, useChangeLog } from "./changeLogStore";
-import { MarginCellInput, MarginInput } from "./MarginInput";
+import { MarginCellInput, MarginInput, MarginVersionSwitch } from "./MarginInput";
 import { PendingStrip, attend } from "../PendingStrip";
 import { Progress } from "@/components/ui/progress";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -846,7 +846,7 @@ function PricingSheetBody({
             />
           ) : (
             (isRow || source === "customer") && (
-              <SheetSection title="Margin">
+              <SheetSection title="Margin" action={<MarginVersionSwitch />}>
                 <div className="grid grid-cols-2 gap-4">
                   <MarginInput value={draft.margin[0] ?? ""} onChange={setMargin} priceOf={priceWith} aria-label="Margin" />
                 </div>
@@ -854,7 +854,7 @@ function PricingSheetBody({
             )
           )}
           {!isRow && source === "hub" && (
-            <SheetSection title="Margins by hub" flush>
+            <SheetSection title="Margins by hub" flush action={<MarginVersionSwitch />}>
               <div className="border-b border-border p-3">
                 <div className="relative">
                   <Search className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
@@ -875,6 +875,7 @@ function PricingSheetBody({
                         <td className="px-3 py-3">{h}</td>
                         <td className="relative border-l border-border p-0">
                           <MarginCellInput
+                            perProduct
                             value={margins.hubs[h] ?? ""}
                             onChange={(v) => setMargins((m) => ({ ...m, hubs: { ...m.hubs, [h]: v } }))}
                             aria-label={`Margin for ${h}`}
@@ -1141,12 +1142,13 @@ function VendorMarginTable({
   const takenBy = (id: string) => rows.filter((r) => r.id !== id).flatMap((r) => r.vendors);
   const left = defaultVendors(rows).length;
   const marginCell = (v: string, onChange: (v: string) => void, label: string) => (
-    <MarginCellInput value={v} onChange={onChange} aria-label={label} />
+    <MarginCellInput perProduct value={v} onChange={onChange} aria-label={label} />
   );
   return (
     <SheetSection
       title="Margin"
       flush
+      action={<MarginVersionSwitch />}
       /* THE ADD HANGS OFF THE TABLE (FPDS Hanging add), as on every table that grows. */
       hanging={<HangingAdd label="Add vendor margin" disabled={!left} onClick={() => onRows([...rows, { id: `vm-${Date.now()}`, vendors: [], margin: "" }])} />}
     >

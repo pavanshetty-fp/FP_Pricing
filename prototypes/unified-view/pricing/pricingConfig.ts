@@ -123,7 +123,7 @@ export function listCell(row: ConfigRow, setting: Setting, ents: EntityMap, one:
 
 /** "+4¢" — the adders' total, as the production table shows it. */
 export const centsOf = (v: number) => `${v >= 0 ? "+" : "−"}${Number((Math.abs(v) * 100).toFixed(2))}¢`;
-export const perGal = (v: number) => `$${v.toFixed(4)}`;
+export const perGal = (v: number) => `${v < 0 ? "−" : ""}$${Math.abs(v).toFixed(4)}`;
 
 /** Customer pricing: one record per customer, inherited by its ship-tos that
  *  are not priced on their own (or from a hub). */

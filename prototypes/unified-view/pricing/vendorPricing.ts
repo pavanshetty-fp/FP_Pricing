@@ -1,5 +1,5 @@
 import { CUSTOMERS } from "./seed";
-import { marginText, marginValue, type ConfigRow, type Entity, type VendorMarginRow } from "./changeLog";
+import { NO_MARGIN, isPercentMargin, isTemplate, marginRate, marginText, marginValue, templateRateOf, type ConfigRow, type Entity, type VendorMarginRow } from "./changeLog";
 import { VENDORS } from "./vendors";
 
 /*
@@ -93,11 +93,18 @@ export function seedTplRows(fp: ConfigRow[]): ConfigRow[] {
 
 // ------------------------------------------------------------ per vendor --
 
-type Margins = Pick<ConfigRow, "margin" | "vendorMargins">;
+type Margins = Pick<ConfigRow, "margin" | "vendorMargins"> & Partial<Pick<ConfigRow, "productId">>;
 
-/** The margin one vendor gets, $/gal: its own row's if one names it, else the default. */
-export const marginForVendor = (r: Margins, vendor: string) =>
-  marginValue(((r.vendorMargins ?? []).find((x) => x.vendors.includes(vendor)) ?? r).margin);
+/** The margin one vendor gets: its own row's if one names it, else the default. */
+export const marginForVendor = (r: Margins, vendor: string) => ((r.vendorMargins ?? []).find((x) => x.vendors.includes(vendor)) ?? r).margin;
+/** In $/gal. A % is of the vendor's price, which Pricing does not hold. */
+const rateFor = (r: Margins, v: string) => (percentOf(v) === null ? (marginRate(v, { base: 0, productId: r.productId }) ?? 0) : 0);
+/** A margin's percent, typed or a template's; null when it is $/gal. */
+export const percentOf = (v: string): number | null => {
+  if (isPercentMargin(v)) return marginValue(v);
+  const rate = isTemplate(v) ? templateRateOf(v) : "";
+  return rate.endsWith("%") ? marginValue(rate) : null;
+};
 
 /** Vendors the default row still covers. */
 export function defaultVendors(rows: VendorMarginRow[] | undefined): string[] {
@@ -105,22 +112,35 @@ export function defaultVendors(rows: VendorMarginRow[] | undefined): string[] {
   return VENDORS.filter((v) => !named.has(v));
 }
 
-/** Every vendor's margin, $/gal. */
-export const vendorMarginLines = (r: Margins) => VENDORS.map((v) => ({ who: v, value: marginForVendor(r, v) }));
+/** Every vendor's margin, as it reads. */
+export const vendorMarginLines = (r: Margins) => VENDORS.map((v) => ({ who: v, value: marginText(marginForVendor(r, v)) }));
 
 /** Min and max margin across vendors, $/gal. */
 export function marginRange(r: Margins): { min: number; max: number } {
-  const vals = VENDORS.map((v) => marginForVendor(r, v));
+  const vals = VENDORS.map((v) => rateFor(r, marginForVendor(r, v)));
   return { min: Math.min(...vals), max: Math.max(...vals) };
 }
 
+/** What goes on the vendor's price: the margins across vendors, plus `rest`
+ *  ($/gal of fees, taxes…). "$0.1500 – $0.2200", "5%", "5% + $0.2640". */
+export function onVendorText(r: Margins, rest = 0): string {
+  const all = [...new Set(VENDORS.map((v) => marginForVendor(r, v)))];
+  const pct = all.map(percentOf);
+  if (pct.every((p) => p === null)) {
+    if (!rest && all.every((v) => !v)) return NO_MARGIN;
+    const m = marginRange(r);
+    return rangeText(m.min + rest, m.max + rest);
+  }
+  return all.length === 1 ? `${pct[0]}%${rest ? ` + ${money4(rest)}` : ""}` : "Varies by vendor";
+}
+
 /** The margins across a record's vendors, as the filter lists them. */
-export const vendorMarginTexts = (r: Margins) => [...new Set(VENDORS.map((v) => marginText(String(marginForVendor(r, v)))))];
+export const vendorMarginTexts = (r: Margins) => [...new Set(VENDORS.map((v) => marginText(marginForVendor(r, v))))];
 
 /** How many margin rows apply — the default (while it covers a vendor) and
  *  each vendor-specific row that names a vendor. */
 export const marginRowCount = (r: Margins) => (r.vendorMargins ?? []).filter((x) => x.vendors.length).length + (defaultVendors(r.vendorMargins).length ? 1 : 0);
 
-export const money4 = (v: number) => `$${v.toFixed(4)}`;
+export const money4 = (v: number) => `${v < 0 ? "−" : ""}$${Math.abs(v).toFixed(4)}`;
 /** "$0.1500" or "$0.1500 – $0.2200". */
 export const rangeText = (min: number, max: number) => (Math.abs(max - min) < 1e-9 ? money4(min) : `${money4(min)} – ${money4(max)}`);

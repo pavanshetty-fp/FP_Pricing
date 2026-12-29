@@ -60,27 +60,134 @@ export interface Entity {
   id: string;
   setting: Setting;
   name: string;
-  /** $/gal, for fee, tax and adder. */
+  /** $/gal, for margin, fee, tax and adder (a % margin's percent). */
   value?: number;
   desc?: string;
+  /** A margin template's shape; absent is one fixed $/gal rate. */
+  margin?: MarginShape;
 }
 
-/* MARGIN IS A TYPED VALUE (Yash, 2026-12-22) — $/gal on the record, not an
-   artifact picked from Pricing setup. Kept as typed; blank is $0.00. */
+/* A MARGIN IS TYPED OR A TEMPLATE (PRI-265, Yash 2026-12-29). A record holds
+   one margin, as a string: "" is Not set, "0.18" is $/gal, "5%" is a percent
+   of the base price, "m-…" links a template from Pricing setup › Margin. */
+export interface MarginProductRow {
+  category: string;
+  products: string[];
+  kind: "Fixed" | "Volume based";
+  rate: number;
+}
+export interface VolumeTier {
+  from: number;
+  to: number | null;
+  rate: number;
+}
+/** What a margin template says beyond its name. */
+export interface MarginShape {
+  appliesTo: "all" | "specific";
+  rateKind: "fixed" | "volume";
+  unit: "$/gal" | "%";
+  /** Volume based: the tier is picked by each line's gallons, or the order's. */
+  basis: "line" | "order";
+  tiers: VolumeTier[];
+  productRows: MarginProductRow[];
+}
+export const FIXED_MARGIN: MarginShape = { appliesTo: "all", rateKind: "fixed", unit: "$/gal", basis: "line", tiers: [], productRows: [] };
 const MARGIN_RATES = ["0.15", "0.18", "0.12", "0.22", "0.26", "0.16", "0.1", "0.03", "0.21"];
-/** A typed margin as a number; blank is 0. */
-export const marginValue = (v: string | undefined) => Math.round((Number(v) || 0) * 10000) / 10000;
-/** A typed margin as the record keeps it: "0.180" → "0.18". */
-export const marginOf = (v: string | number | undefined) => String(marginValue(String(v ?? "")));
-/** "0.21" → "$0.21", at the precision typed. */
-export const marginText = (v: string | undefined) => {
-  const n = marginValue(v);
-  return `${n < 0 ? "−" : ""}$${Math.abs(n).toFixed(Math.max(2, (String(n).split(".")[1] ?? "").length))}`;
+const MARGIN_SEED: [string, number, string, Partial<MarginShape>?][] = [
+  ["Standard Rack Margin", 0.15, "Default margin for rack-priced accounts"],
+  ["Fleet Contract Margin", 0.18, "Contracted fleet accounts on the Gulf Coast"],
+  ["Ag Co-op Margin", 0.12, "Agricultural co-operative members"],
+  ["Oilfield Account Margin", 0.22, "Well-service and frac accounts in the Permian"],
+  ["Marine Bunker Margin", 0.26, "Dockside and offshore marine deliveries"],
+  ["Contractor Margin", 0.16, "Construction and aggregates contractors"],
+  ["Municipal Bid Margin", 0.1, "Awarded city and county bids"],
+  ["Rack Plus Margin", 5, "Percent over the rack price", { unit: "%" }],
+  ["Tank Wagon Volume Margin", 0.3, "Tank wagon drops, by gallons on the line", { rateKind: "volume", tiers: [{ from: 0, to: 500, rate: 0.3 }, { from: 501, to: 1500, rate: 0.24 }, { from: 1501, to: null, rate: 0.18 }] }],
+  ["Order Total Margin", 0.32, "Mixed drops, by gallons on the whole order", { rateKind: "volume", basis: "order", tiers: [{ from: 0, to: 300, rate: 0.32 }, { from: 301, to: 1500, rate: 0.25 }, { from: 1501, to: null, rate: 0.16 }] }],
+];
+/** The gallons a volume margin is read at where there is no order. */
+const MARGIN_GALLONS = 1000;
+const round4 = (n: number) => Math.round(n * 10000) / 10000;
+export const isTemplate = (v: string | undefined) => !!v && v.startsWith("m-");
+export const isPercentMargin = (v: string | undefined) => !!v && v.endsWith("%");
+/** A typed margin as a number, its unit aside; blank is 0. */
+export const marginValue = (v: string | undefined) => round4(Number((v ?? "").replace("%", "")) || 0);
+/** A margin as the record keeps it: "0.180" → "0.18"; a template as it is. */
+export const marginOf = (v: string | number | undefined): string => {
+  const s = String(v ?? "").trim();
+  if (!s || s === "%" || isTemplate(s)) return s === "%" ? "" : s;
+  return `${marginValue(s)}${isPercentMargin(s) ? "%" : ""}`;
 };
-/** What a margin input lets through: digits and one point, so never negative. */
-export const cleanMargin = (v: string) => v.replace(/[^0-9.]/g, "").replace(/(\..*)\./g, "$1");
-/** An entity's name; a margin's is its value. */
-const nameFor = (s: Setting, id: string, ents: EntityMap) => (s === "margin" ? marginText(id) : (ents.get(id)?.name ?? id));
+/** What a margin input lets through: a leading minus, digits and one point. */
+export const cleanMargin = (v: string) =>
+  v.replace(/[−–]/g, "-").replace(/[^0-9.-]/g, "").replace(/(?!^)-/g, "").replace(/(\..*)\./g, "$1");
+/** $10 OR MORE A GALLON, plus or minus, is asked about: cents typed as dollars. */
+export const isUnusualMargin = (v: string) => !isTemplate(v) && !isPercentMargin(v) && Math.abs(marginValue(v)) >= 10;
+
+/* THE TEMPLATES AS THEY STAND — the store keeps this current, so a margin
+   reads the same everywhere without handing the entities around. */
+let LIVE: EntityMap = new Map();
+export const setLiveEntities = (list: Entity[]) => {
+  LIVE = new Map(list.map((e) => [e.id, e]));
+};
+const dollars = (n: number) => `${n < 0 ? "−" : ""}$${Math.abs(n).toFixed(Math.max(2, (String(Math.abs(n)).split(".")[1] ?? "").length))}`;
+/** A template's rate, as the lists print it: "$0.18", "5%", "$0.16 – $0.32". */
+export function templateRate(e: Entity | undefined): string {
+  const m = e?.margin ?? FIXED_MARGIN;
+  const rates = m.appliesTo === "specific" ? m.productRows.map((r) => r.rate) : m.rateKind === "volume" ? m.tiers.map((t) => t.rate) : [e?.value ?? 0];
+  if (!rates.length) return NO_MARGIN;
+  const [lo, hi] = [Math.min(...rates), Math.max(...rates)];
+  const one = (n: number) => (m.unit === "%" && m.appliesTo === "all" && m.rateKind === "fixed" ? `${n}%` : dollars(n));
+  return lo === hi ? one(lo) : `${one(lo)} – ${one(hi)}`;
+}
+/** …by its id, as it stands. */
+export const templateRateOf = (id: string) => templateRate(LIVE.get(id));
+/** A margin's word for having none (UX-167). */
+export const NO_MARGIN = "Not set";
+/** How a margin reads: "$0.18", "5%", the template's name, or "Not set". */
+export const marginText = (v: string | undefined, ents: EntityMap = LIVE): string =>
+  !v ? NO_MARGIN : isTemplate(v) ? (ents.get(v)?.name ?? v) : isPercentMargin(v) ? `${marginValue(v)}%` : dollars(marginValue(v));
+/** The same in a sentence — a typed one carries its unit. */
+export const marginSaid = (v: string | undefined, ents?: EntityMap) => (!v || isTemplate(v) || isPercentMargin(v) ? marginText(v, ents) : `${marginText(v, ents)}/gal`);
+
+export interface MarginBasis {
+  /** The base price a % is taken of. */
+  base: number;
+  productId?: string;
+  /** This line's gallons, and the whole order's. */
+  gallons?: number;
+  orderGallons?: number;
+}
+/** The tier a volume margin lands on. */
+export function marginTier(e: Entity | undefined, b: MarginBasis): VolumeTier | null {
+  const m = e?.margin;
+  if (!m || m.rateKind !== "volume" || m.appliesTo === "specific" || !m.tiers.length) return null;
+  const line = b.gallons ?? MARGIN_GALLONS;
+  const g = m.basis === "order" ? (b.orderGallons ?? line) : line;
+  return m.tiers.find((t) => g >= t.from && (t.to === null || g <= t.to)) ?? m.tiers[m.tiers.length - 1];
+}
+/** A margin in $/gal; null when none applies here (never $0.00). */
+export function marginRate(v: string | undefined, b: MarginBasis, ents: EntityMap = LIVE): number | null {
+  if (!v) return null;
+  if (!isTemplate(v)) return isPercentMargin(v) ? round4((b.base * marginValue(v)) / 100) : marginValue(v);
+  const e = ents.get(v);
+  if (!e) return null;
+  const m = e.margin ?? FIXED_MARGIN;
+  if (m.appliesTo === "specific") {
+    const name = b.productId ? productOf(b.productId).name : "";
+    return m.productRows.find((r) => r.products.includes(name))?.rate ?? null;
+  }
+  if (m.rateKind === "volume") return marginTier(e, b)?.rate ?? null;
+  return m.unit === "%" ? round4((b.base * (e.value ?? 0)) / 100) : (e.value ?? 0);
+}
+/** SET, INHERITED OR NOT SET (PRI-265) — a ship-to on its customer's pricing
+ *  inherits the margin; one with its own pricing and none set has none. */
+export type MarginState = "set" | "inherited" | "notSet";
+export const marginStateOf = (r: Pick<ConfigRow, "margin" | "applied" | "base" | "productId">, ents?: EntityMap): MarginState =>
+  marginRate(r.margin, r, ents) === null ? "notSet" : r.applied === "customer" ? "inherited" : "set";
+
+/** An entity's name; a typed margin's is its value. */
+const nameFor = (s: Setting, id: string, ents: EntityMap) => (s === "margin" ? marginText(id, ents) : (ents.get(id)?.name ?? id));
 
 const FEE_SEED: [string, number, string][] = [
   ["Environmental Fee", 0.02, "State environmental recovery"],
@@ -134,6 +241,7 @@ const ent = (setting: Setting, prefix: string) => ([name, value, desc]: [string,
   ({ id: `${prefix}-${slug(name)}`, setting, name, value, desc });
 
 export const ENTITIES: Entity[] = [
+  ...MARGIN_SEED.map(([name, value, desc, shape]): Entity => ({ ...ent("margin", "m")([name, value, desc]), margin: { ...FIXED_MARGIN, ...shape } })),
   ...FEE_SEED.map(ent("fee", "f")),
   ...TAX_SEED.map(ent("tax", "t")),
   ...ADDER_SEED.map(ent("adder", "a")),
@@ -154,7 +262,7 @@ export interface ConfigRow {
   productId: string;
   rateType: string;
   market: string;
-  /** $/gal, as typed. */
+  /** Typed ("0.18", "5%"), a template ("m-…"), or "" for Not set. */
   margin: string;
   fees: string[];
   taxes: string[];
@@ -196,7 +304,7 @@ export const passes = (r: Pick<ConfigRow, "channel" | "passThrough">, kind: Pass
 export interface VendorMarginRow {
   id: string;
   vendors: string[];
-  /** $/gal, as typed; blank is $0.00. */
+  /** As a record's: typed, a template, or "" for Not set. */
   margin: string;
 }
 
@@ -221,6 +329,20 @@ const CUSTOMER_MARGIN: Record<string, number> = {
   coastal: 0.1,
   natchez: 0.15,
 };
+
+/** Customers whose margin is a template. */
+const CUSTOMER_TEMPLATE: Record<string, string> = { "delta-ag": "m-ag-co-op-margin", gulf: "m-fleet-contract-margin", pelican: "m-tank-wagon-volume-margin" };
+/** A ship-to priced on its own: mostly typed; some templates, a few below the
+ *  rack, at $0.00, in % or with none set. */
+function ownMargin(id: string, usual: number): string {
+  const h = hash(`om${id}`);
+  if (h > 0.94) return "";
+  if (h > 0.9) return "0";
+  if (h > 0.85) return "-0.05";
+  if (h > 0.8) return "5%";
+  if (h > 0.6) return pick(["m-standard-rack-margin", "m-oilfield-account-margin", "m-tank-wagon-volume-margin", "m-order-total-margin", "m-rack-plus-margin"], `ot${id}`);
+  return marginOf(hash(`fr${id}`) > 0.7 ? usual + 0.03 : usual);
+}
 
 /** The first two ShipTos on Configuration (OnSite): every case lands on them. */
 const DEMO_SHIPTOS = SHIPTOS.filter((st) => st.customerId === "onsite").slice(0, 2).map((st) => st.id);
@@ -254,6 +376,7 @@ function seedRows(): ConfigRow[] {
     return [...picks, ...extra].map((p): ConfigRow => {
       const id = `${s.id}~${p.id}`;
       const margin = CUSTOMER_MARGIN[s.customerId] ?? 0.15;
+      const applied: AppliedFrom = setUp(s) ? "customer" : s.customerId === "natchez" ? "shipto" : hash(`ap${s.id}`) > 0.9 ? "hub" : hash(`ap${s.id}`) > 0.6 ? "shipto" : "customer";
       return {
         id,
         customerId: s.customerId,
@@ -261,14 +384,14 @@ function seedRows(): ConfigRow[] {
         productId: p.id,
         rateType: setUp(s) ? "r-opis-rack-avg" : `r-${slug(pick(RATE_TYPES.slice(0, 4), `rt${id}`))}`,
         market: setUp(s) ? "k-midland" : pick(MARKET_BY_STATE[st] ?? ["k-houston"], `mk${s.id}`),
-        margin: marginOf(hash(`fr${s.id}`) > 0.78 ? margin + 0.03 : margin),
+        margin: applied === "shipto" ? ownMargin(id, margin) : (CUSTOMER_TEMPLATE[s.customerId] ?? marginOf(margin)),
         fees: hash(`fd${id}`) > 0.55 ? ["f-environmental-fee", "f-delivery-fee"] : ["f-environmental-fee"],
         taxes: ["t-federal-excise", `t-${st.toLowerCase()}-state-excise`, ...(st === "LA" ? ["t-la-inspection-fee"] : [])].filter((t) => TAX_SEED.some(([nm]) => `t-${slug(nm)}` === t)),
         adders: s.customerId === "gulf" || s.customerId === "pelican" ? ["a-hurricane-season-surcharge"] : [],
         discount: hash(`dc${s.customerId}`) > 0.6 ? 0.01 : 0,
         // Most ShipTos inherit their customer's pricing; some carry their own; a few price from a hub.
         // Natchez prices every ShipTo on its own (its customer record isn't set up).
-        applied: setUp(s) ? "customer" : s.customerId === "natchez" ? "shipto" : hash(`ap${s.id}`) > 0.9 ? "hub" : hash(`ap${s.id}`) > 0.6 ? "shipto" : "customer",
+        applied,
         // A few rows are new and not priced yet — never the demo ShipTos.
         configured: setUp(s) || (!NEW_ACCOUNTS.includes(s.customerId) && (DEMO_SHIPTOS.includes(s.id) || hash(`uc${id}`) < 0.95)),
         base: 2.4 + Math.round(hash(`b${id}`) * 1100) / 1000,
@@ -368,6 +491,8 @@ export interface Edit {
   entityIds: string[];
   /** Edit: the entity's new value. */
   amount?: number;
+  /** Edit: a margin template's new rate, as it reads ("5%", "$0.18 – $0.30"). */
+  rate?: string;
   rowIds: string[];
   /** Made from Customer Pricing (inherited by these rows), not on the rows. */
   via?: "customer";
@@ -490,7 +615,7 @@ export function readSetting(row: ConfigRow, setting: Setting, ents: EntityMap): 
       value: list.reduce((n, x) => n + (x.value ?? 0), 0),
     };
   }
-  if (setting === "margin") return row.margin === "" ? { text: "None", ids: [], value: 0 } : { text: marginText(row.margin), ids: [marginOf(row.margin)], value: marginValue(row.margin) };
+  if (setting === "margin") return { text: marginText(row.margin, ents), ids: row.margin ? [marginOf(row.margin)] : [], value: marginRate(row.margin, row, ents) ?? 0 };
   const id = setting === "rateType" ? row.rateType : row.market;
   if (!id) return { text: "—", ids: [], value: 0 };
   return { text: ents.get(id)?.name ?? "—", ids: [id], value: 0 };
@@ -514,6 +639,8 @@ export function applyEdit(row: ConfigRow, e: Edit): ConfigRow {
     if (e.operation === "remove") return { ...row, [key]: list.filter((x) => !e.entityIds.includes(x)) };
     return row;
   }
+  /* A MARGIN IS CLEARED BY SETTING NOTHING — Not set, never the customer's. */
+  if (e.setting === "margin" && e.operation === "set") return { ...row, margin: e.entityIds[0] ?? "" };
   if (e.operation === "set" && e.entityIds[0]) return { ...row, [e.setting]: e.entityIds[0] };
   return row;
 }
@@ -521,7 +648,9 @@ export function applyEdit(row: ConfigRow, e: Edit): ConfigRow {
 /** A Pricing Setup edit changes the entity itself, so every row using it moves. */
 function rowsUsing(rows: ConfigRow[], id: string, setting: Setting) {
   return rows.filter((r) =>
-    IS_LIST[setting] ? r[ROW_KEY[setting as keyof typeof ROW_KEY]].includes(id) : (r as unknown as Record<string, unknown>)[setting] === id
+    setting === "margin"
+      ? r.margin === id || !!r.vendorMargins?.some((v) => v.margin === id)
+      : IS_LIST[setting] ? r[ROW_KEY[setting as keyof typeof ROW_KEY]].includes(id) : (r as unknown as Record<string, unknown>)[setting] === id
   );
 }
 
@@ -566,17 +695,35 @@ export function project(rows: ConfigRow[], edits: Edit[], ents: EntityMap, befor
     if (e.operation === "edit") {
       const ent0 = (before ?? ents).get(e.entityIds[0]);
       const ent1 = ents.get(e.entityIds[0]);
-      if (!ent0 || !ent1 || ent0.value === ent1.value) continue;
-      for (const row of rowsUsing(rows, e.entityIds[0], e.setting)) {
+      if (!ent0 || !ent1) continue;
+      if (e.setting === "margin") {
+        /* A TEMPLATE'S RATE REACHES EVERY PRICE LINKED TO IT. */
+        for (const row of rowsUsing(rows, ent1.id, "margin")) {
+          const was = marginRate(ent0.id, row, before ?? ents);
+          const now = marginRate(ent1.id, row, ents);
+          const text = (x: Entity, n: number | null) => (x.margin?.appliesTo === "specific" ? (n === null ? NO_MARGIN : dollars(n)) : templateRate(x));
+          if (text(ent0, was) === text(ent1, now)) continue;
+          lines.push({
+            ...lineBase(row, "margin"),
+            before: `${ent0.name} · ${text(ent0, was)}`,
+            after: `${ent1.name} · ${text(ent1, now)}`,
+            beforeIds: [ent0.id],
+            afterIds: [ent1.id],
+            delta: round4((now ?? 0) - (was ?? 0)),
+          });
+        }
+        continue;
+      }
+      if (ent0.value === ent1.value) continue;
+      for (const row of rowsUsing(rows, e.entityIds[0], e.setting))
         lines.push({
           ...lineBase(row, e.setting),
           before: `${ent0.name} · ${money(ent0.value ?? 0)}`,
           after: `${ent1.name} · ${money(ent1.value ?? 0)}`,
           beforeIds: [ent0.id],
           afterIds: [ent1.id],
-          delta: Math.round(((ent1.value ?? 0) - (ent0.value ?? 0)) * 10000) / 10000,
+          delta: round4((ent1.value ?? 0) - (ent0.value ?? 0)),
         });
-      }
       continue;
     }
     for (const id of e.rowIds) {
@@ -648,6 +795,9 @@ export function ordersFor(lines: ImpactLine[], rows: Map<string, ConfigRow>, at:
   return out;
 }
 
+/** A record's new value: a margin template's rate as it was saved, else $/gal. */
+const valueText = (e: Edit) => e.rate ?? money(e.amount ?? 0);
+
 export function editTitle(e: Edit, ents: EntityMap): string {
   const names = e.entityIds.map((id) => nameFor(e.setting, id, ents)).join(", ");
   const s = SETTING_LABEL[e.setting];
@@ -660,11 +810,11 @@ export function editTitle(e: Edit, ents: EntityMap): string {
     case "replace":
       return `${s} updated: ${names}`;
     case "set":
-      return `${s} set to ${names}`;
+      return e.entityIds.length ? `${s} set to ${names}` : `${s} cleared`;
     case "remove":
       return `${names} unassigned`;
     case "edit":
-      return `${names} changed to ${money(e.amount ?? 0)}`;
+      return `${names} changed to ${valueText(e)}`;
     case "create":
       return `${names} created`;
   }
@@ -721,7 +871,7 @@ function backgroundPlans(): Plan[] {
             // The demo ShipTos carry only their curated cases.
             const row = pick(rows.filter((r) => r.customerId === cust && !DEMO_SHIPTOS.includes(r.shiptoId)), `row${seed}`);
             if (kind === "margin") {
-              const to = Math.max(0, marginValue(row.margin) + (hash(`dir${seed}`) > 0.4 ? 1 : -1) * pick([0.005, 0.01, 0.02], `a${seed}`));
+              const to = Math.max(0, (isTemplate(row.margin) || isPercentMargin(row.margin) ? 0.15 : marginValue(row.margin)) + (hash(`dir${seed}`) > 0.4 ? 1 : -1) * pick([0.005, 0.01, 0.02], `a${seed}`));
               return [{ setting: "margin", operation: "set", entityIds: [marginOf(to)], rowIds: [row.id] }];
             }
             if (kind === "fee")
@@ -985,7 +1135,7 @@ export function buildSeed(): Seed {
     // Editing a ShipTo row gives it its own pricing: it stops inheriting the customer's.
     // (Seeded bulk changes are treated as fills that keep the inheritance, so the
     // demo still has customers whose ShipTos inherit; live bulk edits do flip.)
-    const own = p.source === "shiptoInline";
+    const own = p.source === "shiptoInline" || (p.source !== "customer" && edits.some((e) => e.setting === "margin" && !e.configure));
     rows = rows.map((r) => (proj.next.has(r.id) && !failed.has(r.id) ? { ...proj.next.get(r.id)!, ...(own && r.applied === "customer" ? { applied: "shipto" as const } : {}) } : r));
     const eff = p.effectiveAt ?? p.at;
     const rec: ChangeRecord = {
@@ -1193,13 +1343,13 @@ const partsText = (parts: SummaryPart[]) =>
   parts.map((p) => (typeof p === "string" ? p : p.names.length <= 2 ? p.names.join(", ") : `${p.names[0]} +${p.names.length - 1} more`)).join("");
 
 export function editParts(e: Edit, lines: ImpactLine[], ents: EntityMap): SummaryPart[] {
-  /* WHAT MOVED, BY NAME; a margin is its value. */
+  /* WHAT MOVED, BY NAME; a typed margin is its value. */
   const name = (id: string) => nameFor(e.setting, id, ents);
   const label = ({ margin: "margins", fee: "fees", tax: "taxes", rateType: "rate types", market: "markets", adder: "adders" } as const)[e.setting];
   const list = (ids: string[]): SummaryPart => ({ names: ids.map(name), label });
-  if (e.setting === "margin") {
+  if (e.setting === "margin" && e.operation === "set") {
     const was = uniq(lines.filter((l) => l.setting === "margin").flatMap((l) => l.beforeIds));
-    const to = `${name(e.entityIds[0])}/gal`;
+    const to = marginSaid(e.entityIds[0], ents);
     if (e.configure) return [to];
     return was.length ? [list(was), ` → ${to}`] : [`${NOT_SET} → ${to}`];
   }
@@ -1210,7 +1360,7 @@ export function editParts(e: Edit, lines: ImpactLine[], ents: EntityMap): Summar
   if (e.operation === "add" || e.operation === "remove" || e.operation === "create" || e.configure) return [list(e.entityIds)];
   if (e.operation === "edit") {
     const was = lines.find((l) => l.setting === e.setting && l.beforeIds.includes(e.entityIds[0]))?.before.split(" · ")[1];
-    return [list(e.entityIds), `: ${was ?? NOT_SET} → ${money(e.amount ?? 0)}`];
+    return [list(e.entityIds), `: ${was ?? NOT_SET} → ${valueText(e)}`];
   }
   /* REPLACED: BEFORE → AFTER (Yash, 2026-11-25), "Not set" when there was none. */
   const mine = lines.filter((l) => l.setting === e.setting);

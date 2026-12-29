@@ -30,6 +30,7 @@ import { PendingStrip, attend } from "../PendingStrip";
 import { CELL, RecordSheet } from "../RecordSheet";
 import { ActivityCard, RailCard, SheetRail, type TimelineEntry } from "../SheetCards";
 import { NOW, customerOf, fmtWhen, money, passes, plural, productOf, readSetting, shiptoOf, uniq, type ConfigRow, type EntityMap } from "./changeLog";
+import { MarginCellInput } from "./MarginInput";
 import { cleanPercent, passText } from "./PassThrough";
 import { CATEGORIES, CUSTOMERS, PRODUCTS, SHIPTOS } from "./seed";
 import { RecordViews, type ViewRow, type ViewTab } from "../masterdata/RecordViews";
@@ -105,6 +106,8 @@ import {
   type Which,
   freightCondValues,
   NO_FREIGHT,
+  settingText,
+  isMarginSkip,
 } from "./bulkRules";
 import { applyText, freightById, useFreight } from "./freight";
 
@@ -1777,6 +1780,8 @@ function ChangeSection({ source, changes, onChange, entities }: { source: Source
                       aria-label={`Value, change ${i + 1}`}
                       onChange={(v) => setRow(i, { entityIds: v.map(idOf).filter(Boolean) })}
                     />
+                  ) : c.setting === "margin" ? (
+                    <MarginCellInput typed value={c.amount} aria-label={`Value, change ${i + 1}`} onChange={(amount) => setRow(i, { amount })} />
                   ) : (
                     <TableCellInput
                       numeric
@@ -2539,8 +2544,10 @@ function PricesView({
   /* WHERE EACH RECORD CAME FROM (Yash, 2026-11-19) — a Combination column
      and filter once the rule has more than one combination. */
   const combined = new Set(rows.flatMap((p) => p.combos ?? [])).size > 1;
-  /* WHY IT FAILED — its own column once a failed record also shows its change. */
-  const failedWhy = rows.some((p) => p.outcome === "Failed" && p.reason && (p.lines ?? []).length);
+  /* WHY IT FAILED — its own column once a failed record also shows its change;
+     a margin that takes no amount says why there too (PRI-265). */
+  const saysWhy = (p: PriceRow) => p.outcome === "Failed" || isMarginSkip(p.reason);
+  const failedWhy = rows.some((p) => saysWhy(p) && p.reason && (p.lines ?? []).length);
   const tabs = React.useMemo<ViewTab[]>(
     () => [
       {
@@ -2576,7 +2583,7 @@ function PricesView({
                     .map((l) => `${l.label} ${l.before} → ${l.after}`)
                     .join(" · ")
                 : p.reason ?? "—",
-              why: p.outcome === "Failed" ? p.reason ?? "—" : "—",
+              why: saysWhy(p) ? p.reason ?? "—" : "—",
               price:
                 p.priceAfter != null ? `${p.priceBefore == null ? "—" : money(p.priceBefore)} → ${money(p.priceAfter)}` : p.priceBefore == null ? "—" : money(p.priceBefore),
             },
@@ -2795,7 +2802,7 @@ function Breakdown({ row, ents, lines, priceAfter }: { row: ConfigRow; ents: Ent
   const now: [string, string][] = [
     ["Rate type", row.configured ? ents.get(row.rateType)?.name ?? "—" : "Not set"],
     ["Base price", row.configured ? money(row.base) : "Not set"],
-    ["Margin", row.configured ? money(readSetting(row, "margin", ents).value) : "Not set"],
+    ["Margin", settingText("margin", row, ents)],
     ["Fees", !row.configured ? "—" : passes(row, "fee") ? passText(row.passThrough!.fee) : money(readSetting(row, "fee", ents).value)],
     ["Taxes", !row.configured ? "—" : passes(row, "tax") ? passText(row.passThrough!.tax) : money(readSetting(row, "tax", ents).value)],
     ["Adders", row.configured ? money(readSetting(row, "adder", ents).value) : "—"],

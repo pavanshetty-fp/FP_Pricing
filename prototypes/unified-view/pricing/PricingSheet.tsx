@@ -9,7 +9,6 @@ import { useFreight } from "./freight";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Combobox } from "@/components/ui/combobox";
-import { InputGroup, InputGroupAddon, InputGroupInput, InputGroupText } from "@/components/ui/input-group";
 import { Pill } from "@/components/ui/pill";
 import { Label } from "@/components/ui/label";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
@@ -18,16 +17,19 @@ import { SheetField, SheetSection } from "@/components/side-sheet/parts";
 import { PocCard } from "../PocDetails";
 import { CELL, DraftStatusChip, RecordSheet, useDraftSaveState } from "../RecordSheet";
 import { ActivityCard, RailRow, SheetRail, SummaryCard, type TimelineEntry } from "../SheetCards";
-import { TableCellInput, TableRowRemove } from "@/components/form-layout/table-cells";
+import { TableRowRemove } from "@/components/form-layout/table-cells";
 import { TokenMultiSelect } from "../TokenMultiSelect";
 import {
   SETTING_LABEL,
   changeSummary,
-  cleanMargin,
   customerOf,
   marginOf,
+  marginRate,
+  marginSaid,
   marginText,
-  marginValue,
+  NO_MARGIN,
+  isTemplate,
+  templateRateOf,
   plural,
   productOf,
   readSetting,
@@ -41,7 +43,7 @@ import {
 import { useTaxes } from "./taxes";
 import { ApplicableTaxesSection } from "./TaxExemptions";
 import { inTenant } from "./tenant";
-import { VENDOR_BASE, VENDOR_RATE_ID, defaultVendors, fpIdOf, marginRange, ownFor, ownKeyOf, rangeText } from "./vendorPricing";
+import { VENDOR_BASE, VENDOR_RATE_ID, defaultVendors, fpIdOf, marginRowCount, onVendorText, ownFor, ownKeyOf, percentOf } from "./vendorPricing";
 import { VENDORS } from "./vendors";
 import { NOW, type PassKind, type PassThrough, type VendorMarginRow } from "./changeLog";
 import { HangingAdd } from "../HangingAdd";
@@ -49,6 +51,7 @@ import { NO_PASS, PassThroughSection, passNote, passText } from "./PassThrough";
 import { BreakdownPopover } from "../BreakdownCard";
 import { SelectionTabsMultiSelect } from "./SelectionTabsMultiSelect";
 import { addEntity, configureTplShiptos, configureShiptos, metaOf, existingOff, jobFor, MARGIN_FROM_LABEL, jobMessage, modeOf, nearestFrom, saveDraftMarket, saveMarginSource, multiFeeRows, saveMultiFee, type MultiFeeTarget, type MarginFrom, type MarginSource, shiptoPoint, savePricing, setShiptoMode, useChangeLog } from "./changeLogStore";
+import { MarginCellInput, MarginInput } from "./MarginInput";
 import { PendingStrip, attend } from "../PendingStrip";
 import { Progress } from "@/components/ui/progress";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -250,7 +253,7 @@ function PricingSheetBody({
   const vendorArg = () => {
     const rows = onVendor ? vendorRows.filter((r) => r.vendors.length || r.margin).map((r) => ({ ...r, margin: r.margin && marginOf(r.margin) })) : undefined;
     const moved = !sameRows(rows, vendorBefore.current);
-    const text = (r: VendorMarginRow) => `${r.vendors.join(", ") || "No vendor"}: ${marginText(r.margin)}/gal`;
+    const text = (r: VendorMarginRow) => `${r.vendors.join(", ") || "No vendor"}: ${marginSaid(r.margin)}`;
     const passThrough = tpl ? pass : undefined;
     const notes = [moved ? `Vendor margins · ${rows?.length ? rows.map(text).join(" · ") : "None"}` : null, tpl ? passNote(pass, passBefore.current) : null].filter(Boolean);
     return { rows, passThrough, note: notes.length ? notes.join(" · ") : null };
@@ -319,10 +322,10 @@ function PricingSheetBody({
         const added = now.filter((id) => !was.includes(id));
         const removed = was.filter((id) => !now.includes(id));
         if (!added.length && !removed.length) continue;
-        /* A MARGIN IS ITS VALUE — "0.180" is the "0.18" it was. */
-        if (s === "margin" && marginValue(was[0]) === marginValue(now[0])) continue;
+        /* A TYPED MARGIN IS ITS VALUE — "0.180" is the "0.18" it was. */
+        if (s === "margin" && marginOf(was[0]) === marginOf(now[0])) continue;
         const base = { setting: s, rowIds, via: isRow ? undefined : ("customer" as const), configure: configure || undefined };
-        if (s === "margin") out.push({ ...base, operation: "set", entityIds: [marginOf(now[0])] });
+        if (s === "margin") out.push({ ...base, operation: "set", entityIds: [marginOf(now[0])].filter(Boolean) });
         else if (s === "rateType" || s === "market") out.push({ ...base, operation: "set", entityIds: now });
         else if (!removed.length) out.push({ ...base, operation: "add", entityIds: added });
         else if (!added.length) out.push({ ...base, operation: "remove", entityIds: removed });
@@ -424,7 +427,7 @@ function PricingSheetBody({
 
   const places = usePlaces();
   const sample = live ?? found.record ?? log.rows.find((r) => r.customerId === (target as { customerId: string }).customerId)!;
-  const now = withDraft(sample, draft);
+  const now = withDraft(byContract ? { ...sample, base: byContract.price } : sample, draft);
   /* Fees from the fee rule engine — the charged per-gallon ones that apply here. */
   const feeTarget = isRow ? ({ kind: "row", rowId: fpIdOf(target.rowId) } as const) : ({ kind: "customer", customerId: (target as { customerId: string }).customerId } as const);
   /* A 3PL record shows its fees before it is configured too — the switch that
@@ -456,9 +459,18 @@ function PricingSheetBody({
   /* No rate type, no base price. */
   const base = byContract ? byContract.price : isRow && now.rateType && !onVendor ? sample.base : null;
   const effective = (base ?? 0) + part("margin") + part("fee") + part("tax") + part("adder") + freightPerGal - now.discount;
+  /** The effective price with another margin, for the $10 question. */
+  const priceWith = (v: string) => (base === null ? null : perGal(effective - part("margin") + (marginRate(v, { base, productId: sample.productId }, ents) ?? 0)));
   /* VENDOR PRICING — the vendor's base, and a margin per vendor: a range. */
-  const vRange = marginRange({ margin: draft.margin[0] ?? "", vendorMargins: vendorRows });
+  const vMargins = { margin: marginOf(draft.margin[0]), vendorMargins: vendorRows, productId: isRow ? live?.productId : undefined };
+  const vLong = marginRowCount(vMargins) > 1;
   const vRest = part("fee") + part("tax") + part("adder") + freightPerGal - now.discount;
+
+  /* NOT SET IS SAID, never $0.00; a customer's own % has no one price to be of. */
+  const marginSet = marginOf(draft.margin[0]);
+  const mRate = base === null && marginSet && percentOf(marginSet) !== null ? undefined : marginRate(marginSet, { base: base ?? 0, productId: isRow ? sample.productId : undefined }, ents);
+  const marginShown = onVendor ? onVendorText(vMargins) : mRate === undefined ? (isTemplate(marginSet) ? templateRateOf(marginSet) : marginText(marginSet)) : mRate === null ? NO_MARGIN : perGal(mRate);
+  const marginLabel = marginShown.startsWith("$") || marginShown.startsWith("−") ? "Margin ($/gal)" : "Margin";
 
   /* A DEACTIVATED TAX IS NOT OFFERED (Yash, 2026-12-05) — Pricing setup › Tax. */
   /* A tenant's own tax is offered in that tenant only. */
@@ -836,7 +848,7 @@ function PricingSheetBody({
             (isRow || source === "customer") && (
               <SheetSection title="Margin">
                 <div className="grid grid-cols-2 gap-4">
-                  <MarginInput value={draft.margin[0] ?? ""} onChange={setMargin} />
+                  <MarginInput value={draft.margin[0] ?? ""} onChange={setMargin} priceOf={priceWith} aria-label="Margin" />
                 </div>
               </SheetSection>
             )
@@ -854,7 +866,7 @@ function PricingSheetBody({
                   <thead className="sticky top-0 z-10 bg-muted text-left text-xs text-muted-foreground">
                     <tr>
                       <th className="text-left w-1/3 px-3 py-2 font-medium">Hub</th>
-                      <th className="text-left border-l border-border px-3 py-2 font-medium">Margin ($/gal)</th>
+                      <th className="text-left border-l border-border px-3 py-2 font-medium">Margin</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -862,12 +874,9 @@ function PricingSheetBody({
                       <tr key={h} className="border-t border-border align-middle">
                         <td className="px-3 py-3">{h}</td>
                         <td className="relative border-l border-border p-0">
-                          <TableCellInput
-                            numeric
-                            prefix="$"
+                          <MarginCellInput
                             value={margins.hubs[h] ?? ""}
-                            placeholder="0.00"
-                            onChange={(v) => setMargins((m) => ({ ...m, hubs: { ...m.hubs, [h]: cleanMargin(v) } }))}
+                            onChange={(v) => setMargins((m) => ({ ...m, hubs: { ...m.hubs, [h]: v } }))}
                             aria-label={`Margin for ${h}`}
                           />
                         </td>
@@ -949,7 +958,7 @@ function PricingSheetBody({
               {/* A CUSTOMER PRICED FROM ITS SHIP-TOS OR HUBS sets no margin,
                   tax or fee here — the summary shows only what it does set. */}
               {(isRow || source === "customer") && (
-                <RailRow variant="line" label="Margin ($/gal)" value={onVendor ? rangeText(vRange.min, vRange.max) : perGal(part("margin"))} />
+                <RailRow variant="line" label={marginLabel} value={marginShown} />
               )}
               <RailRow variant="line" label={passed("tax") ? "Tax" : "Tax ($/gal)"} value={passed("tax") ? passText(pass.tax) : perGal(part("tax"))} />
               <RailRow
@@ -962,15 +971,15 @@ function PricingSheetBody({
               {!passed("freight") && freightOnLoad && (base !== null || onVendor) && <RailRow variant="line" label="Freight ($/gal)" value={freightOnLoad.quoted ? "Quoted on order" : perGal(freightOnLoad.freight)} />}
               <RailRow variant="line" label="Adders ($/gal)" value={perGal(part("adder"))} />
               {now.discount > 0 && <RailRow variant="line" label="Discount ($/gal)" value={`−${perGal(now.discount)}`} />}
-              {base !== null && <RailRow variant="total" label="Effective price ($/gal)" value={onVendor ? rangeText(base + vRange.min + vRest, base + vRange.max + vRest) : perGal(effective)} />}
+              {base !== null && <RailRow variant="total" label="Effective price ($/gal)" value={onVendor ? onVendorText(vMargins, base + vRest) : perGal(effective)} />}
               {/* ONE LINE (Yash, 2026-12-17) — "Effective price" without the unit
                   leaves room for "Vendor + …" at the total's size; a range
                   (two figures) steps down one size to fit. */}
               {onVendor && !byContract && (
                 <RailRow
                   variant="total"
-                  label={<span className={vRange.min !== vRange.max ? "text-sm" : undefined}>Effective price</span>}
-                  value={<span className={vRange.min !== vRange.max ? "text-sm" : undefined}>{`Vendor + ${rangeText(vRange.min + vRest, vRange.max + vRest)}`}</span>}
+                  label={<span className={vLong ? "text-sm" : undefined}>Effective price</span>}
+                  value={<span className={vLong ? "text-sm" : undefined}>{`Vendor + ${onVendorText(vMargins, vRest)}`}</span>}
                 />
               )}
             </dl>
@@ -1110,18 +1119,6 @@ function LockedArea({ message, children }: { message: string | null; children: R
   );
 }
 
-/** The margin on a record: one typed $/gal value (Yash, 2026-12-22). */
-function MarginInput({ value, onChange }: { value: string; onChange: (v: string) => void }) {
-  return (
-    <InputGroup>
-      <InputGroupInput inputMode="decimal" value={value} placeholder="0.00" aria-label="Margin ($/gal)" onChange={(e) => onChange(cleanMargin(e.target.value))} />
-      <InputGroupAddon align="inline-end">
-        <InputGroupText>$/gal</InputGroupText>
-      </InputGroupAddon>
-    </InputGroup>
-  );
-}
-
 /**
  * MARGIN BY VENDOR (Vendor pricing, Yash 2026-12-16) — the mock's margin
  * table: a Default row every vendor gets, then vendor-specific rows that take
@@ -1144,7 +1141,7 @@ function VendorMarginTable({
   const takenBy = (id: string) => rows.filter((r) => r.id !== id).flatMap((r) => r.vendors);
   const left = defaultVendors(rows).length;
   const marginCell = (v: string, onChange: (v: string) => void, label: string) => (
-    <TableCellInput numeric prefix="$" value={v} placeholder="0.00" onChange={(x) => onChange(cleanMargin(x))} aria-label={label} />
+    <MarginCellInput value={v} onChange={onChange} aria-label={label} />
   );
   return (
     <SheetSection
@@ -1157,7 +1154,7 @@ function VendorMarginTable({
         <thead className="bg-muted text-left text-xs text-muted-foreground">
           <tr>
             <th className="w-2/5 px-3 py-2 text-left font-medium">Vendors</th>
-            <th className="border-l border-border px-3 py-2 text-left font-medium">Margin ($/gal)</th>
+            <th className="border-l border-border px-3 py-2 text-left font-medium">Margin</th>
             <th className="w-11 text-left" aria-label="Remove" />
           </tr>
         </thead>

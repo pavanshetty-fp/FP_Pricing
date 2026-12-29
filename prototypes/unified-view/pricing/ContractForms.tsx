@@ -21,7 +21,8 @@ import { TableCellInput } from "@/components/form-layout/table-cells";
 import { SelectionTabsMultiSelect } from "./SelectionTabsMultiSelect";
 import { CELL, RecordSheet } from "../RecordSheet";
 import { RailRow } from "../SheetCards";
-import { DAY, ENTITIES, NOW, cleanMargin, plural } from "./changeLog";
+import { DAY, ENTITIES, NOW, plural } from "./changeLog";
+import { MarginCellInput, MarginInput } from "./MarginInput";
 import { CountList } from "./CountList";
 import { rateSpan, useFreight } from "./freight";
 import { CUSTOMERS, PRODUCTS, customerOf, productOf, shiptoOf, shiptosOfCustomer, stateOf } from "./seed";
@@ -420,13 +421,13 @@ function ArtifactField({ kind, value, onChange }: { kind: ArtifactKind; value: P
   );
 }
 
-/** The artifact fields — Margin first, typed; it moves into the product table when rates are per product. */
+/** The artifact fields — Margin first, typed or a template; it moves into the product table when rates are per product. */
 function ArtifactFields({ t, patch }: { t: Terms; patch: (p: Partial<Terms>) => void }) {
   return (
     <div className="grid grid-cols-2 gap-x-6 gap-y-5">
       {!t.split && (
         <SheetField label="Margin">
-          <NumField value={marginIn(t.artifacts)} unit="$/gal" label="Margin" onChange={(v) => patch({ artifacts: [...marginAs(Math.max(0, v)), ...t.artifacts.filter((a) => a.kind !== "margin")] })} />
+          <MarginInput value={marginIn(t.artifacts)} aria-label="Margin" onChange={(v) => patch({ artifacts: [...marginAs(v), ...t.artifacts.filter((a) => a.kind !== "margin")] })} />
         </SheetField>
       )}
       {ARTIFACT_KINDS.map((k) => (
@@ -438,9 +439,9 @@ function ArtifactFields({ t, patch }: { t: Terms; patch: (p: Partial<Terms>) => 
   );
 }
 
-/** The typed margin among a contract's charges, $/gal; 0 keeps none. */
-const marginIn = (a: PriceArtifact[] | undefined) => (a ?? []).find((x) => x.kind === "margin")?.value ?? 0;
-const marginAs = (v: number): PriceArtifact[] => (v > 0 ? [contractMargin(v)] : []);
+/** The margin among a contract's charges, typed or a template; "" is Not set. */
+const marginIn = (a: PriceArtifact[] | undefined) => (a ?? []).find((x) => x.kind === "margin")?.margin ?? "";
+const marginAs = (v: string): PriceArtifact[] => (v ? [contractMargin(v)] : []);
 
 /** A table header with its ⓘ. */
 const InfoTH = ({ label, text }: { label: string; text: string }) => (
@@ -471,7 +472,7 @@ function ProductRatesTable({ t, patch, productIds }: { t: Terms; patch: (p: Part
         {askPrice && <col style={{ width: CELL.number + 20 }} />}
         <col style={{ width: CELL.number + 10 }} />
         <col style={{ width: CELL.number + 80 }} />
-        <col style={{ width: CELL.number + 10 }} />
+        <col style={{ width: CELL.number + 110 }} />
       </colgroup>
       <thead>
         <tr className="border-b border-border bg-fp-table-header">
@@ -480,7 +481,7 @@ function ProductRatesTable({ t, patch, productIds }: { t: Terms; patch: (p: Part
           {askPrice && <th className={TH}>Contract price</th>}
           <th className={TH}>Gallons</th>
           <InfoTH label="Opening delivered" text={INFO.opening} />
-          <th className={TH}>Margin ($/gal)</th>
+          <th className={TH}>Margin</th>
         </tr>
       </thead>
       <tbody>
@@ -509,7 +510,7 @@ function ProductRatesTable({ t, patch, productIds }: { t: Terms; patch: (p: Part
                 <TableCellInput numeric value={r.opening ? String(r.opening) : ""} placeholder="0" aria-label={`${name} opening delivered`} onChange={(v) => set(id, { opening: num(v) })} />
               </td>
               <td className="relative p-0">
-                <TableCellInput numeric prefix="$" value={marginIn(r.artifacts) ? String(marginIn(r.artifacts)) : ""} placeholder="0.0000" aria-label={`${name} margin`} onChange={(v) => set(id, { artifacts: marginAs(num(cleanMargin(v))) })} />
+                <MarginCellInput value={marginIn(r.artifacts)} aria-label={`${name} margin`} onChange={(v) => set(id, { artifacts: marginAs(v) })} />
               </td>
             </tr>
           );
@@ -519,7 +520,7 @@ function ProductRatesTable({ t, patch, productIds }: { t: Terms; patch: (p: Part
   );
 }
 /** The product table's columns, for the sheet's width. */
-const ratesCols = (t: Terms) => [CELL.name, ...(t.basis === "index" ? [CELL.number + 70] : []), ...(t.basis === "firm" || t.comparison !== "none" ? [CELL.number + 20] : []), CELL.number + 10, CELL.number + 80, CELL.number + 10];
+const ratesCols = (t: Terms) => [CELL.name, ...(t.basis === "index" ? [CELL.number + 70] : []), ...(t.basis === "firm" || t.comparison !== "none" ? [CELL.number + 20] : []), CELL.number + 10, CELL.number + 80, CELL.number + 110];
 
 /**
  * THE PRICE, AS THE MOCK ORDERS IT (Yash, 2026-12-22): the basis and, when

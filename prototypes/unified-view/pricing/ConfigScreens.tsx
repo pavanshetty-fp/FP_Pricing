@@ -19,8 +19,9 @@ import { TERM_ICONS } from "@/components/ui/term-icons";
 import type { GroupDim } from "@/components/tables-layout";
 import { TwoLineCell, type ListColumn } from "../ListTable";
 import { PASS_LABEL, passText } from "./PassThrough";
-import { customerOf, effectivePrice, fmtWhen, passes, marginText, marginValue, plural, productOf, readSetting, shiptoOf, uniq, type ConfigRow, type Setting } from "./changeLog";
-import { MODE_LABEL, customerRecordFor, jobFor, jobMessage, metaOf, modeOf, resetToCustomer, resetToDefault, useChangeLog, type MarketJob } from "./changeLogStore";
+import { customerOf, effectivePrice, fmtWhen, passes, NO_MARGIN, isPercentMargin, isTemplate, marginRate, marginStateOf, marginText, plural, productOf, readSetting, shiptoOf, uniq, type ConfigRow, type Setting } from "./changeLog";
+import { MODE_LABEL, customerRecordFor, jobFor, jobMessage, metaOf, modeOf, resetToCustomer, resetToDefault, saveMargin, useChangeLog, type MarketJob } from "./changeLogStore";
+import { MarginListCell, marginLines } from "./MarginInput";
 
 /** MARKETS BEING UPDATED on the list's banner (Yash, 2026-12-03) — as a bulk run's. */
 const jobAlerts = (jobs: Record<string, MarketJob>) =>
@@ -51,7 +52,7 @@ import {
   marginRange,
   marginRowCount,
   ownFor,
-  rangeText,
+  onVendorText,
   vendorMarginLines,
   vendorMarginTexts,
   type Channel,
@@ -191,6 +192,9 @@ function ListValueCell({ row, setting, title, count }: { row: ConfigRow; setting
   );
 }
 
+/** Nothing to sort by — below any negative margin. */
+const NONE = -1e6;
+
 /** A Vendor pricing record's margin: the range, then how many margins —
  *  pressed, each vendor and what it gets (the mock's hover, as the shared
  *  breakdown card on click). */
@@ -203,7 +207,7 @@ function VendorMarginCell({ row, title, count }: { row: ConfigRow; title: string
         <BreakdownPopover
           label={`Show the ${count}`}
           className="rounded-sm"
-          card={{ title: "Margin by vendor", rows: lines.map((x) => ({ label: x.who, value: perGal(x.value) })) }}
+          card={{ title: "Margin by vendor", rows: lines.map((x) => ({ label: x.who, value: x.value })) }}
           trigger={<span className="text-xs text-muted-foreground underline decoration-dotted underline-offset-2">{count}</span>}
         />
       </span>
@@ -264,20 +268,22 @@ export function ShiptoPricingScreen() {
   const feeOf = React.useCallback((r: ConfigRow) => feeCell(rowFees(feeRow(r))), [rowFees, feeRow]);
   const freightStore = useFreight();
   const places = usePlaces();
+  /* A CONTRACT'S PRICE IS THE BASE — a % margin is of it. */
+  const onContract = React.useCallback((r: ConfigRow) => (contractOf(r) ? { ...r, base: contractOf(r)!.price } : r), [contractOf]);
   const effective = React.useCallback(
-    (r: ConfigRow) => effectivePrice(r, ents) + (passes(r, "fee") ? 0 : feeOf(r).perGal - readSetting(r, "fee", ents).value) - (contractOf(r) ? r.base - contractOf(r)!.price : 0),
-    [ents, feeOf, contractOf]
+    (r: ConfigRow) => effectivePrice(onContract(r), ents) + (passes(r, "fee") ? 0 : feeOf(r).perGal - readSetting(r, "fee", ents).value),
+    [ents, feeOf, onContract]
   );
   /* VENDOR PRICING — no base price here, and the margin is per vendor, so
      the price is what goes on top of the vendor's, as a range. */
   const onTop = React.useCallback(
     (r: ConfigRow) => {
-      const rest = effective(r) - r.base - readSetting(r, "margin", ents).value;
-      const m = marginRange(r);
+      const b = onContract(r);
+      const rest = effective(r) - b.base - readSetting(b, "margin", ents).value;
       /* A contract sets the fuel price, so the figure is the whole price. */
-      return `${contractOf(r) ? "" : "Vendor + "}${rangeText(m.min + rest, m.max + rest)}`;
+      return contractOf(r) ? onVendorText(r, b.base + rest) : `Vendor + ${onVendorText(r, rest)}`;
     },
-    [effective, ents, contractOf]
+    [effective, ents, contractOf, onContract]
   );
 
   const lines = React.useCallback(
@@ -322,12 +328,8 @@ export function ShiptoPricingScreen() {
         }
         case "margin": {
           if (dash) return ["—"];
-          if (isVendorRate(r)) {
-            const m = marginRange(r);
-            const n = marginRowCount(r);
-            return n > 1 ? [rangeText(m.min, m.max), plural(n, "margin")] : [perGal(m.min)];
-          }
-          return [perGal(marginValue(r.margin))];
+          if (isVendorRate(r) && marginRowCount(r) > 1) return [onVendorText(r), plural(marginRowCount(r), "margin")];
+          return marginLines(onContract(r), ents);
         }
         case "tax": {
           if (dash) return ["—"];
@@ -361,7 +363,7 @@ export function ShiptoPricingScreen() {
       : key === "fee"
         ? (r.configured ? (passes(r, "fee") ? 0 : feeOf(r).perGal) : -1)
         : key === "margin"
-          ? (r.configured ? (isVendorRate(r) ? marginRange(r).min : marginValue(r.margin)) : -1)
+          ? (r.configured ? (isVendorRate(r) ? marginRange(r).min : (marginRate(r.margin, onContract(r), ents) ?? NONE)) : NONE)
           : key === "effective"
             ? (r.configured || contractOf(r) ? (isVendorRate(r) && !contractOf(r) ? effective(r) - r.base : effective(r)) : -1)
             : key === "lastDelivery"
@@ -376,7 +378,7 @@ export function ShiptoPricingScreen() {
     category: (r) => [facts.get(r.id)!.category],
     rateType: (r) => (r.configured ? [readSetting(r, "rateType", ents).text] : []),
     market: (r) => (r.configured || r.market ? [readSetting(r, "market", ents).text] : []),
-    margin: (r) => (!r.configured ? [] : isVendorRate(r) ? vendorMarginTexts(r) : [marginText(r.margin)]),
+    margin: (r) => (!r.configured ? [] : isVendorRate(r) ? vendorMarginTexts(r) : [marginStateOf(r, ents) === "notSet" ? NO_MARGIN : marginText(r.margin)]),
     fee: (r) => r.configured && passes(r, "fee") ? [PASS_LABEL] : rowFees(feeRow(r)).filter((x) => x.state === "applied").map((x) => x.fee.name),
     tax: (r) => r.configured && passes(r, "tax") ? [PASS_LABEL] : readSetting(r, "tax", ents).ids.map((id) => ents.get(id)?.name ?? ""),
     hub: (r) => [hubOfShipto(r.shiptoId)],
@@ -409,7 +411,21 @@ export function ShiptoPricingScreen() {
       return <FeeCellButton perGal={c.perGal} count={c.count} groups={c.groups} label={`${productOf(r.productId).name} at ${shiptoOf(r.shiptoId).name}`} onOpen={() => setFeeTarget({ kind: "row", rowId: fpIdOf(r.id) })} />;
     }
     if (key === "channel") return <Pill>{l[0]}</Pill>;
-    if (key === "margin" && l.length > 1) return <VendorMarginCell row={r} title={l[0]} count={l[1]} />;
+    if (key === "margin" && r.configured) {
+      if (isVendorRate(r) && marginRowCount(r) > 1) return <VendorMarginCell row={r} title={l[0]} count={l[1]} />;
+      const b = onContract(r);
+      const now = marginRate(r.margin, b, ents) ?? 0;
+      return (
+        <MarginListCell
+          lines={l}
+          value={r.margin}
+          label={`${productOf(r.productId).name} at ${shiptoOf(r.shiptoId).name}`}
+          locked={!!bulkLock || !!jobFor(r.customerId, log)}
+          priceOf={(v) => (isVendorRate(r) ? onTop({ ...r, margin: v }) : perGal(effective(r) - now + (marginRate(v, b, ents) ?? 0)))}
+          onSave={(v) => saveMargin({ row: r }, v)}
+        />
+      );
+    }
     if (key === "freight")
       return (
         <ShiptoFreightCell
@@ -455,6 +471,7 @@ export function ShiptoPricingScreen() {
   const targetOf = (r: ConfigRow) => ({ kind: "row" as const, rowId: r.id, shiptoId: r.shiptoId, channel: r.channel });
   const open = (r: ConfigRow) => setPricing(targetOf(r));
   const unconfigured = rows.filter((r) => appliedOf(r) === UNCONFIGURED).length;
+  const noMargin = rows.filter((r) => values.margin(r).includes(NO_MARGIN)).length;
 
   return (
     <>
@@ -503,6 +520,10 @@ export function ShiptoPricingScreen() {
             count: n,
             facet: `market:${name}`,
           })),
+          /* A PRICE WITH NO MARGIN IS FLAGGED, configured otherwise or not (PRI-265). */
+          ...(noMargin
+            ? [{ id: "no-margin", status: "caution" as const, tag: "Margin missing", title: `${plural(noMargin, "ship-to price")} without a margin`, count: noMargin, facet: `margin:${NO_MARGIN}` }]
+            : []),
         ]}
         cta={{ label: "Add ship-to", onCreate: () => (bulkLock ? toast.warning(lockMessage(bulkLock.name)) : setAdding(true)) }}
         configured={(r) => r.configured}
@@ -691,12 +712,9 @@ export function CustomerPricingScreen() {
         }
         case "margin": {
           if (!r) return ["—"];
-          if (isVendorRate(r)) {
-            const m = marginRange(r);
-            const n = marginRowCount(r);
-            return n > 1 ? [rangeText(m.min, m.max), plural(n, "margin")] : [perGal(m.min)];
-          }
-          return [perGal(marginValue(r.margin))];
+          if (isVendorRate(r) && marginRowCount(r) > 1) return [onVendorText(r), plural(marginRowCount(r), "margin")];
+          /* THE CUSTOMER'S OWN — set here, not inherited; a % has no one price. */
+          return isTemplate(r.margin) || !isPercentMargin(r.margin) ? marginLines({ ...r, applied: "shipto" }, ents) : [marginText(r.margin)];
         }
         case "tax": {
           if (!r) return ["—"];
@@ -726,7 +744,18 @@ export function CustomerPricingScreen() {
   const renderCell = (c: CustRow, key: CKey) => {
     const l = lines(c, key);
     if (key === "channel") return <Pill>{l[0]}</Pill>;
-    if (key === "margin" && l.length > 1 && c.record) return <VendorMarginCell row={c.record} title={l[0]} count={l[1]} />;
+    if (key === "margin" && c.record) {
+      if (isVendorRate(c.record) && marginRowCount(c.record) > 1) return <VendorMarginCell row={c.record} title={l[0]} count={l[1]} />;
+      return (
+        <MarginListCell
+          lines={l}
+          value={c.record.margin}
+          label={customerOf(c.customerId).name}
+          locked={!!bulkLock || !!jobFor(c.customerId, log)}
+          onSave={(v) => saveMargin({ customerId: c.customerId, channel: c.channel, rowIds: c.rowIds }, v)}
+        />
+      );
+    }
     if ((key === "fee" || key === "tax" || key === "freight") && c.record && passes(c.record, key)) return <span className="block truncate">{l[0]}</span>;
     if (key === "fee" && c.record) {
       const x = custFees(c.customerId);
@@ -773,7 +802,7 @@ export function CustomerPricingScreen() {
         rowId={custKey}
         columns={CUSTOMER_COLUMNS}
         lines={lines}
-        sortValue={(c, key) => (key === "shiptos" ? c.shiptos : key === "discount" ? c.record?.discount ?? -1 : key === "margin" ? (c.record ? (isVendorRate(c.record) ? marginRange(c.record).min : marginValue(c.record.margin)) : -1) : undefined)}
+        sortValue={(c, key) => (key === "shiptos" ? c.shiptos : key === "discount" ? c.record?.discount ?? -1 : key === "margin" ? (c.record ? (isVendorRate(c.record) ? marginRange(c.record).min : (marginRate(c.record.margin, c.record, ents) ?? NONE)) : NONE) : undefined)}
         renderCell={renderCell}
         pillColumns={["status", "channel"]}
         facets={[

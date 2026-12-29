@@ -11,7 +11,8 @@ import { fmtWhen, uniq } from "./changeLog";
 import { useChangeLog } from "./changeLogStore";
 import { feesOnOrder, useFees, useHubMap } from "./fees";
 import { OrderDetailsSheet, useFeeOrders, useOrderBill } from "./OrderDetails";
-import { ORDER_STATUS_KIND, money2, orderFactsOf, orderLabel, type PricedOrder } from "./orderTrace";
+import { ORDER_STATUS_KIND, marginMissing, money2, orderFactsOf, orderLabel, type PricedOrder } from "./orderTrace";
+import { MarginMissing } from "./MarginInput";
 
 /*
   ORDER WELL, FOR THE FEE DEMO (Yash, 2026-11-24) — a few orders to open:
@@ -123,6 +124,13 @@ export function OrderWellScreen() {
             );
           }
           if (key === "customer") return <TwoLineCell title={text(o, "customer")} description={text(o, "shipto")} />;
+          if (key === "total" && marginMissing(o))
+            return (
+              <span className="flex items-center gap-1.5">
+                {text(o, key)}
+                <MarginMissing />
+              </span>
+            );
           return <span className="block min-w-0 truncate">{text(o, key)}</span>;
         }}
         facets={facets}

@@ -55,7 +55,7 @@ import {
   FIELD_LABEL,
   NOT_SET,
   IS_LIST,
-  marginText,
+  marginSaid,
   type ChangeRecord,
   type Edit,
   type EntityMap,
@@ -738,7 +738,7 @@ function BeforeAfter({ before, after }: { before: string; after: string }) {
 }
 
 function EditChange({ e, lines, ents }: { e: Edit; lines: ImpactLine[]; ents: EntityMap }) {
-  const name = (id: string) => (e.setting === "margin" ? `${marginText(id)}/gal` : (ents.get(id)?.name ?? id));
+  const name = (id: string) => (e.setting === "margin" ? marginSaid(id) : (ents.get(id)?.name ?? id));
   const withValue = (id: string) => {
     const v = ents.get(id)?.value;
     return typeof v === "number" ? `${name(id)}: ${money(v)}` : name(id);
@@ -759,7 +759,7 @@ function EditChange({ e, lines, ents }: { e: Edit; lines: ImpactLine[]; ents: En
   }
   /* REPLACED: BEFORE ON TOP, AFTER BELOW; "Not set" when there was none. */
   const show = IS_LIST[e.setting] ? withValue : name;
-  return <BeforeAfter before={off.length ? off.map(show).join(", ") : NOT_SET} after={e.entityIds.map(show).join(", ")} />;
+  return <BeforeAfter before={off.length ? off.map(show).join(", ") : NOT_SET} after={e.entityIds.map(show).join(", ") || NOT_SET} />;
 }
 
 /** A figure with an ⓘ beside its label that opens what it means on click

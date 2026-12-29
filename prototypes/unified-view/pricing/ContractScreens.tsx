@@ -88,6 +88,7 @@ import {
   type LedgerEntry,
   type TermKey,
   type Usage,
+  artifactValue,
 } from "./contracts";
 import { AckSheet, ContractFormSheet, DocumentSheet, OrderSheet, PaymentSheet, ReleaseDialog, SimulateSheet, UpdateSheet, gal, money2, money4, type Opened } from "./ContractForms";
 
@@ -787,10 +788,9 @@ function ContractSheet({ id, tab, picked, onClose, onAct }: { id: string; tab?: 
   const view = (t: string, p: string[] = []) => setApply({ tab: t, picked: p, n: Date.now() });
 
   /* Margin and the shared artifacts, and each product's own margin when split. */
-  const artVal = (a: { value: number | null }) => (a.value === null ? "By program" : `${money4(a.value)}/gal`);
   const artRows = [
-    ...(c.split ? c.productTerms.flatMap((p) => (p.artifacts ?? []).map((a) => ({ label: `${productOf(p.productId).name} · ${a.name}`, value: artVal(a) }))) : []),
-    ...c.artifacts.map((a) => ({ label: a.name, value: artVal(a) })),
+    ...(c.split ? c.productTerms.flatMap((p) => (p.artifacts ?? []).map((a) => ({ label: `${productOf(p.productId).name} · ${a.name}`, value: artifactValue(a) }))) : []),
+    ...c.artifacts.map((a) => ({ label: a.name, value: artifactValue(a) })),
   ];
   return (
     <RecordSheet

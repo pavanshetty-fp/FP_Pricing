@@ -13,6 +13,7 @@ import { fmtDateTime, plural, productOf, shiptoOf } from "./changeLog";
 import { ChangeSheet } from "./ChangeSheet";
 import { ORDER_STATUS_KIND, PHASE_LABEL, money2, money3, orderLabel, type Phase, type PricedOrder } from "./orderTrace";
 import { Button } from "@/components/ui/button";
+import { MarginMissing } from "./MarginInput";
 import { OrderDetailsSheet } from "./OrderDetails";
 
 /*
@@ -176,7 +177,10 @@ export function OrderTraceSheet({ order: o, onClose }: { order: PricedOrder | nu
                         </TableCell>
                         <TableCell className="px-3 py-2.5 whitespace-normal">
                           <span className="flex min-w-0 flex-col">
-                            <span className="font-medium text-foreground">{c.name}</span>
+                            <span className="flex items-center gap-1.5 font-medium text-foreground">
+                              {c.name}
+                              {c.missing && <MarginMissing />}
+                            </span>
                             <span className="text-xs text-muted-foreground">{c.how}</span>
                           </span>
                         </TableCell>

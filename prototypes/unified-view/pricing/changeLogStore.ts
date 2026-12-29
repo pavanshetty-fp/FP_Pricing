@@ -22,8 +22,12 @@ import {
   type Edit,
   type Entity,
   type EntityMap,
-  marginText,
-  marginValue,
+  FIXED_MARGIN,
+  marginOf,
+  marginSaid,
+  setLiveEntities,
+  templateRate,
+  type MarginShape,
 } from "./changeLog";
 import { customerOf, registerVolume, shiptoOf, type ShipTo } from "./seed";
 import { currentTenant, customerIn, useTenant, type TenantId } from "./tenant";
@@ -42,7 +46,7 @@ import { MARKET_POINT, cityOfMarket, rankMarkets, townPoint, type Candidate, typ
 export type MarginFrom = "customer" | "shipto" | "hub";
 export interface MarginSource {
   from: MarginFrom;
-  /** $/gal by hub; a hub with no entry has none. */
+  /** By hub: typed or a template; a hub with no entry has none. */
   hubs: Record<string, string>;
 }
 export const MARGIN_FROM_LABEL: Record<MarginFrom, string> = { customer: "Customer pricing", shipto: "Ship-to pricing", hub: "Hub pricing" };
@@ -126,8 +130,9 @@ export interface SetupSnapshot {
 }
 
 /* PRICING SETUP (Yash, 2026-11-17) — what the setup pages keep about a rate
-   type or market beyond its name. The dev site's forms. */
-export interface SetupMeta {
+   type, market or margin beyond its name. The dev site's forms. A margin's
+   shape is kept on its entity, so prices read it. */
+export interface SetupMeta extends Partial<MarginShape> {
   active: boolean;
   /** Rate type: listed on Today's pricing. */
   showInTodays?: boolean;
@@ -151,8 +156,10 @@ const SEED_META = (): Record<string, SetupMeta> => {
   return out;
 };
 let state: State = { rows: SEED.rows, tplRows: seedTplRows(SEED.rows), entities: [...SEED.entities, VENDOR_RATE], changes: SEED.changes, customerOwn: {}, marginSource: {}, meta: {}, audit: seedAudit(SEED.entities, SEED.changes), feeChanges: [], feeEnts: [], taxChanges: [], shiptoMode: {}, nearestOn: true, locationTaxOn: { all: true, agriland: true, rolfson: true }, marketVia: {}, points: {}, jobs: {}, tick: 0 };
+setLiveEntities(state.entities);
 const listeners = new Set<() => void>();
 const set = (next: Partial<State>) => {
+  if (next.entities) setLiveEntities(next.entities);
   state = { ...state, ...next };
   listeners.forEach((l) => l());
 };
@@ -427,6 +434,24 @@ export function customerRecordFor(rows: ConfigRow[], own: Record<string, ConfigR
   );
 }
 
+/** A MARGIN SET FROM THE LIST (PRI-265) — one change, on a ship-to's price or
+ *  on a customer's pricing and every ship-to that inherits it. */
+export function saveMargin(at: { row: ConfigRow } | { customerId: string; channel: Channel; rowIds: string[] }, value: string): string | null {
+  const s = state;
+  const inRow = "row" in at;
+  const baseline = inRow ? [at.row] : allOf(s).filter((r) => at.rowIds.includes(r.id));
+  const own = inRow ? undefined : s.customerOwn[ownKeyOf(at.customerId, at.channel)];
+  const margin = marginOf(value);
+  return savePricing({
+    changeId: null,
+    baseline,
+    edits: [{ setting: "margin", operation: "set", entityIds: margin ? [margin] : [], rowIds: baseline.map((r) => r.id), via: inRow ? undefined : "customer" }],
+    source: inRow ? "shiptoInline" : "customer",
+    customer: !inRow && own ? { id: at.customerId, before: own, after: { ...own, margin } } : undefined,
+    channel: inRow ? at.row.channel : at.channel === "3pl" ? "3pl" : undefined,
+  });
+}
+
 /** Put a ship-to row back on its customer's pricing. */
 export function resetToCustomer(rowId: string): string | null {
   const s = state;
@@ -476,9 +501,9 @@ export function rollbackChange(rowIds: string[], changeId: string, source: Sourc
 
 /** A new fee, tax or adder — made from a pricing sheet's + New, and
  *  logged as Pricing setup. */
-export function addEntity(setting: Exclude<Setting, "margin">, name: string, value: number, desc?: string): string {
+export function addEntity(setting: Setting, name: string, value: number, desc?: string): string {
   const s = state;
-  const prefix = { fee: "f", tax: "t", adder: "a", rateType: "r", market: "k" }[setting];
+  const prefix = { margin: "m", fee: "f", tax: "t", adder: "a", rateType: "r", market: "k" }[setting];
   const base = `${prefix}-${name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "")}`;
   let id = base;
   for (let i = 2; s.entities.some((e) => e.id === id); i++) id = `${base}-${i}`;
@@ -508,7 +533,7 @@ export function addEntity(setting: Exclude<Setting, "margin">, name: string, val
 function seedAudit(entities: Entity[], changes: ChangeRecord[]): Record<string, SetupAudit[]> {
   /* Inside, not module constants: the store's state is built from this
      before the module's later lines run. */
-  const SETUP_KINDS = new Set(["rateType", "market"]);
+  const SETUP_KINDS = new Set(["rateType", "market", "margin"]);
   const TEAM = ["Yash J", "Priya Nair", "Cody McLelland", "Valarie Rogers", "Marcus Hale"];
   const out: Record<string, SetupAudit[]> = {};
   const DAYMS = 86_400_000;
@@ -528,7 +553,7 @@ function seedAudit(entities: Entity[], changes: ChangeRecord[]): Record<string, 
     } else if (e.setting === "market") {
       edit("hb", 70 + Math.floor(hs("hb") * 30), `Hubs: ${e.name} hub`);
       if (hs("ad") > 0.5) edit("ad", 15 + Math.floor(hs("ad") * 30), "Market address changed");
-    }
+    } else if (hs("ds") > 0.3) edit("ds", 40 + Math.floor(hs("ds") * 50), "Description changed");
     out[e.id] = list.sort((a, b) => b.at - a.at);
   }
   return out;
@@ -547,8 +572,8 @@ export function rollbackSetup(id: string): boolean {
   const e = s.entities.find((x) => x.id === id);
   if (!entry || !entry.before || !e) return false;
   const b = entry.before;
-  if (b.value !== undefined && e.value !== b.value) saveSetupChange({ changeId: null, id, fields: [], value: { base: e.value ?? 0, amount: b.value } });
   updateSetup(id, { name: b.name, desc: b.desc, meta: b.meta });
+  if (b.value !== undefined && (e.value !== b.value || e.setting === "margin")) saveSetupChange({ changeId: null, id, fields: [], value: { base: e.value ?? 0, amount: b.value, shape: e.margin } });
   logSetup(id, `rollback-${nowOf(state)}`, [`Rolled back: ${entry.changes.join(", ")}`], { action: "Rolled back" });
   return true;
 }
@@ -561,6 +586,7 @@ function h01(str: string) {
 }
 /** An entity's setup fields — what was saved, else the sample's defaults. */
 export function metaOf(e: Entity, meta: Record<string, SetupMeta>): SetupMeta {
+  if (e.setting === "margin") return { ...FIXED_MARGIN, ...e.margin, active: meta[e.id]?.active ?? true };
   if (meta[e.id]) {
     const m = meta[e.id];
     /* No location saved: the city its name says. */
@@ -580,11 +606,20 @@ export function metaOf(e: Entity, meta: Record<string, SetupMeta>): SetupMeta {
   return { active };
 }
 
-/** Make a rate type or market; logged as Pricing setup. */
-export function createSetup(setting: Exclude<Setting, "margin">, name: string, desc: string | undefined, value: number | undefined, meta: SetupMeta): string {
+/** A margin template's shape, as its entity keeps it. */
+export const metaShape = (m: SetupMeta): MarginShape => ({
+  appliesTo: m.appliesTo ?? "all",
+  rateKind: m.rateKind ?? "fixed",
+  unit: m.unit ?? "$/gal",
+  basis: m.basis ?? "line",
+  tiers: m.tiers ?? [],
+  productRows: m.productRows ?? [],
+});
+/** Make a rate type, market or margin; logged as Pricing setup. */
+export function createSetup(setting: Setting, name: string, desc: string | undefined, value: number | undefined, meta: SetupMeta): string {
   const id = addEntity(setting, name, value ?? 0, desc);
   const s = state;
-  const entities = s.entities.map((e) => (e.id === id && value === undefined ? { ...e, value: undefined } : e));
+  const entities = s.entities.map((e) => (e.id === id ? { ...e, value, ...(setting === "margin" ? { margin: metaShape(meta) } : {}) } : e));
   /* A NEW ARTIFACT IS A CHANGE IN THE ACTIVITY FEED (Yash, 2026-11-25) —
      Added, reaching no customer or ship-to until it is assigned. */
   const t = nowOf(s) + 60_000;
@@ -610,7 +645,7 @@ export function createSetup(setting: Exclude<Setting, "margin">, name: string, d
 export function updateSetup(id: string, patch: { name?: string; desc?: string; meta?: SetupMeta }) {
   const s = state;
   set({
-    entities: s.entities.map((e) => (e.id === id ? { ...e, ...(patch.name !== undefined ? { name: patch.name } : {}), ...(patch.desc !== undefined ? { desc: patch.desc } : {}) } : e)),
+    entities: s.entities.map((e) => (e.id === id ? { ...e, ...(patch.name !== undefined ? { name: patch.name } : {}), ...(patch.desc !== undefined ? { desc: patch.desc } : {}), ...(patch.meta && e.setting === "margin" ? { margin: metaShape(patch.meta) } : {}) } : e)),
     meta: patch.meta ? { ...s.meta, [id]: patch.meta } : s.meta,
     tick: s.tick + 1,
   });
@@ -624,17 +659,20 @@ export function saveSetupChange(opts: {
   changeId: string | null;
   id: string;
   fields: { field: SetupField; from: string; to: string }[];
-  value?: { base: number; amount: number };
+  /** `shape` — a margin template's as it was. */
+  value?: { base: number; amount: number; shape?: MarginShape };
 }): string | null {
   const s = state;
   const ent = s.entities.find((e) => e.id === opts.id)!;
-  const v = opts.value && opts.value.amount !== opts.value.base ? opts.value : null;
-  const before = new Map(s.entities.map((e) => [e.id, e.id === opts.id && v ? { ...e, value: v.base } : e]));
+  const was = opts.value && { ...ent, value: opts.value.base, margin: opts.value.shape ?? ent.margin };
+  const moved = !!was && (was.value !== opts.value!.amount || JSON.stringify(was.margin) !== JSON.stringify(ent.margin));
+  const v = moved ? opts.value! : null;
+  const before = new Map(s.entities.map((e) => [e.id, e.id === opts.id && v ? was! : e]));
   const after = new Map(s.entities.map((e) => [e.id, e.id === opts.id && v ? { ...e, value: v.amount } : e]));
   const entities = v ? s.entities.map((e) => (e.id === opts.id ? { ...e, value: v.amount } : e)) : s.entities;
   const without = s.changes.filter((c) => c.id !== opts.changeId);
   const edits: Edit[] = [
-    ...(v ? [{ setting: ent.setting, operation: "edit" as const, entityIds: [opts.id], amount: v.amount, rowIds: [] }] : []),
+    ...(v ? [{ setting: ent.setting, operation: "edit" as const, entityIds: [opts.id], amount: v.amount, rate: ent.setting === "margin" ? templateRate(after.get(opts.id)) : undefined, rowIds: [] }] : []),
     ...opts.fields.map((f) => ({ setting: ent.setting, operation: "edit" as const, entityIds: [opts.id], rowIds: [], ...f })),
   ];
   if (!edits.length) {
@@ -719,10 +757,10 @@ export const modeOf = (customerId: string, s: Pick<State, "shiptoMode"> = state)
 export function saveMarginSource(customerId: string, channel: Channel, before: MarginSource, after: MarginSource, changeId: string | null, log: boolean): string | null {
   const s = state;
   const marginSource = { ...s.marginSource, [ownKeyOf(customerId, channel)]: after };
-  const moved = [...new Set([...Object.keys(before.hubs), ...Object.keys(after.hubs)])].filter((h) => marginValue(before.hubs[h]) !== marginValue(after.hubs[h]));
+  const moved = [...new Set([...Object.keys(before.hubs), ...Object.keys(after.hubs)])].filter((h) => marginOf(before.hubs[h]) !== marginOf(after.hubs[h]));
   const note = [
     before.from !== after.from ? `Margin source: ${MARGIN_FROM_LABEL[before.from]} → ${MARGIN_FROM_LABEL[after.from]}` : null,
-    moved.length ? `Margins by hub · ${moved.map((h) => `${h}: ${marginText(before.hubs[h])} → ${marginText(after.hubs[h])}/gal`).join(" · ")}` : null,
+    moved.length ? `Margins by hub · ${moved.map((h) => `${h}: ${marginSaid(marginOf(before.hubs[h]))} → ${marginSaid(marginOf(after.hubs[h]))}`).join(" · ")}` : null,
   ]
     .filter(Boolean)
     .join(" · ");

@@ -1,7 +1,14 @@
 import {
   DAY,
   IS_LIST,
-  marginValue,
+  NO_MARGIN,
+  isPercentMargin,
+  isTemplate,
+  marginRate,
+  marginTier,
+  marginText,
+  type MarginBasis,
+  type VolumeTier,
   NOW,
   SETTING_LABEL,
   customerOf,
@@ -63,6 +70,8 @@ export interface TraceComponent {
   perGal: number;
   amount: number;
   history: TraceHistory[];
+  /** No margin set — the order says so ("M"), it is not a $0.00. */
+  missing?: boolean;
 }
 
 export interface PricedOrder {
@@ -108,7 +117,7 @@ export interface OrderLine {
   perGal: number;
   amount: number;
   /** Its price, line by line — base, margins, adders, discount. */
-  parts: { key: string; group: string; name: string; perGal: number; amount: number }[];
+  parts: { key: string; group: string; name: string; perGal: number; amount: number; missing?: boolean }[];
   source: PriceSource;
 }
 
@@ -172,6 +181,25 @@ export function buildOrders(
     return ents.get(id)?.value ?? 0;
   };
 
+  /* A MARGIN ON AN ORDER — typed, or its template read at this order's gallons
+     (the line's, or the whole order's), at the rate the template had then. */
+  const tierText = (t: VolumeTier) => (t.to === null ? `${t.from.toLocaleString()}+ gal` : `${t.from.toLocaleString()}–${t.to.toLocaleString()} gal`);
+  const marginOn = (v: string, t: number, b: MarginBasis) => {
+    const e = isTemplate(v) ? ents.get(v) : undefined;
+    const later = e && (edits.get(v) ?? []).filter((x) => x.c.effectiveAt > t).sort((x, y) => x.c.effectiveAt - y.c.effectiveAt)[0];
+    /* One fixed rate then: "$0.15" or "5%". */
+    const then = later?.l.before.split(" · ")[1]?.replace("$", "").replace("−", "-");
+    const rate = then && !then.includes("–") && then !== NO_MARGIN ? marginRate(then, b, ents) : marginRate(v, b, ents);
+    const tier = marginTier(e, b);
+    const pct = isPercentMargin(v) ? marginText(v) : then?.endsWith("%") ? then : e?.margin?.unit === "%" && e.margin.rateKind === "fixed" && e.margin.appliesTo === "all" ? `${e.value ?? 0}%` : null;
+    return {
+      rate: rate ?? 0,
+      missing: rate === null,
+      name: rate === null ? NO_MARGIN : (e?.name ?? "Margin"),
+      by: tier ? `${tierText(tier)} ${e!.margin!.basis === "order" ? "on the order" : "on the line"}` : pct ? `${pct} of base price` : "Fixed",
+    };
+  };
+
   const orders: PricedOrder[] = [];
   let n = 0;
   const byShipto = new Map<string, ConfigRow[]>();
@@ -179,13 +207,14 @@ export function buildOrders(
   /* A PRODUCT'S PRICE PER GALLON — base, margin, adders and taxes as set. */
   /* A LIVE CONTRACT PRICES THE FUEL FIRST — its price replaces the base. */
   const contractAt = (r: ConfigRow, t: number) => contractPricing(r.customerId, r.shiptoId, r.productId, t);
-  const partsOfRow = (r: ConfigRow, g: number, t: number) => {
+  const partsOfRow = (r: ConfigRow, g: number, t: number, orderGallons: number) => {
     const rt = ents.get(r.rateType)?.name ?? "Base";
     const mk = ents.get(r.market)?.name ?? "";
     const k = contractAt(r, t);
-    const list = [
+    const m = marginOn(r.margin, t, { base: k ? k.price : r.base, productId: r.productId, gallons: g, orderGallons });
+    const list: Omit<OrderLine["parts"][number], "amount">[] = [
       k ? { key: "base", group: "Contract price", name: k.contract.code, perGal: k.price } : { key: "base", group: "Base price", name: `${rt}${mk ? ` · ${mk}` : ""}`, perGal: r.base },
-      ...(marginValue(r.margin) ? [{ key: "margin", group: "Margin", name: "Margin", perGal: marginValue(r.margin) }] : []),
+      { key: "margin", group: "Margin", name: m.name, perGal: m.rate, missing: m.missing || undefined },
       ...r.adders.map((id) => ({ key: `adder-${id}`, group: "Adder", name: ents.get(id)?.name ?? id, perGal: ents.get(id)?.value ?? 0 })),
       ...(r.discount ? [{ key: "discount", group: "Discount", name: "Customer discount", perGal: -r.discount }] : []),
     ];
@@ -267,6 +296,13 @@ export function buildOrders(
       /* The market's rack price that morning — today's base, moved a little by the day. */
       const basePerGal = Math.round((row.base + (hash(`b${row.market}${daysAgo}`) - 0.5) * 0.12) * 1000) / 1000;
       const effective = at(daysAgo, 6, 0);
+      /* EVERY ORDER CARRIES ONE TO THREE MORE PRODUCTS — the ship-to's other
+         priced products (Yash, 2026-12-07). */
+      const others = (byShipto.get(row.shiptoId) ?? [])
+        .filter((r) => r.productId !== row.productId)
+        .slice(0, 1 + Math.floor(hash(`mn${seed}`) * 3))
+        .map((r, i) => ({ r, g: Math.round((300 + hash(`xg${seed}${i}`) * 3200) / 50) * 50 }));
+      const orderGallons = gallons + others.reduce((t, x) => t + x.g, 0);
       const ck = contractAt(row, deliveredAt);
       const components: TraceComponent[] = [
         ck
@@ -289,22 +325,35 @@ export function buildOrders(
               history: [...histOf("rateType"), ...histOf("market")].sort((a, b) => b.at - a.at),
             },
       ];
+      const marginComponent = (): TraceComponent => {
+        const m = marginOn(idsAt("margin")[0] ?? "", deliveredAt, { base: components[0].perGal, productId: row.productId, gallons, orderGallons });
+        return {
+          key: "margin",
+          group: "Margin",
+          name: m.name,
+          how: m.missing ? "No margin on this ship-to" : `${m.by} · ${money3(m.rate)} / gal × ${gallons.toLocaleString()} gal`,
+          perGal: m.rate,
+          amount: m.rate * gallons,
+          history: histOf("margin"),
+          missing: m.missing || undefined,
+        };
+      };
       /* FEES FROM THE FEE RULE ENGINE when it is given (Yash, 2026-11-24). */
       (feesFor ? (["margin", "adder", "tax"] as Setting[]) : (["margin", "fee", "adder", "tax"] as Setting[])).forEach((s) =>
-        idsAt(s).forEach((id) => {
-          const margin = s === "margin";
-          const v = margin ? marginValue(id) : valueAt(id, deliveredAt);
-          if (margin && !v) return;
-          components.push({
-            key: margin ? "margin" : `${s}-${id}`,
-            group: GROUP[s],
-            name: margin ? "Margin" : (ents.get(id)?.name ?? id),
-            how: `Fixed ${money3(v)} / gal × ${gallons.toLocaleString()} gal`,
-            perGal: v,
-            amount: v * gallons,
-            history: histOf(s, margin ? undefined : id),
-          });
-        })
+        s === "margin"
+          ? components.push(marginComponent())
+          : idsAt(s).forEach((id) => {
+              const v = valueAt(id, deliveredAt);
+              components.push({
+                key: `${s}-${id}`,
+                group: GROUP[s],
+                name: ents.get(id)?.name ?? id,
+                how: `Fixed ${money3(v)} / gal × ${gallons.toLocaleString()} gal`,
+                perGal: v,
+                amount: v * gallons,
+                history: histOf(s, id),
+              });
+            })
       );
       if (row.discount) {
         components.push({
@@ -336,13 +385,8 @@ export function buildOrders(
           })
         );
       }
-      /* EVERY ORDER CARRIES ONE TO THREE MORE PRODUCTS — the ship-to's other
-         priced products (Yash, 2026-12-07). */
-      const others = (byShipto.get(row.shiptoId) ?? []).filter((r) => r.productId !== row.productId);
-      const take = Math.min(others.length, 1 + Math.floor(hash(`mn${seed}`) * 3));
-      const extras: OrderLine[] = others.slice(0, take).map((r, i) => {
-        const g = Math.round((300 + hash(`xg${seed}${i}`) * 3200) / 50) * 50;
-        const parts = partsOfRow(r, g, deliveredAt);
+      const extras: OrderLine[] = others.map(({ r, g }) => {
+        const parts = partsOfRow(r, g, deliveredAt, orderGallons);
         const amount = parts.reduce((t, x) => t + x.amount, 0);
         const xk = contractAt(r, deliveredAt);
         return { rowId: r.id, productId: r.productId, gallons: g, perGal: amount / g, amount, parts, source: xk ? { kind: "contract" as const, id: xk.contract.id, code: xk.contract.code } : { kind: "configuration" as const } };
@@ -379,6 +423,9 @@ export function buildOrders(
   }
   return orders.sort((a, b) => b.deliveredAt - a.deliveredAt);
 }
+
+/** Any of its products has no margin. */
+export const marginMissing = (o: PricedOrder) => o.components.some((c) => c.missing) || o.extras.some((x) => x.parts.some((p) => p.missing));
 
 /** The facts fees read on an order. */
 export function orderFactsOf(o: PricedOrder): OrderFacts {

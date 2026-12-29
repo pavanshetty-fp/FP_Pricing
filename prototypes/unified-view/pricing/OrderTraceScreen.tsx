@@ -23,8 +23,9 @@ import { dateKeyOf, startOfDay } from "../data";
 import { DAY, NOW, fmtDate, fmtWhen, plural, shiptoOf, uniq } from "./changeLog";
 import { useChangeLog } from "./changeLogStore";
 import { fitColumns } from "./fitColumns";
-import { ORDER_STATUS_KIND, buildOrders, money2, money3, orderLabel, type FeeComponents, type PricedOrder } from "./orderTrace";
+import { ORDER_STATUS_KIND, buildOrders, marginMissing, money2, money3, orderLabel, type FeeComponents, type PricedOrder } from "./orderTrace";
 import { feesOnOrder, rateText, syncOwn, useFees, useHubMap } from "./fees";
+import { MarginMissing } from "./MarginInput";
 import { OrderTraceSheet } from "./OrderTraceSheet";
 
 /*
@@ -282,6 +283,13 @@ export function OrderTraceScreen() {
         return <TwoLineCell title={l[0]} description={l[1]} />;
       case "after":
         return o.appliedAfterOrder ? <Pill kind="caution">{l[0]}</Pill> : "—";
+      case "perGal":
+        return (
+          <span className="flex items-center gap-1.5">
+            {l[0]}
+            {marginMissing(o) && <MarginMissing />}
+          </span>
+        );
       case "status":
         return (
           <StatusChip tone={kindTone(ORDER_STATUS_KIND[o.status])} variant="text">

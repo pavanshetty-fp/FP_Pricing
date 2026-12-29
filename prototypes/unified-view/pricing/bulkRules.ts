@@ -14,7 +14,10 @@ import {
   type ConfigRow,
   type EntityMap,
   marginOf,
+  marginText,
   marginValue,
+  isPercentMargin,
+  isTemplate,
   passes,
 } from "./changeLog";
 import { NO_PASS, passText } from "./PassThrough";
@@ -606,7 +609,7 @@ function applyChange(r: ConfigRow, c: ChangeRow): ConfigRow {
     if (c.action === "adjustAmount") return { ...r, base: round4(r.base + a) };
     return { ...r, base: round4(r.base * (1 + a / 100)) };
   }
-  if (s === "margin") return { ...r, margin: marginOf(c.action === "set" ? num(c.amount) : marginValue(r.margin) + num(c.amount)) };
+  if (s === "margin") return { ...r, margin: marginOf(c.action === "set" ? num(c.amount) : round4(marginValue(r.margin) + num(c.amount))) };
   if (s !== "adder" && c.action === "passThrough")
     return r.channel === "3pl" ? { ...r, passThrough: { ...NO_PASS, ...r.passThrough, [s]: { on: true, value: c.amount } } } : r;
   if (s === "freight") return r;
@@ -631,7 +634,7 @@ export function settingText(s: ChangeSetting, r: ConfigRow, ents: EntityMap): st
     case "base":
       return money(r.base);
     case "margin":
-      return money(marginValue(r.margin));
+      return isTemplate(r.margin) || isPercentMargin(r.margin) || !r.margin ? marginText(r.margin, ents) : money(marginValue(r.margin));
     default: {
       if (s !== "adder" && passes(r, s)) return passText(r.passThrough![s]);
       const v = readSetting(r, s, ents);
@@ -658,6 +661,10 @@ export interface Preview {
   /** Where the market it sets comes from. */
   via?: MarketFrom;
 }
+
+/** WHY AN AMOUNT CANNOT BE ADDED TO A MARGIN — said beside the record. */
+const MARGIN_SKIP = { order: "Margin is an order-level template", template: "Margin is linked to a template", percent: "Margin is a percent" } as const;
+export const isMarginSkip = (reason?: string) => (Object.values(MARGIN_SKIP) as string[]).includes(reason ?? "");
 
 /** What one rule does to one price. */
 export function previewRow(def: RuleDef, r: ConfigRow, ents: EntityMap, adjusted?: Set<string>, level: Level = "shipto"): Preview {
@@ -695,10 +702,16 @@ export function previewRow(def: RuleDef, r: ConfigRow, ents: EntityMap, adjusted
     const has = (s: ChangeSetting) => changes.some((c) => c.setting === s && (s !== "base" || c.action === "set"));
     if (!has("rateType") || !has("base")) return { ...base, outcome: "skipped", reason: "Needs a rate type and base price to create" };
   }
+  /* AN AMOUNT IS ADDED TO A $/GAL MARGIN ONLY (PRI-265) — a % or a template
+     keeps its own; one Not set takes the amount, up or down (Yash, 2026-12-29). */
+  if (changes.some((c) => c.setting === "margin" && c.action === "adjustAmount") && r.configured) {
+    const t = isTemplate(r.margin) ? ents.get(r.margin) : undefined;
+    const reason = t ? (t.margin?.rateKind === "volume" && t.margin.basis === "order" ? MARGIN_SKIP.order : MARGIN_SKIP.template) : isPercentMargin(r.margin) ? MARGIN_SKIP.percent : null;
+    if (reason) return { ...base, outcome: "skipped", reason };
+  }
   let next: ConfigRow = { ...r, configured: true };
   for (const c of changes) next = applyChange(next, c);
   if (next.base < 0) return { ...base, outcome: "skipped", reason: "Base price would fall below zero" };
-  if (marginValue(next.margin) < 0) return { ...base, outcome: "skipped", reason: "Margin would fall below zero" };
   const lines = uniq(changes.map((c) => c.setting as ChangeSetting)).map((s) => ({
     label: settingLabel(s),
     before: settingText(s, r, ents),

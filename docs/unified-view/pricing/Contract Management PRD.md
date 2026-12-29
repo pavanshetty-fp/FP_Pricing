@@ -117,7 +117,7 @@ Create, Renew and Additional volume share one form. A contract is saved only whe
 | | Contract price* | Firm, or index-linked with a comparison |
 | | Contracted gallons* | More than 0 |
 | | Opening delivered | Gallons delivered before the contract came into FleetPanda; not more than contracted |
-| **Pricing artifacts** | Margin | Typed $/gal |
+| **Pricing artifacts** | Margin | Typed ($/gal or %), or a margin template |
 | | Fees, Tax, Adders | Several from Pricing setup, or one custom $/gal value |
 | | Freight | One freight program, or a custom $/gal value |
 | **Dates and payment** | Valid from*, Valid through* | End can't be before start |

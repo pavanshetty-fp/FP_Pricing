@@ -25,6 +25,7 @@ import { exemptionFor, orderCharged, reaches, reasonText, setOrderExemption, use
 import { holidayOn, periodText, reliefFactor, reliefText, useHolidays, type TaxHoliday } from "./holidays";
 import { laneFor, laneBands, matchForProduct, bandTotal, bandsFor, gallonRangeText, entryAmounts, entryOf, orderFreight, orderHasEntries, orderOrigin, rangeText, rateFor, rateOf, rateParts, setOrderFreight, setOrderFreightRate, setOrderOrigin, shortfallFor, sourceText, useFreight, type Match, type OriginOption, type Place, type RateEntry } from "./freight";
 import { BannerCallout, bannerSoftAction } from "@/components/ui/banner";
+import { MarginMissing } from "./MarginInput";
 import { InputGroup, InputGroupAddon, InputGroupInput, InputGroupText } from "@/components/ui/input-group";
 import { attend } from "../PendingStrip";
 import { placeOfRow, usePlaces } from "./FreightSetup";
@@ -398,7 +399,7 @@ export function useOrderBill() {
         amount: productTotal,
         lines: o.components
           .filter((c) => c.group !== "Fee" && c.group !== "Tax")
-          .map((c) => (c.key === "base" && o.source.kind === "contract" ? { key: c.key, group: "Contract price", name: o.source.code, perGal: c.perGal, amount: c.amount } : { key: c.key, group: c.group as string, name: c.name, perGal: c.perGal, amount: c.amount })),
+          .map((c) => (c.key === "base" && o.source.kind === "contract" ? { key: c.key, group: "Contract price", name: o.source.code, perGal: c.perGal, amount: c.amount, missing: undefined } : { key: c.key, group: c.group as string, name: c.name, perGal: c.perGal, amount: c.amount, missing: c.missing })),
         source: o.source,
       },
       ...o.extras.map((x) => ({ key: x.rowId, productId: x.productId, name: productOf(x.productId).name, gallons: x.gallons, perGal: x.perGal, amount: x.amount, lines: x.parts, source: x.source })),
@@ -683,7 +684,10 @@ export function OrderDetailsSheet({ order: o, onClose, level }: { order: PricedO
                       <tr key={l.key} className="border-b border-border">
                         <td className={`${TD} pl-12`}>
                           <span className="flex min-w-0 flex-col">
-                            <span className="truncate">{l.group}</span>
+                            <span className="flex items-center gap-1.5">
+                              {l.group}
+                              {l.missing && <MarginMissing />}
+                            </span>
                             {l.name !== l.group && <span className="truncate text-xs text-muted-foreground">{l.name}</span>}
                           </span>
                         </td>

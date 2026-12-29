@@ -357,11 +357,13 @@ function SetupSheet({
   const session = React.useRef(`sheet-${Date.now()}`);
   const changeId = React.useRef<string | null>(null);
 
+  const badTiers = kind === "margin" && d.meta.appliesTo === "all" && d.meta.rateKind === "volume" && !tiersOk(d.meta.tiers ?? []);
+
   /* AUTOSAVE — an existing record, 600ms after an edit settles. */
   React.useEffect(() => {
     if (creating) return;
     const t = window.setTimeout(() => {
-      if (!d.name.trim()) return;
+      if (!d.name.trim() || badTiers) return;
       updateSetup(id!, { name: d.name.trim(), desc: d.desc, meta: d.meta });
       logSetup(id!, session.current, diffOf(start, d), {
         before: { name: start.name, desc: start.desc, value: start.value === "" ? undefined : Number(start.value), meta: start.meta },
@@ -392,6 +394,7 @@ function SetupSheet({
       (d.value.trim() === "" || !Number.isFinite(Number(d.value))) && { key: "rate", label: "Enter a rate", target: "setup-rate" },
     kind === "margin" && d.meta.appliesTo === "specific" && !(d.meta.productRows ?? []).some((r) => r.products.length) && { key: "rows", label: "Add a product", target: "setup-rate" },
     kind === "margin" && d.meta.appliesTo === "specific" && (d.meta.productRows ?? []).some((r) => r.kind === "Volume based" && !r.tiers?.length) && { key: "tiers", label: "Configure rates", target: "setup-rate" },
+    badTiers && { key: "tier-ends", label: "End each tier past its start", target: "setup-rate" },
   ].filter(Boolean) as { key: string; label: string; target: string }[];
 
   const create = () => {
@@ -539,11 +542,19 @@ function Choice<T extends string>({ id, value, options, onChange }: { id: string
 const TH = "px-3 py-2.5 text-left";
 
 const num = (v: string) => (v.trim() === "" ? 0 : Number(v) || 0);
-const nextTier = (tiers: VolumeTier[]): VolumeTier => ({ from: (tiers[tiers.length - 1]?.to ?? 0) + 1, to: null, rate: 0 });
+/** TIERS NEVER OVERLAP (Yash, 2026-12-29) — as freight's ranges: the first
+ *  starts at 0, each next one just past the last end. */
+const chainTiers = (tiers: VolumeTier[]) =>
+  tiers.reduce<VolumeTier[]>((out, t, i) => [...out, { ...t, from: i === 0 ? 0 : (out[i - 1].to ?? out[i - 1].from) + 1 }], []);
+const addTier = (tiers: VolumeTier[]) => chainTiers([...tiers, { from: 0, to: null, rate: 0 }]);
+/** A tier ends past its start; only the last may run on. */
+const tierOk = (tiers: VolumeTier[], i: number) => (tiers[i].to === null ? i === tiers.length - 1 : tiers[i].to! > tiers[i].from);
+const tiersOk = (tiers: VolumeTier[]) => tiers.every((_, i) => tierOk(tiers, i));
+const canAddTier = (tiers: VolumeTier[]) => !tiers.length || tiers[tiers.length - 1].to !== null;
 
 /** Volume tiers — start, end and $/gal; an order-level margin's are the order's gallons. */
 function TierTable({ tiers, order, focus, onChange }: { tiers: VolumeTier[]; order?: boolean; focus: number | null; onChange: (t: VolumeTier[]) => void }) {
-  const set = (i: number, patch: Partial<VolumeTier>) => onChange(tiers.map((t, j) => (j === i ? { ...t, ...patch } : t)));
+  const set = (i: number, patch: Partial<VolumeTier>) => onChange(chainTiers(tiers.map((t, j) => (j === i ? { ...t, ...patch } : t))));
   const what = order ? "order quantity" : "volume";
   return (
     <table className="w-full table-fixed border-collapse">
@@ -556,7 +567,7 @@ function TierTable({ tiers, order, focus, onChange }: { tiers: VolumeTier[]; ord
       <thead>
         <tr className="border-b border-border bg-fp-table-header">
           <th className={TH}>
-            <TableRequiredLabel required>{`Start ${what} (gal)`}</TableRequiredLabel>
+            <TableRequiredLabel>{`Start ${what} (gal)`}</TableRequiredLabel>
           </th>
           <th className={TH}>
             <TableRequiredLabel>{`End ${what} (gal)`}</TableRequiredLabel>
@@ -571,16 +582,17 @@ function TierTable({ tiers, order, focus, onChange }: { tiers: VolumeTier[]; ord
         {tiers.map((t, i) => (
           <tr key={i} className="group/row h-11 border-b border-border last:border-b-0">
             <td className="relative p-0">
-              <TableCellInput numeric autoFocus={focus === i} value={String(t.from)} aria-label={`Start ${what}, tier ${i + 1}`} onChange={(v) => set(i, { from: num(v) })} />
+              <span className="flex h-11 items-center px-3 text-sm text-muted-foreground tabular-nums">{t.from}</span>
             </td>
-            <td className="relative p-0">
-              <TableCellInput numeric placeholder="No end" value={t.to === null ? "" : String(t.to)} aria-label={`End ${what}, tier ${i + 1}`} onChange={(v) => set(i, { to: v.trim() === "" ? null : num(v) })} />
+            <td className="group/end relative p-0">
+              {!tierOk(tiers, i) && <span aria-hidden className="pointer-events-none absolute inset-0 z-10 ring-1 ring-destructive ring-inset group-focus-within/end:hidden" />}
+              <TableCellInput numeric autoFocus={focus === i} placeholder="No end" value={t.to === null ? "" : String(t.to)} aria-label={`End ${what}, tier ${i + 1}`} onChange={(v) => set(i, { to: v.trim() === "" ? null : num(v) })} />
             </td>
             <td className="relative p-0">
               <TableCellInput numeric value={String(t.rate)} aria-label={`Rate, tier ${i + 1}`} onChange={(v) => set(i, { rate: num(v) })} />
             </td>
             <td className="sticky right-0 z-10 border-l border-border bg-popover p-0 text-center">
-              {tiers.length > 1 && <TableRowRemove aria-label={`Remove tier ${i + 1}`} onRemove={() => onChange(tiers.filter((_, j) => j !== i))} />}
+              {tiers.length > 1 && <TableRowRemove aria-label={`Remove tier ${i + 1}`} onRemove={() => onChange(chainTiers(tiers.filter((_, j) => j !== i)))} />}
             </td>
           </tr>
         ))}
@@ -600,7 +612,7 @@ const tierSpan = (tiers: VolumeTier[]) => {
 function TiersDialog({ tiers, title, onClose, onSave }: { tiers: VolumeTier[]; title: string; onClose: () => void; onSave: (t: VolumeTier[]) => void }) {
   const [rows, setRows] = React.useState<VolumeTier[]>(tiers.length ? tiers : [{ from: 0, to: null, rate: 0 }]);
   const [focus, setFocus] = React.useState<number | null>(null);
-  const ok = rows.every((t, i) => (t.to === null ? i === rows.length - 1 : t.to > t.from) && (i === 0 || t.from > (rows[i - 1].to ?? Infinity)));
+  const ok = tiersOk(rows);
   return (
     <Dialog open onOpenChange={(v) => !v && onClose()}>
       <DialogContent className="sm:max-w-2xl">
@@ -613,10 +625,10 @@ function TiersDialog({ tiers, title, onClose, onSave }: { tiers: VolumeTier[]; t
           </div>
           <HangingAdd
             label="Add tier"
-            disabled={rows[rows.length - 1].to === null}
+            disabled={!canAddTier(rows)}
             onClick={() => {
               setFocus(rows.length);
-              setRows([...rows, nextTier(rows)]);
+              setRows(addTier(rows));
             }}
           />
         </div>
@@ -817,9 +829,10 @@ function MarginRate({
               hanging={
                 <HangingAdd
                   label="Add tier"
+                  disabled={!canAddTier(tiers)}
                   onClick={() => {
                     setAdded({ table: "tiers", i: tiers.length });
-                    setMeta({ tiers: [...tiers, nextTier(tiers)] });
+                    setMeta({ tiers: addTier(tiers) });
                   }}
                 />
               }

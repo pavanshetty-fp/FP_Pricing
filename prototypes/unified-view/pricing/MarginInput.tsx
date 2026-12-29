@@ -65,6 +65,8 @@ interface Props {
   onEnter?: () => void;
   /** A value is waiting to be confirmed, or no longer is. */
   onHold?: (waiting: boolean) => void;
+  /** A template was picked — nothing is left to type, so a popover closes. */
+  onPick?: (id: string) => void;
 }
 
 /** $10 OR MORE — cents typed as dollars; said with the price it makes. */
@@ -260,6 +262,7 @@ export function MarginInput(p: Props) {
             onChange={(ids) => {
               setPicked(false);
               onChange(ids[0] ?? "");
+              if (ids[0]) p.onPick?.(ids[0]);
             }}
           />
         </Box>
@@ -274,7 +277,7 @@ export function MarginInput(p: Props) {
 /* ------------------------------------------------------ where it is used -- */
 
 /** As a table cell; its td is `relative p-0`. `typed` takes a $/gal figure only. */
-export function MarginCellInput({ typed, ...p }: Omit<Props, "autoFocus" | "onEnter" | "onHold"> & { typed?: boolean }) {
+export function MarginCellInput({ typed, ...p }: Omit<Props, "autoFocus" | "onEnter" | "onHold" | "onPick"> & { typed?: boolean }) {
   const [ask, setAsk] = React.useState<string | null>(null);
   const [open, setOpen] = React.useState(false);
   const waiting = React.useRef(false);
@@ -305,7 +308,7 @@ export function MarginCellInput({ typed, ...p }: Omit<Props, "autoFocus" | "onEn
     <Popover open={open} onOpenChange={(o) => (o || !waiting.current) && setOpen(o)}>
       <PopoverTrigger asChild>{trigger}</PopoverTrigger>
       <PopoverContent align="start" className="w-96 p-3">
-        <MarginInput {...p} autoFocus onEnter={() => setOpen(false)} onHold={(w) => (waiting.current = w)} />
+        <MarginInput {...p} autoFocus onEnter={() => setOpen(false)} onPick={() => setOpen(false)} onHold={(w) => (waiting.current = w)} />
       </PopoverContent>
     </Popover>
   );
@@ -402,7 +405,11 @@ export function MarginListCell({
             cancelled.current = true;
           }}
         >
-          <MarginInput perProduct={perProduct} value={draft} onChange={setDraft} priceOf={priceOf} autoFocus onEnter={() => change(false)} onHold={(w) => (waiting.current = w)} aria-label={`Margin, ${label}`} />
+          <MarginInput perProduct={perProduct} value={draft} onChange={setDraft} priceOf={priceOf} autoFocus onEnter={() => change(false)} onPick={(v) => {
+            /* Saved here: the draft has not caught up with the pick yet. */
+            if (v !== value) onSave(v);
+            setOpen(false);
+          }} onHold={(w) => (waiting.current = w)} aria-label={`Margin, ${label}`} />
           {price && <PriceLine price={price} />}
         </PopoverContent>
       </Popover>

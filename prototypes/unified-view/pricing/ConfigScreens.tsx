@@ -55,6 +55,9 @@ import {
   onVendorText,
   vendorMarginLines,
   vendorMarginTexts,
+  ownKeyOf,
+  percentOf,
+  rangeText,
   type Channel,
 } from "./vendorPricing";
 import {
@@ -198,8 +201,7 @@ const NONE = -1e6;
 /** A Vendor pricing record's margin: the range, then how many margins —
  *  pressed, each vendor and what it gets (the mock's hover, as the shared
  *  breakdown card on click). */
-function VendorMarginCell({ row, title, count }: { row: ConfigRow; title: string; count: string }) {
-  const lines = vendorMarginLines(row);
+function MarginsCell({ card, lines, title, count }: { card: string; lines: { who: string; value: string }[]; title: string; count: string }) {
   return (
     <div className="flex min-w-0 flex-col">
       <span className="truncate text-sm text-foreground tabular-nums">{title}</span>
@@ -207,13 +209,17 @@ function VendorMarginCell({ row, title, count }: { row: ConfigRow; title: string
         <BreakdownPopover
           label={`Show the ${count}`}
           className="rounded-sm"
-          card={{ title: "Margin by vendor", rows: lines.map((x) => ({ label: x.who, value: x.value })) }}
+          card={{ title: card, rows: lines.map((x) => ({ label: x.who, value: x.value })) }}
           trigger={<span className="text-xs text-muted-foreground underline decoration-dotted underline-offset-2">{count}</span>}
         />
       </span>
     </div>
   );
 }
+
+const VendorMarginCell = ({ row, title, count }: { row: ConfigRow; title: string; count: string }) => (
+  <MarginsCell card="Margin by vendor" lines={vendorMarginLines(row)} title={title} count={count} />
+);
 
 const possessive = (n: string) => (n.endsWith("s") ? `${n}'` : `${n}'s`);
 
@@ -658,6 +664,21 @@ export function CustomerPricingScreen() {
     return last(fp).flatMap((c) => [c, tpl.find((t) => t.customerId === c.customerId)!].filter(Boolean));
   }, [log.rows, log.tplRows, log.customerOwn]);
   const rowById = React.useMemo(() => new Map([...log.rows, ...log.tplRows].map((r) => [r.id, r])), [log.rows, log.tplRows]);
+  /* PRICED FROM HUBS (Yash, 2026-12-29) — the margin of each hub its
+     ship-tos sit under, in place of the customer's own. */
+  const hubMargins = (c: CustRow) => {
+    const src = c.record ? log.marginSource[ownKeyOf(c.customerId, c.channel)] : undefined;
+    if (src?.from !== "hub") return null;
+    const under = uniq(c.rowIds.map((id) => hub(rowById.get(id)!.shiptoId)));
+    const at = under.length ? under : Object.keys(src.hubs).filter((h) => src.hubs[h]);
+    const list = at.sort().map((who) => ({ who, margin: src.hubs[who] ?? "", value: marginText(src.hubs[who] ?? "", ents) }));
+    const texts = uniq(list.map((x) => x.value));
+    const set = list.filter((x) => x.margin);
+    const rates = set.map((x) => (percentOf(x.margin) === null ? marginRate(x.margin, { base: 0 }, ents) : null));
+    const nums = rates.filter((n): n is number => n !== null);
+    const title = !set.length ? marginText("") : texts.length === 1 && nums.length !== rates.length ? texts[0] : nums.length === rates.length ? rangeText(Math.min(...nums), Math.max(...nums)) : "Varies by hub";
+    return { list, texts, title, min: nums.length ? Math.min(...nums) : NONE };
+  };
   const statusOf = (c: CustomerPricing) => (c.record ? CONFIGURED : UNCONFIGURED);
   const feeStore = useFees();
   const bulkLock = useBulkLock();
@@ -713,6 +734,8 @@ export function CustomerPricingScreen() {
         }
         case "margin": {
           if (!r) return ["—"];
+          const h = hubMargins(c);
+          if (h) return h.list.length ? [h.title, plural(h.list.length, "hub")] : [h.title];
           if (isVendorRate(r) && marginRowCount(r) > 1) return [onVendorText(r), plural(marginRowCount(r), "margin")];
           /* THE CUSTOMER'S OWN — set here, not inherited; a % has no one price. */
           return isTemplate(r.margin) || !isPercentMargin(r.margin) ? marginLines({ ...r, applied: "shipto" }, ents) : [marginText(r.margin)];
@@ -732,20 +755,22 @@ export function CustomerPricingScreen() {
           return [""];
       }
     },
-    [ents, custFees, custFreight, log.shiptoMode] // eslint-disable-line react-hooks/exhaustive-deps
+    [ents, custFees, custFreight, log.shiptoMode, log.marginSource, rowById, hub] // eslint-disable-line react-hooks/exhaustive-deps
   );
   const values: Record<string, (c: CustRow) => string[]> = {
     customer: (c) => [customerOf(c.customerId).name],
     channel: (c) => [CHANNEL_LABEL[c.channel]],
     rateType: (c) => (c.record ? [readSetting(c.record, "rateType", ents).text] : []),
     market: (c) => (c.channel === "first" && modeOf(c.customerId, log) !== "customer" ? [MODE_LABEL[modeOf(c.customerId, log)]] : c.record ? [readSetting(c.record, "market", ents).text] : []),
-    margin: (c) => (!c.record ? [] : isVendorRate(c.record) ? vendorMarginTexts(c.record) : [marginText(c.record.margin)]),
+    margin: (c) => (!c.record ? [] : hubMargins(c) ? hubMargins(c)!.texts : isVendorRate(c.record) ? vendorMarginTexts(c.record) : [marginText(c.record.margin)]),
     status: (c) => [statusOf(c)],
   };
   const renderCell = (c: CustRow, key: CKey) => {
     const l = lines(c, key);
     if (key === "channel") return <Pill>{l[0]}</Pill>;
     if (key === "margin" && c.record) {
+      const h = hubMargins(c);
+      if (h) return h.list.length ? <MarginsCell card="Margin by hub" lines={h.list} title={l[0]} count={l[1]} /> : <span className="text-muted-foreground">{l[0]}</span>;
       if (isVendorRate(c.record) && marginRowCount(c.record) > 1) return <VendorMarginCell row={c.record} title={l[0]} count={l[1]} />;
       return (
         <MarginListCell
@@ -804,7 +829,7 @@ export function CustomerPricingScreen() {
         rowId={custKey}
         columns={CUSTOMER_COLUMNS}
         lines={lines}
-        sortValue={(c, key) => (key === "shiptos" ? c.shiptos : key === "discount" ? c.record?.discount ?? -1 : key === "margin" ? (c.record ? (isVendorRate(c.record) ? marginRange(c.record).min : (marginRate(c.record.margin, c.record, ents) ?? NONE)) : NONE) : undefined)}
+        sortValue={(c, key) => (key === "shiptos" ? c.shiptos : key === "discount" ? c.record?.discount ?? -1 : key === "margin" ? (hubMargins(c) ? hubMargins(c)!.min : c.record ? (isVendorRate(c.record) ? marginRange(c.record).min : (marginRate(c.record.margin, c.record, ents) ?? NONE)) : NONE) : undefined)}
         renderCell={renderCell}
         pillColumns={["status", "channel"]}
         facets={[

@@ -1215,7 +1215,7 @@ function LaneSection({ d, patch }: { d: Freight; patch: Patch }) {
 }
 
 /** A cell of a range based row — its span; pressing it opens the ranges. */
-function RangeCell({ label, onClick, children }: { label: string; onClick: () => void; children: React.ReactNode }) {
+export function RangeCell({ label, onClick, children }: { label: string; onClick: () => void; children: React.ReactNode }) {
   return (
     <button
       type="button"

@@ -50,8 +50,8 @@ import { HangingAdd } from "../HangingAdd";
 import { NO_PASS, PassThroughSection, passNote, passText } from "./PassThrough";
 import { BreakdownPopover } from "../BreakdownCard";
 import { SelectionTabsMultiSelect } from "./SelectionTabsMultiSelect";
-import { addEntity, configureTplShiptos, configureShiptos, metaOf, existingOff, jobFor, MARGIN_FROM_LABEL, jobMessage, modeOf, nearestFrom, saveDraftMarket, saveMarginSource, multiFeeRows, saveMultiFee, type MultiFeeTarget, type MarginFrom, type MarginSource, shiptoPoint, savePricing, setShiptoMode, useChangeLog } from "./changeLogStore";
-import { MarginCellInput, MarginInput, MarginVersionSwitch } from "./MarginInput";
+import { addEntity, logSnapshot, configureTplShiptos, configureShiptos, metaOf, existingOff, jobFor, MARGIN_FROM_LABEL, jobMessage, modeOf, nearestFrom, saveDraftMarket, saveMarginSource, multiFeeRows, saveMultiFee, type MultiFeeTarget, type MarginFrom, type MarginSource, shiptoPoint, savePricing, setShiptoMode, useChangeLog } from "./changeLogStore";
+import { MarginCellInput, MarginInput } from "./MarginInput";
 import { PendingStrip, attend } from "../PendingStrip";
 import { Progress } from "@/components/ui/progress";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -280,6 +280,11 @@ function PricingSheetBody({
     if (lock || target.kind !== "customer" || margins === marginsSaved.current) return;
     marginsSaved.current = margins;
     marginsChange.current = saveMarginSource(target.customerId, tpl ? "3pl" : "first", marginsBefore.current, margins, marginsChange.current, configured);
+    /* The form's own save starts from the records as this left them. */
+    const now = logSnapshot();
+    const at = new Map((tpl ? now.tplRows : now.rows).map((r) => [r.id, r]));
+    const own = now.customerOwn[ownKeyOf(target.customerId, tpl ? "3pl" : "first")] ?? null;
+    setFound((f) => ({ ...f, own, baseline: f.baseline.map((r) => ({ ...r, margin: at.get(r.id)?.margin ?? r.margin, vendorMargins: at.get(r.id)?.vendorMargins })) }));
   };
   React.useEffect(() => {
     const t = window.setTimeout(() => saveMargins.current(), 600);
@@ -317,6 +322,8 @@ function PricingSheetBody({
     (d: Draft, configure: boolean): Edit[] => {
       const out: Edit[] = [];
       for (const s of SETTINGS) {
+        /* PRICED FROM HUBS — the customer's own margin reaches no ship-to. */
+        if (s === "margin" && !isRow && source === "hub") continue;
         const was = configure ? [] : read(s);
         const now = d[s];
         const added = now.filter((id) => !was.includes(id));
@@ -333,7 +340,7 @@ function PricingSheetBody({
       }
       return out;
     },
-    [rowIds.join("|")] // eslint-disable-line react-hooks/exhaustive-deps
+    [rowIds.join("|"), source] // eslint-disable-line react-hooks/exhaustive-deps
   );
 
   /* THE AUTOSAVE — 600ms after a pick settles. A draft (unconfigured) is
@@ -379,6 +386,7 @@ function PricingSheetBody({
   const configure = () => {
     if (lockText) return void toast.warning(lockText);
     if (missing.length) return;
+    saveMargins.current();
     const customerId = isRow ? undefined : (target as { customerId: string }).customerId;
     const sample = isRow ? found.record! : found.record ?? log.rows.find((r) => r.customerId === customerId)!;
     const vm = vendorArg();
@@ -846,7 +854,7 @@ function PricingSheetBody({
             />
           ) : (
             (isRow || source === "customer") && (
-              <SheetSection title="Margin" action={<MarginVersionSwitch />}>
+              <SheetSection title="Margin">
                 <div className="grid grid-cols-2 gap-4">
                   <MarginInput value={draft.margin[0] ?? ""} onChange={setMargin} priceOf={priceWith} aria-label="Margin" />
                 </div>
@@ -854,7 +862,7 @@ function PricingSheetBody({
             )
           )}
           {!isRow && source === "hub" && (
-            <SheetSection title="Margins by hub" flush action={<MarginVersionSwitch />}>
+            <SheetSection title="Margins by hub" flush>
               <div className="border-b border-border p-3">
                 <div className="relative">
                   <Search className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
@@ -1148,7 +1156,6 @@ function VendorMarginTable({
     <SheetSection
       title="Margin"
       flush
-      action={<MarginVersionSwitch />}
       /* THE ADD HANGS OFF THE TABLE (FPDS Hanging add), as on every table that grows. */
       hanging={<HangingAdd label="Add vendor margin" disabled={!left} onClick={() => onRows([...rows, { id: `vm-${Date.now()}`, vendors: [], margin: "" }])} />}
     >

@@ -1,6 +1,6 @@
 import * as React from "react";
 import { toast } from "sonner";
-import { Building2, Copy, History, MoreHorizontal, Pencil, Percent, Plus, Power, Tag } from "lucide-react";
+import { Building2, Copy, History, MoreHorizontal, Pencil, Percent, Power, Tag } from "lucide-react";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -13,11 +13,11 @@ import {
 } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import { Combobox } from "@/components/ui/combobox";
+import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Pill } from "@/components/ui/pill";
-import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
@@ -36,7 +36,8 @@ import { RecordSheet, useDraftSaveState, DraftStatusChip } from "../RecordSheet"
 import { ActivityCard, SheetRail, type TimelineEntry } from "../SheetCards";
 import { StandardList } from "../StandardList";
 import { TokenMultiSelect } from "../TokenMultiSelect";
-import { changeSummary, cleanMargin, plural, recordAction, templateRate, type ChangeRecord, type Entity, type EntityMap, type MarginProductRow, type SetupField, type VolumeTier } from "./changeLog";
+import { changeSummary, cleanMargin, dollars, plural, recordAction, templateRate, type ChangeRecord, type Entity, type EntityMap, type MarginProductRow, type SetupField, type VolumeTier } from "./changeLog";
+import { RangeCell } from "./FreightSetup";
 import { HistorySheet, type HistoryItem } from "./HistorySheet";
 import {
   createSetup,
@@ -390,6 +391,7 @@ function SetupSheet({
       d.meta.rateKind === "fixed" &&
       (d.value.trim() === "" || !Number.isFinite(Number(d.value))) && { key: "rate", label: "Enter a rate", target: "setup-rate" },
     kind === "margin" && d.meta.appliesTo === "specific" && !(d.meta.productRows ?? []).some((r) => r.products.length) && { key: "rows", label: "Add a product", target: "setup-rate" },
+    kind === "margin" && d.meta.appliesTo === "specific" && (d.meta.productRows ?? []).some((r) => r.kind === "Volume based" && !r.tiers?.length) && { key: "tiers", label: "Configure rates", target: "setup-rate" },
   ].filter(Boolean) as { key: string; label: string; target: string }[];
 
   const create = () => {
@@ -587,40 +589,47 @@ function TierTable({ tiers, order, focus, onChange }: { tiers: VolumeTier[]; ord
   );
 }
 
-/** A product row's own tiers (as dev's Configure rates) — the cell opens them. */
-function RowTiers({ tiers, label, onChange }: { tiers: VolumeTier[]; label: string; onChange: (t: VolumeTier[]) => void }) {
-  const [focus, setFocus] = React.useState<number | null>(null);
+const tierSpan = (tiers: VolumeTier[]) => {
   const rates = tiers.map((t) => t.rate);
   const [lo, hi] = [Math.min(...rates), Math.max(...rates)];
+  return lo === hi ? dollars(lo) : `${dollars(lo)} – ${dollars(hi)}`;
+};
+
+/** CONFIGURE RATES — a product row's own tiers, in a dialog as a freight
+ *  row's ranges are (Yash, 2026-12-29). */
+function TiersDialog({ tiers, title, onClose, onSave }: { tiers: VolumeTier[]; title: string; onClose: () => void; onSave: (t: VolumeTier[]) => void }) {
+  const [rows, setRows] = React.useState<VolumeTier[]>(tiers.length ? tiers : [{ from: 0, to: null, rate: 0 }]);
+  const [focus, setFocus] = React.useState<number | null>(null);
+  const ok = rows.every((t, i) => (t.to === null ? i === rows.length - 1 : t.to > t.from) && (i === 0 || t.from > (rows[i - 1].to ?? Infinity)));
   return (
-    <Popover>
-      <PopoverTrigger asChild>
-        <button
-          type="button"
-          aria-label={label}
-          className="absolute inset-0 flex items-center justify-between gap-2 px-3 text-left text-sm outline-none transition-colors hover:bg-accent focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/50"
-        >
-          <span className="truncate tabular-nums">{lo === hi ? `$${lo}` : `$${lo} – $${hi}`}</span>
-          <span className="shrink-0 text-xs text-muted-foreground tabular-nums">{plural(tiers.length, "tier")}</span>
-        </button>
-      </PopoverTrigger>
-      <PopoverContent align="end" className="w-[480px] p-0">
-        <TierTable tiers={tiers} focus={focus} onChange={onChange} />
-        <div className="border-t border-border p-2">
-          <Button
-            variant="ghost"
-            size="sm"
+    <Dialog open onOpenChange={(v) => !v && onClose()}>
+      <DialogContent className="sm:max-w-2xl">
+        <DialogHeader>
+          <DialogTitle>Configure rates · {title}</DialogTitle>
+        </DialogHeader>
+        <div className="flex flex-col items-start">
+          <div data-table-variant="T2" className="w-full overflow-hidden rounded-md rounded-bl-none border border-border">
+            <TierTable tiers={rows} focus={focus} onChange={setRows} />
+          </div>
+          <HangingAdd
+            label="Add tier"
+            disabled={rows[rows.length - 1].to === null}
             onClick={() => {
-              setFocus(tiers.length);
-              onChange([...tiers, nextTier(tiers)]);
+              setFocus(rows.length);
+              setRows([...rows, nextTier(rows)]);
             }}
-          >
-            <Plus />
-            Add tier
-          </Button>
+          />
         </div>
-      </PopoverContent>
-    </Popover>
+        <DialogFooter>
+          <Button variant="outline" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button disabled={!ok} onClick={() => onSave(rows)}>
+            Save rates
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   );
 }
 
@@ -638,6 +647,8 @@ function MarginRate({
   const tiers = m.tiers ?? [];
   const setRow = (i: number, patch: Partial<MarginProductRow>) => setMeta({ productRows: rows.map((r, j) => (j === i ? { ...r, ...patch } : r)) });
   const order = m.basis === "order";
+  /* The product row whose tiers are open. */
+  const [rowTiers, setRowTiers] = React.useState<number | null>(null);
   /* THE ROW JUST ADDED takes focus (DS ui §10f "Rows"). */
   const [added, setAdded] = React.useState<{ table: "rows" | "tiers"; i: number } | null>(null);
 
@@ -740,12 +751,14 @@ function MarginRate({
                         value={r.kind}
                         options={["Fixed", "Volume based"]}
                         aria-label={`Type, row ${i + 1}`}
-                        onChange={(kind) => setRow(i, { kind: kind as MarginProductRow["kind"], ...(kind === "Volume based" && !r.tiers?.length ? { tiers: [{ from: 0, to: null, rate: r.rate }] } : {}) })}
+                        onChange={(kind) => setRow(i, { kind: kind as MarginProductRow["kind"] })}
                       />
                     </td>
                     <td className="relative p-0">
                       {r.kind === "Volume based" ? (
-                        <RowTiers tiers={r.tiers ?? []} label={`Volume tiers, row ${i + 1}`} onChange={(t) => setRow(i, { tiers: t, rate: t[0]?.rate ?? 0 })} />
+                        <RangeCell label={`Rates, row ${i + 1}`} onClick={() => setRowTiers(i)}>
+                          {r.tiers?.length ? tierSpan(r.tiers) : "Configure rates"}
+                        </RangeCell>
                       ) : (
                         <TableCellInput numeric value={String(r.rate)} aria-label={`Rate, row ${i + 1}`} onChange={(v) => setRow(i, { rate: num(v) })} />
                       )}
@@ -758,6 +771,17 @@ function MarginRate({
               })}
             </tbody>
           </table>
+          {rowTiers !== null && rows[rowTiers] && (
+            <TiersDialog
+              tiers={rows[rowTiers].tiers ?? []}
+              title={rows[rowTiers].category || `Row ${rowTiers + 1}`}
+              onClose={() => setRowTiers(null)}
+              onSave={(tiers) => {
+                setRow(rowTiers, { tiers, rate: tiers[0].rate });
+                setRowTiers(null);
+              }}
+            />
+          )}
         </SheetSection>
       ) : (
         <>

@@ -15,6 +15,7 @@ import {
   type ImpactLine,
   type SetupField,
 } from "./changeLog";
+import { hubMap } from "./changeLog";
 import { cutText, settleFees, type FeeCut } from "./multiFee";
 import { logSnapshot, setFeeLog } from "./changeLogStore";
 import { currentTenant, customerTenant, type TenantId } from "./tenant";
@@ -339,17 +340,7 @@ export function hubOf(
   const m = r ? ents.get(r.market)?.name : undefined;
   return `${m ?? "Houston"} hub`;
 }
-/** Every ship-to's hub, at once. */
-export function hubMap(
-  rows: ConfigRow[],
-  ents: EntityMap,
-): Map<string, string> {
-  const out = new Map<string, string>();
-  for (const r of rows)
-    if (!out.has(r.shiptoId) && r.market)
-      out.set(r.shiptoId, `${ents.get(r.market)?.name ?? "Houston"} hub`);
-  return out;
-}
+export { hubMap };
 /* ONE HUB MAP PER SET OF ROWS — shared by every screen, not rebuilt on each page switch. */
 const HUBS = new WeakMap<object, { ents: EntityMap; m: Map<string, string> }>();
 export function useHubMap(rows: ConfigRow[], ents: EntityMap) {

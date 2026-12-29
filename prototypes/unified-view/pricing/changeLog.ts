@@ -135,7 +135,7 @@ let LIVE: EntityMap = new Map();
 export const setLiveEntities = (list: Entity[]) => {
   LIVE = new Map(list.map((e) => [e.id, e]));
 };
-const dollars = (n: number) => `${n < 0 ? "−" : ""}$${Math.abs(n).toFixed(Math.max(2, (String(Math.abs(n)).split(".")[1] ?? "").length))}`;
+export const dollars = (n: number) => `${n < 0 ? "−" : ""}$${Math.abs(n).toFixed(Math.max(2, (String(Math.abs(n)).split(".")[1] ?? "").length))}`;
 /** Applied on the whole order; not offered where a margin is for one product,
  *  vendor or hub. */
 export const isOrderLevel = (e: Entity | undefined) => e?.margin?.basis === "order";
@@ -623,7 +623,8 @@ export interface ChangeRecord {
 }
 
 export const scopeOf = (c: { edits: Edit[] }) => [...new Set(c.edits.flatMap((e) => e.rowIds))];
-export const settingsOf = (c: { edits: Edit[] }) => [...new Set(c.edits.map((e) => e.setting))];
+/** A change said by its note (a margin source) names what its prices moved on. */
+export const settingsOf = (c: { edits: Edit[]; lines: ImpactLine[] }) => [...new Set((c.edits.length ? c.edits : c.lines).map((e) => e.setting))];
 
 // ---------------------------------------------------------------- applying --
 
@@ -668,6 +669,13 @@ export function applyEdit(row: ConfigRow, e: Edit): ConfigRow {
   if (e.setting === "margin" && e.operation === "set") return { ...row, margin: e.entityIds[0] ?? "" };
   if (e.operation === "set" && e.entityIds[0]) return { ...row, [e.setting]: e.entityIds[0] };
   return row;
+}
+
+/** Every ship-to's hub, at once — its market's hub. */
+export function hubMap(rows: ConfigRow[], ents: EntityMap): Map<string, string> {
+  const out = new Map<string, string>();
+  for (const r of rows) if (!out.has(r.shiptoId) && r.market) out.set(r.shiptoId, `${ents.get(r.market)?.name ?? "Houston"} hub`);
+  return out;
 }
 
 /** A Pricing Setup edit changes the entity itself, so every row using it moves. */

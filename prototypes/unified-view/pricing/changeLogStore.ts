@@ -28,6 +28,7 @@ import {
   setLiveEntities,
   templateRate,
   type MarginShape,
+  hubMap,
 } from "./changeLog";
 import { customerOf, registerVolume, shiptoOf, type ShipTo } from "./seed";
 import { currentTenant, customerIn, useTenant, type TenantId } from "./tenant";
@@ -157,10 +158,25 @@ const SEED_META = (): Record<string, SetupMeta> => {
 };
 let state: State = { rows: SEED.rows, tplRows: seedTplRows(SEED.rows), entities: [...SEED.entities, VENDOR_RATE], changes: SEED.changes, customerOwn: {}, marginSource: {}, meta: {}, audit: seedAudit(SEED.entities, SEED.changes), feeChanges: [], feeEnts: [], taxChanges: [], shiptoMode: {}, nearestOn: true, locationTaxOn: { all: true, agriland: true, rolfson: true }, marketVia: {}, points: {}, jobs: {}, tick: 0 };
 setLiveEntities(state.entities);
+/** PRICES USE THE HUB MARGINS (Yash, 2026-12-29) — while a customer's margin
+ *  source is Hub pricing, a ship-to that inherits its pricing takes its own
+ *  hub's margin; a hub with none leaves it Not set. */
+function hubPriced(rows: ConfigRow[], s: State): ConfigRow[] {
+  if (!Object.values(s.marginSource).some((m) => m.from === "hub")) return rows;
+  const hubs = hubMap(rows, entityMapOf(s));
+  return rows.map((r) => {
+    const src = r.configured && r.applied === "customer" ? s.marginSource[ownKeyOf(r.customerId, r.channel === "3pl" ? "3pl" : "first")] : undefined;
+    if (src?.from !== "hub") return r;
+    const margin = marginOf(src.hubs[hubs.get(r.shiptoId) ?? "Houston hub"]);
+    return r.margin === margin && !r.vendorMargins ? r : { ...r, margin, vendorMargins: undefined };
+  });
+}
+
 const listeners = new Set<() => void>();
 const set = (next: Partial<State>) => {
   if (next.entities) setLiveEntities(next.entities);
   state = { ...state, ...next };
+  if (next.rows || next.tplRows || next.marginSource) state = { ...state, ...splitOf(hubPriced(allOf(state), state)) };
   listeners.forEach((l) => l());
 };
 const subscribe = (l: () => void) => {
@@ -383,7 +399,9 @@ function writeStates(
 ): string | null {
   const s = state;
   const ents = entityMapOf(s);
-  const proj = stateProjection(allOf(s), targets, ents);
+  /* Under Hub pricing the margin they take is their hub's. */
+  const landed = hubPriced(allOf(s).map((r) => targets.get(r.id) ?? r), s).filter((r) => targets.has(r.id));
+  const proj = stateProjection(allOf(s), new Map(landed.map((r) => [r.id, r])), ents);
   if (!proj.next.size) return null;
   const id = nextId(s);
   const t = nowOf(s) + 60_000;
@@ -764,12 +782,24 @@ export function saveMarginSource(customerId: string, channel: Channel, before: M
   ]
     .filter(Boolean)
     .join(" · ");
+  const prev = s.changes.find((c) => c.id === changeId);
+  /* THE PRICES MOVE WITH IT — each ship-to that inherits goes to its hub's
+     margin, or back to the customer's own, which is kept on its record. */
+  const key = ownKeyOf(customerId, channel);
+  const mine = (r: ConfigRow) => r.customerId === customerId && (r.channel === "3pl") === (channel === "3pl") && r.applied === "customer" && r.configured;
+  const was = new Map(prev?.lines.map((l) => [l.rowId, l.beforeIds[0] ?? ""]));
+  const own = s.customerOwn[key] ?? (after.from === "hub" ? allOf(s).find(mine) : undefined);
+  const customerOwn = own ? { ...s.customerOwn, [key]: own } : s.customerOwn;
+  const base = allOf(s).map((r) => (was.has(r.id) ? { ...r, margin: was.get(r.id)! } : r));
+  const back = own && s.marginSource[key]?.from === "hub" ? base.map((r) => (mine(r) ? { ...r, margin: own.margin, vendorMargins: own.vendorMargins } : r)) : allOf(s);
+  const landed = hubPriced(back, { ...s, marginSource });
+  const ents = entityMapOf(s);
+  const lines = stateProjection(base, new Map(landed.filter(mine).map((r) => [r.id, r])), ents).lines;
   const without = s.changes.filter((c) => c.id !== changeId);
   if (!log || !note) {
-    set({ marginSource, changes: without });
+    set({ ...splitOf(landed), marginSource, customerOwn, changes: without });
     return null;
   }
-  const prev = s.changes.find((c) => c.id === changeId);
   const id = prev?.id ?? nextId(s);
   const t = prev?.madeAt ?? nowOf(s) + 60_000;
   const rec: ChangeRecord = {
@@ -782,13 +812,13 @@ export function saveMarginSource(customerId: string, channel: Channel, before: M
     effectiveAt: t,
     status: "applied",
     noChange: 0,
-    lines: [],
-    orders: [],
+    lines,
+    orders: ordersFor(lines, new Map(landed.map((r) => [r.id, r])), t, id),
     customerId,
     note,
     channel: channel === "3pl" ? "3pl" : undefined,
   };
-  set({ marginSource, changes: [rec, ...without], tick: prev ? s.tick : s.tick + 1 });
+  set({ ...splitOf(landed), marginSource, customerOwn, changes: [rec, ...without], tick: prev ? s.tick : s.tick + 1 });
   return id;
 }
 
@@ -1344,7 +1374,7 @@ export function setFeeLog(feeEnts: Entity[], feeChanges: ChangeRecord[]) {
   set({ feeEnts, feeChanges });
 }
 /** The rows and names right now — for a store outside React (the fees). */
-export const logSnapshot = () => ({ rows: state.rows, ents: entityMapOf(state) });
+export const logSnapshot = () => ({ rows: state.rows, tplRows: state.tplRows, customerOwn: state.customerOwn, ents: entityMapOf(state) });
 
 export function useChangeLog() {
   const s = React.useSyncExternalStore(subscribe, () => state);

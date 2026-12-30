@@ -37,7 +37,7 @@ import { HangingAdd } from "../HangingAdd";
 import { HangingPick, addPicked } from "./HangingPick";
 import { TwoLineCell, type ListColumn } from "../ListTable";
 import { ScrollX } from "@/components/ui/scroll-x";
-import { ListFilters, type ListFacet } from "../ListFilters";
+import { type ListFacet } from "../ListFilters";
 import { RecordSheet, useDraftSaveState, DraftStatusChip } from "../RecordSheet";
 import { ActivityCard, RailCard, RailRow, SheetRail, SummaryCard, type TimelineEntry } from "../SheetCards";
 import { StandardList } from "../StandardList";
@@ -942,7 +942,6 @@ function LaneSection({ d, patch }: { d: Freight; patch: Patch }) {
   const [ranges, setRanges] = React.useState<number | null>(null);
   /* A NEW DESTINATION TYPE CLEARS WHAT WAS PICKED — it asks first (z97h2mqc5z). */
   const [retype, setRetype] = React.useState<{ i: number; to: DestType } | null>(null);
-  const [sel, setSel] = React.useState<ReadonlySet<string>>(new Set());
   const ships = SHIPTOS.filter((s) => s.customerId === d.customer);
   /* THE CUSTOMER'S OWN STATES LEAD THE LIST. */
   const mine = new Set(ships.map(stateOf));
@@ -954,15 +953,6 @@ function LaneSection({ d, patch }: { d: Freight; patch: Patch }) {
     { label: "Terminals", options: PLANTS.filter((p) => plantType(p) === "Terminal") },
     { label: "Bulk plants", options: PLANTS.filter((p) => plantType(p) === "Bulk plant") },
   ];
-  const facetOf: Record<string, (l: Lane) => string[]> = { type: (l) => [DEST_LABEL[l.destType]], category: (l) => (l.categories.length ? l.categories.map(catName) : [ALL_C]), origin: (l) => (l.origin ? [l.origin] : []) };
-  const facets: ListFacet[] = [
-    { key: "type", label: "Destination type", options: uniq(d.lanes.flatMap(facetOf.type)) },
-    { key: "category", label: "Product category", options: uniq(d.lanes.flatMap(facetOf.category)) },
-    { key: "origin", label: "Origin", options: uniq(d.lanes.flatMap(facetOf.origin)) },
-  ];
-  const kept = (l: Lane, on: ReadonlySet<string>) => facets.every((f) => ![...on].some((x) => x.startsWith(`${f.key}:`)) || facetOf[f.key](l).some((v) => on.has(`${f.key}:${v}`)));
-  /* THE ROWS SHOWN ARE FIXED BY APPLY — editing one never takes it out of view. */
-  const [shown, setShown] = React.useState<ReadonlySet<number> | null>(null);
   const setType = (i: number, to: DestType) => {
     setLane(i, { destType: to, shiptos: [], areas: [] });
     setRetype(null);
@@ -976,28 +966,10 @@ function LaneSection({ d, patch }: { d: Freight; patch: Patch }) {
       title="Pricing"
       id="fr-rates"
       flush
-      action={
-        d.lanes.length > 1 && (
-          <ListFilters
-            facets={facets}
-            value={sel}
-            align="end"
-            historyKey="freight-contract-rates"
-            countFor={(on) => d.lanes.filter((l) => kept(l, on)).length}
-            onApply={(on) => {
-              setSel(on);
-              setShown(on.size ? new Set(d.lanes.flatMap((l, i) => (kept(l, on) ? [i] : []))) : null);
-            }}
-          />
-        )
-      }
       hanging={
         <HangingAdd
           label="Add rate"
           onClick={() => {
-            /* THE NEW ROW IS ALWAYS IN VIEW. */
-            setSel(new Set());
-            setShown(null);
             setAdded(d.lanes.length);
             patch({ lanes: [...d.lanes, blankLane()] });
           }}
@@ -1039,7 +1011,6 @@ function LaneSection({ d, patch }: { d: Freight; patch: Patch }) {
         </thead>
         <tbody>
           {d.lanes.map((l, i) => {
-            if (shown && !shown.has(i)) return null;
             const overlap = laneOverlap(d.lanes, i);
             return (
             <React.Fragment key={i}>
@@ -1122,10 +1093,12 @@ function LaneSection({ d, patch }: { d: Freight; patch: Patch }) {
               <td className="relative p-0">
                 {l.rateType === "flat" ? (
                   <NumCell value={l.flat} blank prefix="$" suffix="/gal" placeholder="0.000" label={`Rate per gal, row ${i + 1}`} onChange={(v) => setLane(i, { flat: v ?? 0 })} />
-                ) : (
+                ) : l.ranges.length ? (
                   <RangeCell label={`Rates, row ${i + 1}`} onClick={() => setRanges(i)}>
-                    {l.ranges.length ? laneRateText(l) : "Configure rates"}
+                    {laneRateText(l)}
                   </RangeCell>
+                ) : (
+                  <ConfigureRates label={`Configure rates, row ${i + 1}`} onClick={() => setRanges(i)} />
                 )}
               </td>
               {d.fuelOn && (
@@ -1160,8 +1133,6 @@ function LaneSection({ d, patch }: { d: Freight; patch: Patch }) {
                   <TableRowRemove
                     aria-label={`Remove rate ${i + 1}`}
                     onRemove={() => {
-                      setSel(new Set());
-                      setShown(null);
                       patch({ lanes: d.lanes.filter((_, k) => k !== i) });
                     }}
                   />
@@ -1225,6 +1196,17 @@ export function RangeCell({ label, onClick, children }: { label: string; onClick
     >
       {children}
     </button>
+  );
+}
+
+/** NOTHING SET YET — an outlined button, so it reads as the act (Yash, 2026-12-30). */
+export function ConfigureRates({ label, onClick }: { label: string; onClick: () => void }) {
+  return (
+    <div className="flex h-11 items-center px-3">
+      <Button variant="outline" size="sm" aria-label={label} onClick={onClick}>
+        Configure rates
+      </Button>
+    </div>
   );
 }
 

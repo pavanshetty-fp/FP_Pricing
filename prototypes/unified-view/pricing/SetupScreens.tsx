@@ -37,7 +37,7 @@ import { ActivityCard, SheetRail, type TimelineEntry } from "../SheetCards";
 import { StandardList } from "../StandardList";
 import { TokenMultiSelect } from "../TokenMultiSelect";
 import { changeSummary, cleanMargin, dollars, plural, recordAction, templateRate, type ChangeRecord, type Entity, type EntityMap, type MarginProductRow, type SetupField, type VolumeTier } from "./changeLog";
-import { RangeCell } from "./FreightSetup";
+import { ConfigureRates, RangeCell } from "./FreightSetup";
 import { HistorySheet, type HistoryItem } from "./HistorySheet";
 import {
   createSetup,
@@ -768,9 +768,11 @@ function MarginRate({
                       />
                     </td>
                     <td className="relative p-0" {...numbersOnly()}>
-                      {r.kind === "Volume based" ? (
+                      {r.kind === "Volume based" && !r.tiers?.length ? (
+                        <ConfigureRates label={`Configure rates, row ${i + 1}`} onClick={() => setRowTiers(i)} />
+                      ) : r.kind === "Volume based" ? (
                         <RangeCell label={`Rates, row ${i + 1}`} onClick={() => setRowTiers(i)}>
-                          {r.tiers?.length ? tierSpan(r.tiers) : "Configure rates"}
+                          {tierSpan(r.tiers ?? [])}
                         </RangeCell>
                       ) : (
                         <TableCellInput numeric value={String(r.rate)} aria-label={`Rate, row ${i + 1}`} onChange={(v) => setRow(i, { rate: num(v) })} />

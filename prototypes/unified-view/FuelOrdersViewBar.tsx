@@ -524,7 +524,7 @@ export function FuelOrdersViewBar({
               <Button
                 size="xs"
                 className={cn(
-                  "mb-3 self-end rounded-[4px]",
+                  "mb-3 self-end rounded-sm",
                   !segments?.length && "ml-auto"
                 )}
               >
@@ -585,7 +585,7 @@ export function FuelOrdersViewBar({
             <Button
               size="xs"
               className={cn(
-                "mb-3 self-end rounded-[4px]",
+                "mb-3 self-end rounded-sm",
                 !segments?.length && "ml-auto"
               )}
               onClick={onCreateOrder}
@@ -618,7 +618,7 @@ export function FuelOrdersViewBar({
               aria-label="Export"
               onClick={onExport}
               className={cn(
-                "mr-1 mb-3 self-end rounded-[4px]",
+                "mr-1 mb-3 self-end rounded-sm",
                 // Takes over pushing the right cluster right when there is no CTA.
                 onCreateOrder || createMenu || segments?.length ? "ml-1.5" : "ml-auto"
               )}

@@ -462,7 +462,7 @@ export function ListTable<Row, K extends string>({
                 <TableRow key={`sk-${i}`} className="h-14">
                   {selectable && (
                     <TableCell className="px-3">
-                      <Skeleton className="size-4 rounded-[4px]" />
+                      <Skeleton className="size-4 rounded-sm" />
                     </TableCell>
                   )}
                   {visible.map((col) => (

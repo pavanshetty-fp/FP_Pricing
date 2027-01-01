@@ -29,7 +29,7 @@ The one pressable action. Says what happens next.
 Optional leading Lucide icon (16px) · label · optional trailing icon. `asChild` renders the look on another element.
 
 ### Look
-`rounded-md text-sm font-medium gap-2`, no shadow.
+`rounded-md text-sm font-medium gap-2`, no shadow. **`xs` and `icon-xs` take `rounded-sm`** — see rule 5.
 
 | Variant | Classes |
 |---|---|
@@ -69,6 +69,7 @@ The act runs; a toast may confirm it (`molecule.toast`). A primary that cannot a
 2. **Outline buttons are `bg-transparent`, never `bg-background`.** — *`--background` is the gray app ground; on the white layer it painted 51 gray buttons.*
 3. **Destructive fill only on the last, guarded confirm** (armed second press or AlertDialog). Menu rows and row actions color the label only. — *At that point the fill is the warning.* `(DS ui §9)`
 4. **A sheet footer's primary is the next act** ("Create order"), never Save / Update / Cancel on an autosaving sheet. `(feedback_ui_rules)`
+5. **A 24px button corners at `sm` (6px), not `md`.** — *`md` is tuned for a 36px control; the same 8px on a 24px one eats a third of the height and the button reads as a lozenge. `sm` keeps it a rectangle with a softened corner.* Applies to `xs` and `icon-xs`, and the two must match where they sit together (list view bar: Create order + Export). `(2027-01-02)`
 
 ### Do / Don't
 - ✅ `<Button>Create order</Button>` in the footer; `<Button variant="outline" size="sm">` in a toolbar.

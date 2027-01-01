@@ -10,6 +10,11 @@ mistakes, and Checks derive from these.
 - **Scale discipline.** Corners from the radius ramp (`sm 6 · md 8 · lg 10 · xl 14`;
   buttons/inputs → `md`, cards → `lg`), text from the type scale, spacing from the
   named steps. No one-off values.
+  - **A 24px button is the exception: it corners at `sm`.** `md` is tuned for a
+    36px control; the same 8px on a 24px one eats a third of the height and the
+    button reads as a lozenge. `xs` and `icon-xs` both, and they match each
+    other where they sit together. (2027-01-02 — three in the list view bar had
+    been hand-set to 4px, off the ramp entirely, to get away from `md`.)
 
 ## Strokes
 **Three weights, three jobs.** In light:

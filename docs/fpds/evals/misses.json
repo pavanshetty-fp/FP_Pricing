@@ -1124,6 +1124,19 @@
    "miss": "Two faults, one root. (1) I named the collapsed bar's reading cells `.sp2-c`, a class that ALREADY EXISTED in the file as a card - `border:1px solid var(--fp-outline-1); border-radius:var(--r-lg); overflow:hidden`, with `.sp2-c-h` as its header. Every reading silently inherited a card's rim and radius, so 'Bobtail', '3 comps', '2,800 gal' each sat in a box nobody asked for. (2) I gave the grid fixed pixel tracks, so the six columns plus the rig name and the driver demanded about 1,000px whatever the card had to give; in a narrower pane the readings walked out of the card.",
    "fix": "A new class name is a value like any other: check it is free before taking it (`grep -c` the name) - the same discipline as reading a value before replacing it. And a track that cannot shrink is a demand, not a layout: fractions with a floor of zero keep the proportions, keep every row identical, and give way when the card is narrow. Verify layout at the narrow end as well as the wide one; a measurement at one width proves nothing about the other.",
    "rule": "Grep a new class name before using it. Size columns in fractions that can shrink, never fixed px that can overflow. Measure layout at the narrowest width it must survive, not just the current pane."
+  },
+  {
+   "id": "M-088",
+   "date": "2027-01-02",
+   "title": "Answered \u201cis Unified View current?\u201d with a table of four prototypes, three of which are not it",
+   "where": "Reporting \u2014 DocsHub state of the design system",
+   "foundBy": "pavan",
+   "pattern": "partial-unify",
+   "why": "He asked whether the latest designs were in the Unified View, and whether DocsHub had them. The answer was right about Unified View and then buried it: one table listing Unified View beside the design reference, the Customer Portal and Load planning \u00b7 fuel, as if the four were one state to report. They are separate tracks with separate rules \u2014 load planning never goes beyond the DS and feeds nothing back into it, and the Customer Portal is the only customer-facing module, so its state says nothing about the system's. Pavan: \u201cDon't mix up load planning customer portal into unified view. Unified view prototype is the ultimate one for the design system.\u201d Unified View IS the design system's prototype; the others consume it. Putting them in one table made a two-week publish gap on the thing that matters read as one row among four.",
+   "check": {
+    "id": "answer-the-subject-asked",
+    "status": "process"
+   }
   }
  ]
 }

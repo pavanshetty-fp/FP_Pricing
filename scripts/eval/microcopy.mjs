@@ -19,7 +19,7 @@
   usually right.
 */
 
-import { filesUnder, read, rel, finding } from "./lib.mjs";
+import { filesUnder, read, rel, finding, stripComments } from "./lib.mjs";
 
 export const name = "microcopy";
 export const segment = "4-content";
@@ -57,7 +57,13 @@ export function check() {
     const f = rel(file);
     if (EXEMPT.test(f)) continue;
 
-    read(file).split("\n").forEach((line, i) => {
+    /* COMMENTS ARE NOT COPY. This repo argues with its own rules in the
+       source beside the code they govern, so the clearest way to record why a
+       field has NO helper text is to quote the banned phrasing and strike it
+       out — at which point a line-reading check reports the note about the fix
+       as the violation it fixed. `stripComments` blanks them and keeps the
+       newlines, so a line number here is still the line number in the file. */
+    stripComments(read(file)).split("\n").forEach((line, i) => {
       const n = i + 1;
 
       /* A LITERAL `description=` ON A FIELD. The prop exists for a state; a

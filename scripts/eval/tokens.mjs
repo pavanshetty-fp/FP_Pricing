@@ -47,7 +47,13 @@ const ALLOWED = [
     why: "Recharts takes a colour string, not a class — the chart token bridge is a known gap, tracked in the charts rules",
   },
   {
-    match: /service\/TechnicianMobile\.tsx$/,
+    /* BOTH FILES DRAW THE SAME BEZEL — `TechnicianMobile` as a standing
+       screen, `TechnicianApp` as the same phone inside a dialog on the
+       service order sheet. The exemption named only the first, so the second
+       was reported as a real finding for as long as it has existed. An
+       exemption that names a FILE goes stale the moment the thing it is
+       about is drawn somewhere else; this one names both. */
+    match: /service\/Technician(?:Mobile|App)\.tsx$/,
     kinds: ["radius"],
     why: "the device bezel is a picture of HARDWARE, not a UI radius — a phone's corner is not on this app's scale and never will be",
   },

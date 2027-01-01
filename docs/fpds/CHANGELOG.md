@@ -2,6 +2,35 @@
 
 Every published version of the FleetPanda Design System (FPDS), newest first. The line-by-line history is the GitHub repo `pavanshetty-fp/FP-DS-2026`, branch `main`; each version names the commit it was built from.
 
+## v1.20 — 2027-01-02
+
+Built from commit `13dc3c7`.
+
+Six spacing and radius values had been chosen by eye rather than taken from
+the scale. They are back on it, and one rule that was never written down now
+is.
+
+- **A 24px button corners at `sm`, not `md`.** `md` is tuned for a 36px
+  control; the same 8px on a 24px one eats a third of the height and the
+  button reads as a lozenge. Three buttons in every list's view row — Create
+  order, its plain twin, and Export — had been hand-set to 4px to get away
+  from `md`, which put them off the ramp entirely. The rule is now in the UI
+  rules and on the button's own spec card, so the next small button does not
+  have to guess.
+- **Smaller corrections of the same kind:** the table's loading checkbox, and
+  the gaps in a column's resize grip.
+- **"Leave blank for no limit" is gone from under Credit limit.** Helper text
+  that teaches a control is not allowed; the box now reads **No limit** while
+  it is empty, which is what empty means, and clears the moment you type.
+- **Twelve more misses on record (M-078 to M-088)** — mostly from the load
+  planning work, plus one from this session.
+
+Three checks were each blind in their own way and can see again: one reported
+a phone bezel as a fault because its exemption named only one of the two files
+that draw it; one read code comments as if they were words on the screen; and
+one crashed on the first malformed entry in the misses log instead of
+reporting it.
+
 ## v1.19 — 2026-12-17
 
 Built from commit `0c0480e`.

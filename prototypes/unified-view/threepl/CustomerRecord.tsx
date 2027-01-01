@@ -403,7 +403,13 @@ export function customerFormSections(): FormSectionDef<BrokerCustomer>[] {
           key: "creditLimit",
           label: "Credit limit",
           kind: "money",
-          description: "Leave blank for no limit — that is not the same as zero.",
+          /* NO HELPER TEXT HERE. "Leave blank for no limit" teaches the
+             control, which ux/2-rules §Helper text forbids. The placeholder
+             says the same thing in the one place it is a STATE rather than a
+             lesson: it reads "No limit" exactly while the field is empty —
+             which is what empty means — and is gone the moment there is a
+             figure. */
+          placeholder: "No limit",
           /* ONLY WHERE IT COULD BE HONOURED. An unapproved account has no
              limit to speak of, and a box for one invites somebody to set it
              and assume it means something. */

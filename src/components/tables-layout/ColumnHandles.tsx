@@ -53,7 +53,7 @@ export function ColumnResizeHandle({
         className
       )}
     >
-      <span className="flex h-full items-center gap-[3px]">
+      <span className="flex h-full items-center gap-1">
         <span className="h-2.5 w-px rounded-full bg-fp-outline-2" />
         <span className="h-full w-px bg-fp-outline-2" />
         <span className="h-2.5 w-px rounded-full bg-fp-outline-2" />

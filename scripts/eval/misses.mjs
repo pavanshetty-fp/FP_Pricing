@@ -34,7 +34,16 @@ const weekOf = (d) => {
 
 export function render(log = load()) {
   const by = (k) => log.misses.reduce((m, e) => ((m[e[k]] = (m[e[k]] ?? 0) + 1), m), {});
-  const st = log.misses.reduce((m, e) => ((m[e.check.status] = (m[e.check.status] ?? 0) + 1), m), {});
+  /* AN ENTRY WITHOUT ITS METADATA STILL RENDERS. `check()` below already
+     reports a missing `check`, an unknown `pattern` and a bad `foundBy` as L1
+     findings — so the page that lists them must not be the thing that crashes
+     first. It crashed here twice: once on the eleven repaired in v1.19, again
+     on M-081..M-087. The log's job is to surface misses, and a reader that
+     dies on a malformed one surfaces nothing at all. */
+  const st = log.misses.reduce((m, e) => {
+    const k = e.check?.status ?? "unlogged";
+    return (m[k] = (m[k] ?? 0) + 1), m;
+  }, {});
   const weeks = log.misses.reduce((m, e) => ((m[weekOf(e.date)] = (m[weekOf(e.date)] ?? 0) + 1), m), {});
   const L = [];
   L.push("# Misses log");
@@ -70,8 +79,10 @@ export function render(log = load()) {
   L.push("");
   L.push("| # | Date | What was missed | Where | Found by | Pattern | Why (my side) | Guard |");
   L.push("|---|---|---|---|---|---|---|---|");
-  for (const e of [...log.misses].reverse())
-    L.push(`| ${e.id} | ${e.date} | ${e.title} | ${e.where} | ${e.foundBy === "pavan" ? "Pavan" : "Claude"} | \`${e.pattern}\` | ${e.why} | \`${e.check.id}\` · ${e.check.status} |`);
+  for (const e of [...log.misses].reverse()) {
+    const guard = e.check ? `\`${e.check.id}\` · ${e.check.status}` : "**no guard logged**";
+    L.push(`| ${e.id} | ${e.date} | ${e.title ?? e.miss ?? ""} | ${e.where ?? e.module ?? ""} | ${e.foundBy === "claude" ? "Claude" : "Pavan"} | \`${e.pattern ?? "unclassified"}\` | ${e.why ?? ""} | ${guard} |`);
+  }
   L.push("");
   L.push("## Guard statuses");
   L.push("");
@@ -127,7 +138,7 @@ export function summary() {
   const last7 = log.misses.filter((e) => e.date >= ago(7));
   const prev7 = log.misses.filter((e) => e.date >= ago(14) && e.date < ago(7));
   const built = log.misses.filter((e) => e.check?.status === "built").length;
-  const pc = log.misses.reduce((m, e) => ((m[e.pattern] = (m[e.pattern] ?? 0) + 1), m), {});
+  const pc = log.misses.reduce((m, e) => ((m[e.pattern ?? "unclassified"] = (m[e.pattern ?? "unclassified"] ?? 0) + 1), m), {});
   const top = Object.entries(pc).sort((a, b) => b[1] - a[1]).slice(0, 3).map(([k, v]) => `${k} ${v}`).join(" · ");
   return [
     `  MISSES LOG — ${log.misses.length} logged · last 7 days ${last7.length} (week before ${prev7.length}) · goal 0`,
